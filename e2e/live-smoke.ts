@@ -38,6 +38,20 @@ try {
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Delete community")');
   await A.fill('dialog[open] input[name=confirm]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Delete forever")');
   await A.waitForTimeout(800);
+  // encrypted DM through the public edge: A -> B, then check the server only holds ciphertext
+  await A.click('button[title="Direct messages"]'); await A.click('#newChannel');
+  await A.fill('dialog[open] input[name=names]', 'sb_' + tag); await A.click('dialog[open] button:has-text("Start")');
+  await A.waitForSelector('#chtitle:has-text("@ sb_")'); await A.waitForSelector('#text:not([disabled])', { timeout: 15000 });
+  await A.fill('#text', 'live dm ' + tag); await A.press('#text', 'Enter');
+  await B.click('button[title="Direct messages"]');
+  await B.locator('#msgs li', { hasText: 'live dm ' + tag }).waitFor({ timeout: 15000 });
+  const rawDm = await B.evaluate(async () => {
+    const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };
+    const dms = (await (await fetch('api/dms', { headers: h })).json()).dms;
+    return await (await fetch('api/channels/' + dms[0].channelId + '/messages', { headers: h })).text();
+  });
+  assert.ok(rawDm.includes('ciphertext') && !rawDm.includes('live dm ' + tag), 'server returned only ciphertext');
+  out.push('encrypted DM A→B through Cloudflare OK (server returned ciphertext only)');
 } catch (e) { failed = true; console.error('LIVE SMOKE FAILED:', e); }
 for (const p of [A, B]) if (p) out.push('cleanup account delete → HTTP ' + (await del(p)));
 await browser.close();
