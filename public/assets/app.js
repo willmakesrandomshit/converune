@@ -1,4 +1,4 @@
-// Concord web client. No framework, no external requests. All user text is rendered with DOM text nodes (never innerHTML).
+// Converune web client. No framework, no external requests. All user text is rendered with DOM text nodes (never innerHTML).
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -145,7 +145,7 @@ function idbStore(name) {
 async function initE2ee() {
   try {
     const lib = await import(BASE + '/assets/e2ee.js'); S.e2eeLib = lib; const { E2EE } = lib;
-    S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store: idbStore('concord-e2ee-' + S.me.id), userId: S.me.id });
+    S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store: idbStore('concord-e2ee-' + S.me.id) /* legacy name kept so existing keys survive the rename */, userId: S.me.id });
     await S.e2ee.init();
   } catch (e) { S.e2ee = null; S.e2eeError = e.message; console.warn('end-to-end encryption unavailable', e); }
 }
@@ -268,7 +268,7 @@ function drawSidebar() {
 const dmName = (d) => { const o = d.members.filter((m) => m.id !== S.me.id); for (const m of d.members) S.names.set(m.id, m.username); return o.length ? o.map((m) => m.username).join(', ') : 'just you'; };
 function updateTitle() {
   const t = S.communities.reduce((a, c) => a + commCounts(c).u, 0) + S.dms.reduce((a, d) => a + (isMuted(d.channelId) ? 0 : d.unread), 0);
-  document.title = (t ? `(${num(t)}) ` : '') + 'Concord';
+  document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
   try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); S.presence.set(m.id, { online: m.online, status: m.status }); } return members; } catch { return []; }
@@ -286,9 +286,9 @@ function clearChat(t) {
   if (S.mode === 'community' && !S.communities.length || S.mode === 'dm' && !S.dms.length) {
     const dm = S.mode === 'dm';
     $('#msgs').append(el('li', { className: 'welcome' },
-      el('div', { className: 'chord', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'), el('i')),
+      el('img', { className: 'wmark', src: BASE + '/assets/brand/mark.svg', alt: '', width: 56, height: 56 }),
       el('h2', { textContent: dm ? 'Start a private conversation' : `Welcome, ${S.me.username}` }),
-      el('p', { textContent: dm ? 'Direct messages and group chats are end-to-end encrypted. The server only ever stores ciphertext.' : 'Concord is made of communities. Start one for your friends, or join one with an invite code. New communities are end-to-end encrypted by default.' }),
+      el('p', { textContent: dm ? 'Direct messages and group chats are end-to-end encrypted. The server only ever stores ciphertext.' : 'Converune is made of communities. Start one for your friends, or join one with an invite code. New communities are end-to-end encrypted by default.' }),
       el('div', { className: 'row' },
         dm ? btn('New message', () => $('#newChannel').click(), 'btn') : btn('Create a community', createCommunity, 'btn'),
         dm ? null : btn('Join with a code', joinCommunity, 'ghost'),
@@ -525,7 +525,7 @@ $('#manage').onclick = async () => {
       const { entries } = await api('GET', `/communities/${c.id}/audit`);
       box.append(section('Moderation log'), ...entries.slice(0, 15).map((e) => el('p', { className: 'fine', textContent: `${new Date(e.created_at).toLocaleString()} · ${S.names.get(e.actor_id) ?? 'someone'} · ${e.action}${e.target ? ' · ' + (S.names.get(e.target) ?? e.target.slice(0, 8)) : ''}` })));
       box.append(section('Community'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit community', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
-        btn('Export structure (JSON)', async () => { const r = await api('GET', `/communities/${c.id}/export`, undefined, true); download('concord-community.json', await r.text()); }),
+        btn('Export structure (JSON)', async () => { const r = await api('GET', `/communities/${c.id}/export`, undefined, true); download('converune-community.json', await r.text()); }),
         owner && !c.e2ee ? btn(c.public ? 'Make private' : 'List in Discover', async () => { await api('PATCH', `/communities/${c.id}`, { public: !c.public }).catch((e) => toast(e.message)); await refresh(); closeDlg(); }) : null));
     }
     box.append(section('Leave'), el('div', { className: 'row' }, !owner ? btn('Leave community', async () => { await api('POST', `/communities/${c.id}/leave`).catch((e) => toast(e.message)); closeDlg(); S.cur = null; S.chan = null; refresh(); }, 'danger') : null,
@@ -536,7 +536,7 @@ $('#manage').onclick = async () => {
 };
 
 // ---------- settings ----------
-const ACCENTS = ['', '#F5B544', '#5FD3B8', '#F0708C', '#8EA2FF', '#C99BFF', '#FF9B6B', '#4A3CD0'];
+const ACCENTS = ['', '#2D5BFF', '#7CF2FF', '#3DDC97', '#FF6B8B', '#B58CFF', '#FFB347', '#FF8F5E'];
 $('#settings').onclick = async () => {
   const box = el('div');
   const sel = (name, opts, cur) => el('select', { onchange: (e) => { prefs[name] = e.target.value; savePrefs(); } }, ...opts.map(([v, t]) => el('option', { value: v, textContent: t, selected: v === cur })));
@@ -563,7 +563,7 @@ $('#settings').onclick = async () => {
         btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
         user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
           : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
-      el('div', { className: 'row' }, btn('Erase encrypted data on this device', async () => { closeDlg(); const v = await ask('Erase encrypted data', [], { ok: 'Erase', content: el('p', { textContent: 'This removes the keys and decrypted messages stored in this browser. You will not be able to read your existing direct messages on this device again.' }) }); if (v) { indexedDB.deleteDatabase('concord-e2ee-' + S.me.id); toast('Erased. Reloading…'); setTimeout(() => location.reload(), 800); } }, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('concord-export.json', await r.text()); else toast('Export failed'); }),
+      el('div', { className: 'row' }, btn('Erase encrypted data on this device', async () => { closeDlg(); const v = await ask('Erase encrypted data', [], { ok: 'Erase', content: el('p', { textContent: 'This removes the keys and decrypted messages stored in this browser. You will not be able to read your existing direct messages on this device again.' }) }); if (v) { indexedDB.deleteDatabase('concord-e2ee-' + S.me.id); toast('Erased. Reloading…'); setTimeout(() => location.reload(), 800); } }, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('converune-export.json', await r.text()); else toast('Export failed'); }),
         btn('Delete account', async () => { closeDlg(); const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) api('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
       section('Signed-in devices'),
       ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
@@ -695,7 +695,7 @@ async function handleSignal(from, data) {
 $('#vmute').onclick = () => { const v = S.voice; if (!v) return; v.muted = !v.muted; v.stream.getAudioTracks().forEach((t) => { t.enabled = !v.muted; }); $('#vmute').textContent = v.muted ? 'Unmute' : 'Mute'; $('#vmute').setAttribute('aria-pressed', String(v.muted)); };
 $('#vleave').onclick = () => leaveVoice();
 // Diagnostic hook used by the automated end-to-end test to prove real audio flows between browsers.
-window.__concord = { async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp' && r.kind === 'audio') bytes += r.bytesReceived; out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes }); } return out; } };
+window.__converune = { async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp' && r.kind === 'audio') bytes += r.bytesReceived; out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes }); } return out; } };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {
