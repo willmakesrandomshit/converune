@@ -4,7 +4,7 @@ Honest and unordered by promise: this is a one-person alpha. See [docs/LEDGER.md
 
 **Next**
 - TURN relay support and documentation for voice behind strict NATs
-- Video and screen sharing
+- A media server (SFU) so video scales past a few people; TURN relay; voice/video E2EE; push-to-talk, speaking indicators, device settings
 - Message virtualisation for very large histories
 - Email-free account recovery improvements; passkeys
 - Accessibility audit with real assistive-technology testing

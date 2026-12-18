@@ -20,8 +20,8 @@ pages['compare'] = ("Converune compared with Discord", "An honest comparison: wh
 <div class="tablewrap"><table>
 <thead><tr><th>Area</th><th>Converune</th><th>Discord</th></tr></thead><tbody>
 <tr><th>Text messages</th><td class="y">End-to-end encrypted by default in communities, DMs and groups</td><td class="n">Not end-to-end encrypted. Discord has said it does not plan to change this for text.</td></tr>
-<tr><th>Voice and video calls</th><td class="p">Voice only, peer-to-peer in a mesh, up to 8 people. WebRTC transport encryption only; the calls are not yet end-to-end encrypted by our own protocol.</td><td class="y">Voice and video are end-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
-<tr><th>Video and screen sharing</th><td class="n">Not built</td><td class="y">Built and mature</td></tr>
+<tr><th>Voice calls</th><td class="p">Peer-to-peer mesh, up to 8 people. WebRTC transport encryption only; calls are not end-to-end encrypted by our own protocol.</td><td class="y">End-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
+<tr><th>Video and screen sharing</th><td class="p">Camera and screen share work, peer to peer. Each stream is uploaded once per viewer, so it suits small groups; no relay for strict networks, no stream-quality choices, no "Go Live" audience or stage channels.</td><td class="y">Mature, scales to large audiences, end-to-end encrypted</td></tr>
 <tr><th>Server-side search</th><td class="p">Works in unencrypted communities only. Encrypted communities cannot be searched by the server, and an on-device index is not built.</td><td class="y">Full search</td></tr>
 <tr><th>Bots and integrations</th><td class="p">Bot tokens and webhooks work in unencrypted communities. No bot library ecosystem yet.</td><td class="y">Large ecosystem</td></tr>
 <tr><th>Apps</th><td class="n">Browser only. Installable as a web app. No native desktop or mobile apps yet.</td><td class="y">Desktop, mobile, console</td></tr>
@@ -48,7 +48,7 @@ pages['security'] = ("Privacy and security", "Exactly what Converune encrypts, w
 <h2>What the server can still see</h2>
 <ul><li>Who is in which community, DM or group, and when messages are sent and how large they are.</li>
 <li>Usernames, account creation time and, for voice, which accounts are connected.</li>
-<li>Voice audio is peer-to-peer and encrypted in transit by WebRTC, but not end-to-end encrypted by an MLS-derived key. Peers can see each other's network addresses.</li></ul>
+<li>Voice, camera and screen sharing are peer-to-peer and encrypted in transit by WebRTC (DTLS-SRTP), but not end-to-end encrypted by an MLS-derived key. People in the call can see each other's network addresses, and the server sees who is in a channel and who is sharing.</li></ul>
 <h2>Known limits</h2>
 <ul><li><strong>Not audited.</strong> No independent security review of the MLS library or of Converune exists yet.</li>
 <li>New members read only messages sent after they join, and another member must be online to add them.</li>
@@ -104,7 +104,7 @@ pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordere
 <h1>Roadmap</h1>
 <p>One person is building this. Nothing here is a date. Items move when they are done and verified, and the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/LEDGER.md">engineering ledger</a> records what has been tested.</p>
 <h2>Next</h2><ul>
-<li>Video and screen sharing</li><li>TURN relay support so voice works behind strict networks</li>
+<li>TURN relay support so voice and video work behind strict networks</li><li>A media server (SFU) so video scales beyond a few people, with simulcast and quality choices</li><li>Voice and video end-to-end encryption with MLS-derived keys</li><li>Speaking indicators, push-to-talk, noise-suppression and device settings</li>
 <li>Threads and forums</li><li>Custom emoji and stickers</li>
 <li>Adding devices and members to existing encrypted conversations; encrypted key backup</li>
 <li>Accessibility audit with real assistive technology</li>
@@ -119,6 +119,7 @@ pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordere
 
 pages['changelog'] = ("Changelog", "Every notable change to Converune.", """
 <h1>Changelog</h1>
+<div class="release"><h3>Camera and screen sharing</h3><time>2026-12-18</time><p>Turn on a camera or share a screen (with its audio, where the browser allows) in any voice channel. Click a video to enlarge it. The sidebar shows who is live. Video is peer to peer, so it works best with a few people; there is no relay or media server yet. Tested with two Chromium browsers using Chromium's built-in test camera and screen sources.</p></div>
 <div class="release"><h3>Rename to Converune</h3><time>2026-12-18</time><p>The project is now Converune. New logo, app icon, colours and website. The old <code>/concord</code> address redirects to <code>/converune</code>, existing accounts and data carry over, and your encrypted-message keys stay in your browser unchanged.</p></div>
 <div class="release"><h3>End-to-end encrypted communities and images</h3><time>2026-12-18</time><p>Channels in communities are encrypted by default, along with images. Members join and leave encrypted groups automatically.</p></div>
 <div class="release"><h3>End-to-end encrypted DMs and group chats</h3><time>2026-12-18</time><p>MLS (RFC 9420) conversations with safety codes.</p></div>

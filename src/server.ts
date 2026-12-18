@@ -26,7 +26,7 @@ export interface AppOptions {
 }
 export interface App { server: Server; port: number; close(): Promise<void> }
 
-type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number };
+type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; media: { camera: boolean; screen: boolean } };
 type Raw = { raw: true; status: number; headers: Record<string, string>; body: Buffer | string };
 
 export async function createApp(opts: AppOptions = {}): Promise<App> {
@@ -93,14 +93,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }
   const notifyUser = (uid: string, event: unknown) => { for (const c of sockets) if (c.userId === uid) send(c.ws, event); };
   const voiceUsers = (ch: string) => [...(voice.get(ch)?.keys() ?? [])];
+  // who has a camera or screen share live in a voice channel (the media itself is peer-to-peer and never touches the server)
+  const voiceMedia = (ch: string) => Object.fromEntries([...(voice.get(ch)?.entries() ?? [])].filter(([, e]) => e.media.camera || e.media.screen).map(([id, e]) => [id, e.media]));
   function voiceLeave(c: Entry) {
     const ch = c.voiceChannel, comm = c.voiceCommunity;
     if (!ch) return;
     const room = voice.get(ch);
     if (room && room.get(c.userId!) === c) room.delete(c.userId!);
     if (room && !room.size) voice.delete(ch);
-    c.voiceChannel = null; c.voiceCommunity = null;
-    if (comm) broadcast(comm, { type: 'voice.state', channelId: ch, users: voiceUsers(ch) });
+    c.voiceChannel = null; c.voiceCommunity = null; c.media = { camera: false, screen: false };
+    if (comm) broadcast(comm, { type: 'voice.state', channelId: ch, users: voiceUsers(ch), media: voiceMedia(ch) });
   }
   const voiceDropFromCommunity = (uid: string, cid: string) => { for (const c of sockets) if (c.userId === uid && c.voiceCommunity === cid) voiceLeave(c); };
   const shares = (a: string, b: string) => !!one('SELECT 1 FROM members x JOIN members y ON x.community_id = y.community_id WHERE x.user_id = ? AND y.user_id = ? LIMIT 1', a, b);
@@ -141,7 +143,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = ch.kind === 'voice' ? 0 : one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0', ch.id, last, uid)!.n;
       const mentions = unread ? one<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%')", ch.id, last, uid, `%@${esc(uname)}%`)!.n : 0;
-      return { ...ch, unread, mentions, voiceUsers: ch.kind === 'voice' ? voiceUsers(ch.id) : undefined };
+      return { ...ch, unread, mentions, voiceUsers: ch.kind === 'voice' ? voiceUsers(ch.id) : undefined, voiceMedia: ch.kind === 'voice' ? voiceMedia(ch.id) : undefined };
     });
   }
   function dmShape(c: any, uid: string) {
@@ -1031,7 +1033,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.webmanifest': 'application/manifest+json' };
   const SEC: Record<string, string> = {
     'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
-    'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'microphone=(self), camera=(), geolocation=()',
+    'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'microphone=(self), camera=(self), display-capture=(self), geolocation=()',
   };
   async function serveStatic(req: IncomingMessage, res: ServerResponse, p: string) {
     let rel: string;
@@ -1092,7 +1094,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const wss = new WebSocketServer({ server, path: base + '/ws', maxPayload: 64 * 1024 });
   wss.on('connection', (ws, req) => {
     const ip = clientIp(req, trustProxy);
-    const c: Entry = { ws, userId: null, tokenHash: null, ip, alive: true, voiceChannel: null, voiceCommunity: null, msgCount: 0 };
+    const c: Entry = { ws, userId: null, tokenHash: null, ip, alive: true, voiceChannel: null, voiceCommunity: null, msgCount: 0, media: { camera: false, screen: false } };
     let perIp = 0; for (const s of sockets) if (s.ip === ip) perIp++;
     if (limited && perIp >= 30) return void ws.close(4429, 'too many connections');
     sockets.add(c);
@@ -1125,8 +1127,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           room.set(c.userId, c); voice.set(ch.id, room);
           c.voiceChannel = ch.id; c.voiceCommunity = ch.community_id;
           send(ws, { type: 'voice.peers', channelId: ch.id, peers });
-          broadcast(ch.community_id, { type: 'voice.state', channelId: ch.id, users: voiceUsers(ch.id) });
+          broadcast(ch.community_id, { type: 'voice.state', channelId: ch.id, users: voiceUsers(ch.id), media: voiceMedia(ch.id) });
         } else if (m.type === 'voice.leave') voiceLeave(c);
+        else if (m.type === 'voice.media') {
+          if (!c.voiceChannel || !c.voiceCommunity) throw new HttpError(400, 'join a voice channel first');
+          c.media = { camera: m.camera === true, screen: m.screen === true };
+          broadcast(c.voiceCommunity, { type: 'voice.state', channelId: c.voiceChannel, users: voiceUsers(c.voiceChannel), media: voiceMedia(c.voiceChannel) });
+        }
         else if (m.type === 'voice.signal') {
           const target = c.voiceChannel ? voice.get(c.voiceChannel)?.get(String(m.to)) : undefined;
           if (target && m.data && typeof m.data === 'object') send(target.ws, { type: 'voice.signal', from: c.userId, data: m.data });

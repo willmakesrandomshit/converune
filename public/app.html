@@ -28,7 +28,7 @@
   <aside id="channels" aria-label="Channels">
     <header id="cname"></header>
     <ul id="clist"></ul>
-    <div id="voicebar" hidden><span id="voicelabel"></span><button id="vmute" class="ghost" aria-pressed="false">Mute</button><button id="vleave" class="ghost">Leave</button></div>
+    <div id="voicebar" hidden><span id="voicelabel"></span><button id="vmute" class="ghost" aria-pressed="false">Mute</button><button id="vcam" class="ghost" aria-pressed="false">Camera</button><button id="vscreen" class="ghost" aria-pressed="false">Share screen</button><button id="vleave" class="ghost">Leave</button></div>
     <div class="tools">
       <button id="newChannel" class="ghost">+ channel</button>
       <button id="people" class="ghost">People</button>
@@ -43,6 +43,7 @@
       <form id="searchForm" role="search"><input id="search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search this community" maxlength="100"></form>
       <span id="conn" role="status">offline</span>
     </header>
+    <section id="stage" aria-label="Video and screen shares" hidden><div class="grid"></div></section>
     <div id="more-wrap"><button id="older" class="ghost" hidden>Load older messages</button></div>
     <ol id="msgs" aria-live="polite" aria-label="Messages"></ol>
     <div id="replybar" hidden><span id="replytext"></span><button id="replycancel" class="ghost" aria-label="Cancel reply">&times;</button></div>

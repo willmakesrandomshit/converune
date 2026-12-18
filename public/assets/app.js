@@ -261,7 +261,7 @@ function drawSidebar() {
       const voice = ch.kind === 'voice';
       ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === ch.id || S.voice?.ch === ch.id, className: ch.unread ? 'unread' : '', onclick: () => (voice ? joinVoice(ch) : open(ch)) },
         (voice ? '🔊 ' : '# ') + ch.name, ch.unread && !isMuted(ch.id) ? el('span', { className: 'pill', textContent: num(ch.mentions || ch.unread) }) : null)));
-      if (voice && ch.voiceUsers?.length) ul.append(el('ul', { className: 'vu' }, ...ch.voiceUsers.map((id) => el('li', { textContent: S.names.get(id) ?? 'someone' }))));
+      if (voice && ch.voiceUsers?.length) ul.append(el('ul', { className: 'vu' }, ...ch.voiceUsers.map((id) => el('li', { textContent: (S.names.get(id) ?? 'someone') + (ch.voiceMedia?.[id]?.screen ? ' 🖥 live' : '') + (ch.voiceMedia?.[id]?.camera ? ' 🎥' : '') }))));
     }
   } else $('#cname').textContent = '';
 }
@@ -631,11 +631,11 @@ function connect() {
       case 'community.removed': S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status }); break;
       case 'voice.state': {
-        for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) ch.voiceUsers = e.users;
-        if (S.voice?.ch === e.channelId) for (const [id, p] of S.voice.peers) if (!e.users.includes(id)) { p.pc.close(); p.audio.remove(); S.voice.peers.delete(id); }
+        for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) { ch.voiceUsers = e.users; ch.voiceMedia = e.media ?? {}; }
+        if (S.voice?.ch === e.channelId) for (const [id, p] of S.voice.peers) if (!e.users.includes(id)) { p.pc.close(); p.audio.remove(); S.voice.peers.delete(id); for (const [sid, t] of [...S.voice.tiles]) if (t.userId === id) removeTile(sid); }
         drawSidebar(); break;
       }
-      case 'voice.peers': if (S.voice?.ch === e.channelId) for (const id of e.peers) makePeer(id, true); break;
+      case 'voice.peers': if (S.voice?.ch === e.channelId) for (const id of e.peers) makePeer(id); break;
       case 'voice.signal': handleSignal(e.from, e.data); break;
       case 'error': toast(e.error); if (S.voice && !S.voice.joined) leaveVoice(true); break;
     }
@@ -648,14 +648,18 @@ function connect() {
 }
 const wsSend = (o) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify(o));
 
-// ---------- voice (WebRTC mesh; media is peer-to-peer, the server only relays signalling) ----------
+// ---------- voice, video and screen sharing (WebRTC mesh; media is peer-to-peer, the server only relays signalling) ----------
+// Every peer connection uses "perfect negotiation" so either side can add or remove a camera or screen at any moment.
+// Each outgoing video stream is announced with a small {meta:{id,kind}} signal sent *before* its tracks, so the receiver
+// knows whether a stream is a camera or a screen. A stream with no announcement is the microphone.
 async function joinVoice(ch) {
   if (S.voice?.ch === ch.id) return;
   await leaveVoice();
   let stream;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
-  S.voice = { ch: ch.id, name: ch.name, stream, peers: new Map(), muted: false, joined: false };
+  S.voice = { ch: ch.id, name: ch.name, stream, peers: new Map(), muted: false, joined: false, local: {}, tiles: new Map() };
   $('#voicebar').hidden = false; $('#voicelabel').textContent = '🔊 ' + ch.name; $('#vmute').setAttribute('aria-pressed', 'false'); $('#vmute').textContent = 'Mute';
+  $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
   wsSend({ type: 'voice.join', channelId: ch.id });
   S.voice.joined = true; drawSidebar();
 }
@@ -665,37 +669,122 @@ async function leaveVoice(silent) {
   if (!silent) wsSend({ type: 'voice.leave' });
   for (const p of v.peers.values()) { p.pc.close(); p.audio.remove(); }
   v.stream.getTracks().forEach((t) => t.stop());
-  $('#voicebar').hidden = true; drawSidebar();
+  for (const st of Object.values(v.local)) st.getTracks().forEach((t) => t.stop());
+  for (const t of v.tiles.values()) t.el.remove();
+  drawStage(); $('#voicebar').hidden = true; drawSidebar();
 }
-function makePeer(id, initiator) {
+function makePeer(id) {
   const v = S.voice; if (!v) return null;
   if (v.peers.has(id)) return v.peers.get(id);
   const pc = new RTCPeerConnection({ iceServers: S.config.iceServers });
   const audio = el('audio', { autoplay: true }); $('#audio').append(audio);
-  const peer = { pc, audio, queue: [], remoteSet: false };
+  const peer = { pc, audio, queue: [], meta: new Map(), senders: new Map(), making: false, ignore: false, polite: S.me.id < id };
   v.peers.set(id, peer);
   v.stream.getTracks().forEach((t) => pc.addTrack(t, v.stream));
+  for (const [kind, st] of Object.entries(v.local)) sendStream(id, peer, kind, st);
   pc.onicecandidate = (e) => e.candidate && wsSend({ type: 'voice.signal', to: id, data: { candidate: e.candidate } });
-  pc.ontrack = (e) => { audio.srcObject = e.streams[0]; audio.play().catch(() => {}); };
-  if (initiator) pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => wsSend({ type: 'voice.signal', to: id, data: { sdp: pc.localDescription } })).catch(() => toast('Voice connection failed'));
+  pc.onnegotiationneeded = async () => {
+    try { peer.making = true; await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: id, data: { sdp: pc.localDescription } }); }
+    catch (err) { console.warn('voice negotiation error', err?.name); } finally { peer.making = false; }
+  };
+  pc.ontrack = (e) => {
+    const stream = e.streams[0]; if (!stream) return;
+    const kind = peer.meta.get(stream.id);
+    if (!kind) { audio.srcObject = stream; audio.play().catch(() => {}); return; } // the microphone
+    addTile(id, S.names.get(id) ?? 'someone', kind, stream, false);
+    stream.onremovetrack = () => { if (!stream.getTracks().length) removeTile(stream.id); };
+  };
   return peer;
 }
 async function handleSignal(from, data) {
   if (!S.voice) return;
-  const peer = makePeer(from, false); if (!peer) return;
+  const peer = makePeer(from); if (!peer) return;
   const pc = peer.pc;
   try {
+    if (data.meta) { if (typeof data.meta.id === 'string' && ['camera', 'screen'].includes(data.meta.kind)) peer.meta.set(data.meta.id, data.meta.kind); return; }
+    if (data.gone) { peer.meta.delete(data.gone); removeTile(data.gone); return; }
     if (data.sdp) {
-      await pc.setRemoteDescription(data.sdp); peer.remoteSet = true;
+      const collision = data.sdp.type === 'offer' && (peer.making || pc.signalingState !== 'stable');
+      peer.ignore = !peer.polite && collision; if (peer.ignore) return;
+      await pc.setRemoteDescription(data.sdp);
       for (const c of peer.queue.splice(0)) await pc.addIceCandidate(c);
-      if (data.sdp.type === 'offer') { await pc.setLocalDescription(await pc.createAnswer()); wsSend({ type: 'voice.signal', to: from, data: { sdp: pc.localDescription } }); }
-    } else if (data.candidate) { if (peer.remoteSet) await pc.addIceCandidate(data.candidate); else peer.queue.push(data.candidate); }
+      if (data.sdp.type === 'offer') { await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: from, data: { sdp: pc.localDescription } }); }
+    } else if (data.candidate) {
+      if (!pc.remoteDescription) peer.queue.push(data.candidate);
+      else try { await pc.addIceCandidate(data.candidate); } catch (err) { if (!peer.ignore) throw err; }
+    }
   } catch (err) { console.warn('voice signal error', err?.name, err?.message); }
 }
+function sendStream(id, peer, kind, stream) {
+  wsSend({ type: 'voice.signal', to: id, data: { meta: { id: stream.id, kind } } });
+  peer.senders.set(stream.id, stream.getTracks().map((t) => {
+    const sender = peer.pc.addTrack(t, stream);
+    if (t.kind === 'video') { // a mesh uploads one copy per person, so cap the rate; text stays crisp, motion may soften
+      try { const p = sender.getParameters(); if (!p.encodings?.length) p.encodings = [{}]; p.encodings[0].maxBitrate = kind === 'screen' ? 2_500_000 : 1_000_000; p.degradationPreference = kind === 'screen' ? 'maintain-resolution' : 'balanced'; sender.setParameters(p).catch(() => {}); } catch { /* not supported */ }
+    }
+    return sender;
+  }));
+}
+function startLocal(kind, stream) {
+  const v = S.voice; if (!v) { stream.getTracks().forEach((t) => t.stop()); return; }
+  v.local[kind] = stream;
+  stream.getVideoTracks()[0]?.addEventListener('ended', () => stopLocal(kind, stream)); // the browser's own "Stop sharing" button
+  addTile(S.me.id, S.me.username, kind, stream, true);
+  for (const [id, peer] of v.peers) sendStream(id, peer, kind, stream);
+  announceMedia();
+}
+function stopLocal(kind, only) {
+  const v = S.voice; const stream = v?.local[kind]; if (!stream || (only && only !== stream)) return;
+  delete v.local[kind];
+  stream.getTracks().forEach((t) => t.stop());
+  for (const [id, peer] of v.peers) {
+    for (const sender of peer.senders.get(stream.id) ?? []) try { peer.pc.removeTrack(sender); } catch { /* already gone */ }
+    peer.senders.delete(stream.id);
+    wsSend({ type: 'voice.signal', to: id, data: { gone: stream.id } });
+  }
+  removeTile(stream.id); announceMedia();
+}
+function announceMedia() { const v = S.voice; if (!v) return; wsSend({ type: 'voice.media', camera: !!v.local.camera, screen: !!v.local.screen }); syncMediaButtons(); }
+function syncMediaButtons() {
+  const v = S.voice;
+  for (const [id, kind, on, off] of [['#vcam', 'camera', 'Stop camera', 'Camera'], ['#vscreen', 'screen', 'Stop sharing', 'Share screen']]) { const b = $(id); const live = !!v?.local[kind]; b.textContent = live ? on : off; b.setAttribute('aria-pressed', String(live)); }
+}
+async function toggleCamera() {
+  const v = S.voice; if (!v) return;
+  if (v.local.camera) return stopLocal('camera');
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } }); }
+  catch (e) { return toast(e.name === 'NotAllowedError' ? 'Camera blocked. Allow camera access for this site and try again.' : 'Camera unavailable: ' + (e.message || e.name)); }
+  startLocal('camera', stream);
+}
+async function toggleScreen() {
+  const v = S.voice; if (!v) return;
+  if (v.local.screen) return stopLocal('screen');
+  let stream;
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true }); }
+  catch (e) { if (e.name === 'NotAllowedError' || e.name === 'AbortError') return; return toast('Screen sharing unavailable: ' + (e.message || e.name)); }
+  if (stream.getVideoTracks()[0]) stream.getVideoTracks()[0].contentHint = 'detail';
+  startLocal('screen', stream);
+}
+// tiles: one per camera or screen stream, in a stage above the chat. Click a tile to enlarge it.
+function addTile(userId, name, kind, stream, local) {
+  const v = S.voice; if (!v || v.tiles.has(stream.id)) return;
+  const video = el('video', { autoplay: true, playsInline: true, muted: local }); video.srcObject = stream; video.play().catch(() => {});
+  const label = (local ? 'You' : name) + (kind === 'screen' ? ' · screen' : '');
+  const full = el('button', { className: 'ghost tfull', type: 'button', textContent: 'Full screen', 'aria-label': 'Full screen: ' + label, onclick: (ev) => { ev.stopPropagation(); fig.requestFullscreen?.().catch(() => {}); } });
+  const fig = el('figure', { className: 'tile ' + kind, tabIndex: 0, 'aria-label': label + '. Press Enter to enlarge.' }, video, el('figcaption', { textContent: label }), full);
+  const focus = () => { const on = !fig.classList.contains('focus'); for (const t of v.tiles.values()) t.el.classList.remove('focus'); fig.classList.toggle('focus', on); $('#stage .grid').classList.toggle('has-focus', on); };
+  fig.onclick = focus; fig.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === fig) focus(); };
+  v.tiles.set(stream.id, { el: fig, userId });
+  $('#stage .grid').append(fig); drawStage();
+}
+function removeTile(streamId) { const t = S.voice?.tiles.get(streamId); if (!t) return; t.el.remove(); S.voice.tiles.delete(streamId); $('#stage .grid').classList.toggle('has-focus', !!$('#stage .tile.focus')); drawStage(); }
+function drawStage() { $('#stage').hidden = !S.voice || S.voice.tiles.size === 0; }
 $('#vmute').onclick = () => { const v = S.voice; if (!v) return; v.muted = !v.muted; v.stream.getAudioTracks().forEach((t) => { t.enabled = !v.muted; }); $('#vmute').textContent = v.muted ? 'Unmute' : 'Mute'; $('#vmute').setAttribute('aria-pressed', String(v.muted)); };
+$('#vcam').onclick = toggleCamera; $('#vscreen').onclick = toggleScreen;
 $('#vleave').onclick = () => leaveVoice();
-// Diagnostic hook used by the automated end-to-end test to prove real audio flows between browsers.
-window.__converune = { async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp' && r.kind === 'audio') bytes += r.bytesReceived; out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes }); } return out; } };
+// Diagnostic hook used by the automated end-to-end test to prove real audio and video flow between browsers.
+window.__converune = { async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); } };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {

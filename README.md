@@ -9,10 +9,10 @@ Hosted alpha: **https://wilbot.link/converune** (run by one person on one machin
 ![Converune on desktop](public/assets/img/desktop.png)
 
 ## What works (verified, see [docs/LEDGER.md](docs/LEDGER.md))
-Accounts with optional TOTP 2FA and recovery codes · communities, text and voice channels, invites, roles, kick/ban/timeouts, audit log · realtime messages with edit, delete, replies, reactions, Markdown, search, unread and mention badges, offline resync · image uploads · DMs and group chats, blocking · presence and status · **WebRTC voice** (audio only, peer-to-peer mesh, ≤8 people) · reports and platform admin · bots and webhooks · public discovery (opt-in) · community structure export/import · personal data export and account deletion · automatic backups · themes, density, font, high-contrast, reduced-motion.
+Accounts with optional TOTP 2FA and recovery codes · communities, text and voice channels with camera and screen sharing (peer to peer, small groups), invites, roles, kick/ban/timeouts, audit log · realtime messages with edit, delete, replies, reactions, Markdown, search, unread and mention badges, offline resync · image uploads · DMs and group chats, blocking · presence and status · **WebRTC voice** (audio only, peer-to-peer mesh, ≤8 people) · reports and platform admin · bots and webhooks · public discovery (opt-in) · community structure export/import · personal data export and account deletion · automatic backups · themes, density, font, high-contrast, reduced-motion.
 
 ## What does not exist yet
-independent audit of the encryption (it uses the **unaudited** `ts-mls` library); encrypted search/bots/webhooks (they only work in communities with encryption turned off), video/screen share, TURN relay, native apps, push/email notifications, threads/forums/polls/events, passkeys, federation, importers, horizontal scaling, independent security or accessibility audits. See [ROADMAP.md](ROADMAP.md).
+independent audit of the encryption (it uses the **unaudited** `ts-mls` library); encrypted search/bots/webhooks (they only work in communities with encryption turned off), SFU for big video calls, TURN relay, native apps, push/email notifications, threads/forums/polls/events, passkeys, federation, importers, horizontal scaling, independent security or accessibility audits. See [ROADMAP.md](ROADMAP.md).
 
 ## Run it yourself
 Node 24+, one process, one SQLite file, one runtime dependency (`ws`).

@@ -27,7 +27,7 @@ Accounts (scrypt, sessions with device list and revoke, TOTP 2FA, recovery codes
 - Single node, single SQLite file on a personal Mac: no failover, no off-site backups.
 
 ## Not built
-E2EE for channels and images, video/screen share, TURN, native apps, push/email, threads/forums/polls/events, custom emoji, passkeys, federation, importers, SDKs/OAuth, Postgres, scheduled messages, appeals workflow, independent security audit.
+TURN, SFU for large video calls, native apps, push/email, threads/forums/polls/events, custom emoji, passkeys, federation, importers, SDKs/OAuth, Postgres, scheduled messages, appeals workflow, independent security audit.
 
 ## Decisions / risks needing the owner
 - **Licence:** AGPL-3.0 added provisionally (ADR 0002). Owner to confirm.
@@ -36,6 +36,9 @@ E2EE for channels and images, video/screen share, TURN, native apps, push/email,
 - **Brand:** original mark, icon, palette, social images and design system added (docs/DESIGN.md). The wordmark is system-font text, not custom lettering. No contrast audit with tools has been run.
 - **Hosting:** open public signups on a home machine means the owner is the de-facto operator/moderator (illegal-content reports, takedowns, abuse). Legal pages name no contact other than the GitHub repo. Consider `REGISTRATION=closed` or an invite-only phase if that is too much.
 - The earlier static page at `/converune` in the Next.js release directory is now shadowed by the tunnel rule and can be removed.
+
+## Video and screen sharing (2026-12-18)
+Built on the existing WebRTC audio mesh, now using "perfect negotiation" so either side can add or remove tracks at any time. Camera (up to 720p30, capped ~1 Mbps) and screen share (up to 1080p30 with audio where the browser provides it, capped ~2.5 Mbps) appear as tiles in a stage above the chat; click to enlarge, full-screen button; the sidebar shows who is live. The server only relays signalling and a share-state flag. **Verified:** two real Chromium browsers using Chromium's fake camera and screen sources: camera tile appears, bob decodes real frames, screen share adds a second tile (both tiles show a decoded picture), enlarging, stopping each, and rejoining mid-share all work; audio still flows. **Not verified:** a real desktop capture or real camera, more than two peers (mesh glare handling is by design, untested with 3+), Firefox/Safari, mobile browsers, strict NATs (no TURN), bandwidth behaviour. Media is DTLS-SRTP in transit, not MLS end-to-end encrypted. Known gaps vs Discord: no SFU/Go Live audiences, stage channels, stream-quality choice, speaking indicators, push-to-talk, device picker.
 
 ## Rename to Converune (2026-12-18)
 Done and verified on the renamed tree: typecheck clean, 32 unit/integration tests pass (28 earlier plus 4 new: legacy `/concord` redirect, `converune.db`/`concord.db` fallback, website pages, demo-account sweep), two-browser E2E passes (including encrypted DM and community). The website's live demo was run in Chromium against a real server: two throwaway accounts, real MLS encryption, ciphertext shown next to plaintext, accounts deleted. Screenshots are regenerated from the running app with real encrypted messages decrypted by a real browser.

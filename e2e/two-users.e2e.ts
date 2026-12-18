@@ -13,7 +13,7 @@ const PW = 'correct-horse-battery';
 const shots = process.env.SHOTS_DIR;
 const app = await createApp({ rateLimit: false, basePath: '/converune', iceServers: [] });
 const url = `http://localhost:${app.port}/converune/app`;
-const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns', '--auto-select-desktop-capture-source=Entire screen'] });
 
 async function signUp(page: Page, name: string) {
   await page.goto(url);
@@ -117,6 +117,34 @@ try {
   }
   console.log('voice stats (alice):', JSON.stringify(await audioFlows(A)));
   console.log('voice stats (bob):', JSON.stringify(await audioFlows(B)));
+  // video + screen share: alice turns on a camera, then shares a screen; bob must receive and decode real frames for each
+  async function videoFlows(p: Page, tiles: number) {
+    for (let i = 0; i < 80; i++) {
+      const t = await p.evaluate(() => (window as any).__converune.tiles());
+      const st = await p.evaluate(() => (window as any).__converune.voiceStats());
+      if (t.length === tiles && st.some((x: any) => x.videoBytes > 5000 && x.frames > 3)) return { t, st };
+      await p.waitForTimeout(500);
+    }
+    throw new Error('no video flowing: ' + JSON.stringify({ t: await p.evaluate(() => (window as any).__converune.tiles()), st: await p.evaluate(() => (window as any).__converune.voiceStats()) }));
+  }
+  await A.click('#vcam'); await B.waitForSelector('#stage:not([hidden]) .tile.camera video');
+  const cam = await videoFlows(B, 1); console.log('camera: bob decoded', JSON.stringify(cam.st.map((x: any) => ({ bytes: x.videoBytes, frames: x.frames }))));
+  assert.equal(await A.getAttribute('#vcam', 'aria-pressed'), 'true');
+  await A.click('#vscreen'); await B.waitForSelector('#stage .tile.screen video');
+  const scr = await videoFlows(B, 2); console.log('screen share: bob has tiles', JSON.stringify(scr.t));
+  await B.waitForFunction(() => { const v = [...document.querySelectorAll('#stage video')] as HTMLVideoElement[]; return v.length === 2 && v.every((x) => x.videoWidth > 0 && x.readyState >= 2); }, null, { timeout: 30000 }); // each tile shows a decoded picture
+  await B.waitForFunction(() => document.querySelector('#clist')?.textContent?.includes('live'));
+  if (process.env.SHOT_VIDEO) await B.screenshot({ path: process.env.SHOT_VIDEO });
+  await B.click('#stage .tile.screen'); await B.waitForSelector('#stage .tile.screen.focus'); // enlarge
+  assert.equal(await B.locator('#stage .tile:visible').count(), 1, 'focused tile fills the stage');
+  await A.click('#vscreen'); await B.waitForFunction(() => (window as any).__converune.tiles().length === 1); // screen stops, camera stays
+  await A.click('#vcam'); await B.waitForFunction(() => (window as any).__converune.tiles().length === 0);
+  await B.waitForSelector('#stage', { state: 'hidden' });
+  // mid-call join after sharing started: bob leaves and rejoins while alice shares her camera
+  await A.click('#vcam'); await B.waitForSelector('#stage .tile.camera video');
+  await B.click('#vleave'); await B.click('#clist button:has-text("Lounge")'); await B.waitForSelector('#voicebar:not([hidden])');
+  await B.waitForSelector('#stage .tile.camera video'); await videoFlows(B, 1);
+  console.log('video: camera, screen share, focus, stop and late join all verified');
   await A.click('#vleave'); await B.click('#vleave');
 
   // offline resync: bob goes offline, alice posts, bob returns
