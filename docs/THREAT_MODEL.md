@@ -1,14 +1,25 @@
-# Threat model (initial, Phase 1 scope)
+# Threat model (alpha; **no independent audit**)
 
-| Threat | Current mitigation | Gap |
-|---|---|---|
-| Credential stuffing / brute force | scrypt hashes, per-IP auth rate limit (in-memory), min 10-char password | No lockout, 2FA, passkeys; limiter not shared across processes; IP taken from socket (not proxy-aware) |
-| Session theft | 256-bit random tokens, only SHA-256 stored, logout revokes | Token in localStorage (XSS-exposed; strict CSP + textContent rendering mitigate); no expiry, no device-revoke UI |
-| AuthZ bypass | Membership/role checked on every REST call and on every WS delivery; non-members get 404 | Needs fuzz/property tests; ban list is per community only |
-| Invite abuse | Codes are bearer secrets, hash-only storage, expiry, max uses | No per-invite revoke endpoint yet |
-| XSS | Client never uses innerHTML; CSP `script-src 'self'` | CSP `style-src 'self'` untested across browsers |
-| DoS | 64 KB body cap, 4 KB WS frame cap, per-user message rate limit | No global connection limits, no upload handling yet (no uploads exist) |
-| Data at rest | None beyond OS permissions | No encryption at rest, no export/delete endpoints yet |
-| Privacy | No telemetry, no third-party requests | Server stores user agent per session |
-| E2EE | **Not implemented. No encryption claims are made.** | Evaluate MLS (RFC 9420) / Matrix Olm-Megolm for DMs |
-| TLS | Not terminated by the app | Deploy behind a TLS reverse proxy |
+**Assets:** accounts, message content, uploads, availability. **Not protected:** message confidentiality from the server operator or host. There is **no end-to-end encryption**; TLS (via Cloudflare) protects transit only.
+
+## Controls in place (each has a test)
+| Threat | Control |
+|---|---|
+| Credential stuffing / brute force | scrypt hashes; per-IP and per-username lockout; constant-time verify incl. unknown users |
+| Stolen DB | sessions, invites, recovery codes, bot tokens, webhook tokens stored as SHA-256 hashes of 256-bit random values; TOTP secret is stored plain (needed to verify) so DB access exposes 2FA seeds |
+| Session theft/lingering | 30-day expiry, device list, remote revoke closes live sockets (code 4401); password change revokes others |
+| 2FA replay | accepted TOTP step recorded; reuse rejected |
+| Broken access control | role + membership re-checked on every REST call and every WS delivery; DMs have no admin role; file download checks membership each time |
+| XSS | no `innerHTML` with user data; Markdown built with DOM nodes; links `noopener nofollow`, http(s) only; strict CSP (`script-src 'self'`) |
+| Malicious uploads | magic-byte sniff, allowlist PNG/JPEG/GIF/WebP, no SVG, size and per-user quota, served `nosniff` with sandbox CSP behind auth |
+| Spam / abuse | registration and message rate limits, global signup cap, timeouts, bans, reports with snapshots |
+| Proxy spoofing | forwarded-IP headers trusted only when enabled **and** the TCP peer is loopback |
+| WS abuse | 64 KB frames, 200 msgs/10 s, per-IP socket cap, 5 s auth deadline, heartbeat |
+| Data loss | `VACUUM INTO` backups every 6 h (last 14) |
+
+## Known gaps / residual risk
+- Operator can read all content; hosted instance is a single personal machine (availability, physical security, no failover).
+- Voice is peer-to-peer: **participants learn each other's IP addresses**; no TURN; mesh limits rooms to 8.
+- In-memory rate limits reset on restart. No CAPTCHA or proof-of-work: determined spam bots could still register slowly.
+- No audit log tamper-proofing; no automated content scanning (e.g. CSAM hash matching). Moderation is manual.
+- Dependencies are few but unaudited; CI runs `npm audit`.

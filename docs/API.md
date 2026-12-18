@@ -1,0 +1,40 @@
+# Concord API (alpha: may change without notice)
+
+Base: `<origin><basePath>/api` (hosted alpha: `https://wilbot.link/concord/api`). JSON in and out. Authenticate with `Authorization: Bearer <token>`. Tokens come from `POST /login`, `POST /register`, `POST /recover`, or a bot token (Settings → Developers). Errors are `{"error": "..."}` with a meaningful HTTP status; `429` means rate-limited. This list is derived from `src/server.ts`; that file is the source of truth.
+
+## Account
+| Method & path | Notes |
+|---|---|
+| `GET /config` | public; ICE servers, limits, registration state |
+| `POST /register` `{username,password}` | returns `token` and a one-time `recoveryCode`; password 10–200 chars |
+| `POST /login` `{username,password,totp?}` | `403 {totp:true}` if a 2FA code is needed |
+| `POST /recover` `{username,recoveryCode,newPassword}` | issues a new recovery code |
+| `POST /logout`, `GET /me`, `PUT /me/status` | |
+| `GET /sessions`, `DELETE /sessions/:id` | revoking closes that device's socket |
+| `POST /me/totp/setup`, `/enable`, `/disable`; `POST /me/password` | |
+| `GET /me/export` | full JSON export of your data |
+| `DELETE /me` `{password,totp?}` | anonymises and wipes content |
+| `GET /users/:name`, `GET /blocks`, `POST|DELETE /blocks/:id` | |
+
+## Communities, channels, DMs
+`GET|POST /communities`, `POST /communities/import`, `GET /discover`, `PATCH|DELETE /communities/:id`, `POST /communities/:id/{join,leave,transfer,channels,invites,webhooks}`, `POST /invites/:code/join`, `GET /communities/:id/{members,audit,reports,webhooks,export,search?q=}`, `DELETE /channels/:id`, `GET|POST /dms`.
+Moderation: `DELETE /communities/:id/members/:uid` (kick), `POST …/members/:uid/ban`, `POST …/members/:uid/role`, `POST …/members/:uid/timeout {minutes}`.
+
+## Messages
+- `GET /channels/:id/messages?since=<rev>|before=<seq>&limit=` (`since` gives everything changed after a revision: use it to resync)
+- `POST /channels/:id/messages {content, nonce, replyTo?, attachmentIds?}`: retry-safe: the same `nonce` returns the original message
+- `PATCH|DELETE /messages/:id`, `PUT|DELETE /messages/:id/reactions/:emoji`, `POST /messages/:id/report {reason}`
+- `POST /channels/:id/read`, `POST /channels/:id/attachments?name=` (raw image bytes; PNG/JPEG/GIF/WebP ≤ 5 MB), `GET /files/:id` (authenticated)
+
+## Bots and webhooks
+`GET|POST /bots`, `POST /bots/:id/token`, `DELETE /bots/:id` (max 5 per account). Incoming webhook: `POST /webhooks/:id/:token {content}` (no auth header; the URL is the secret).
+
+## Platform admin (users with `is_admin`, set only via the server CLI)
+`GET /admin/reports`, `GET /admin/stats`, `POST /admin/users/:name/suspend {"suspended": true|false}` (suspending also revokes sessions and closes sockets). There is no admin UI yet: use the API, e.g. with curl and your admin token.
+
+## WebSocket: `<basePath>/ws`
+1. Send `{"type":"auth","token":"…"}` within 5 s → `{"type":"ready"}`.
+2. Server pushes `message.create|update|delete`, `channel.create|delete`, `dm.create`, `community.removed`, `presence`, `voice.state`, `voice.peers`, `voice.signal`.
+3. Client may send `voice.join {channelId}`, `voice.leave`, `voice.signal {to, data}` (WebRTC offer/answer/candidate relay).
+4. Close codes: `4401` unauthorised/revoked/expired, `4429` rate-limited. Reconnect, then call `GET …/messages?since=` to fill gaps.
+Membership is rechecked for every event delivered.

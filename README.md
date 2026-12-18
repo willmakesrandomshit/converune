@@ -1,23 +1,44 @@
-# Concord (working name, uncleared: see docs/RESEARCH.md)
+# Concord
 
-An open, self-hostable community chat platform. **Status: pre-alpha, Phase 1 foundation in progress.** See [docs/LEDGER.md](docs/LEDGER.md) for exactly what works and what doesn't.
+Open-source, self-hostable community chat. **Public alpha.** No ads, no tracking, no ID or face scans, and you can export your data or run the whole thing yourself.
 
-The name is provisional and has known conflicts; no formal trademark search has been done.
+Hosted alpha: **https://wilbot.link/concord** (run by one person on one machine; no uptime promise).
 
-## Run
+![Concord on desktop](public/assets/img/desktop.png)
 
-Requires Node >= 24 (uses built-in `node:sqlite` and TypeScript type stripping; only runtime dependency is `ws`).
+## What works (verified, see [docs/LEDGER.md](docs/LEDGER.md))
+Accounts with optional TOTP 2FA and recovery codes · communities, text and voice channels, invites, roles, kick/ban/timeouts, audit log · realtime messages with edit, delete, replies, reactions, Markdown, search, unread and mention badges, offline resync · image uploads · DMs and group chats, blocking · presence and status · **WebRTC voice** (audio only, peer-to-peer mesh, ≤8 people) · reports and platform admin · bots and webhooks · public discovery (opt-in) · community structure export/import · personal data export and account deletion · automatic backups · themes, density, font, high-contrast, reduced-motion.
 
-```bash
-npm install
-npm start          # http://localhost:8080, data in ./data/concord.db
-npm test           # server integration tests
-npm run typecheck
-npm run e2e        # two-browser acceptance test (needs: npx playwright install chromium)
+## What does not exist yet
+End-to-end encryption (**messages are readable by the server**), video/screen share, TURN relay, native apps, push/email notifications, threads/forums/polls/events, passkeys, federation, importers, horizontal scaling, independent security or accessibility audits. See [ROADMAP.md](ROADMAP.md).
+
+## Run it yourself
+Node 24+, one process, one SQLite file, one runtime dependency (`ws`).
 ```
+git clone https://github.com/willmakesrandomshit/concord && cd concord
+npm ci
+PORT=8080 node src/main.ts            # http://127.0.0.1:8080
+```
+Or `docker compose up -d` (binds to 127.0.0.1:8080; put a TLS reverse proxy in front for anything public).
 
-## Docs
-- [Ledger](docs/LEDGER.md) · [Research](docs/RESEARCH.md) · [Threat model](docs/THREAT_MODEL.md) · [Security policy](SECURITY.md)
-- ADRs: [stack](docs/adr/0001-stack.md), [licence](docs/adr/0002-licence.md)
+| Env var | Default | Meaning |
+|---|---|---|
+| `PORT`, `HOST` | `8080`, `127.0.0.1` | listen address (the Docker image sets `HOST=0.0.0.0`) |
+| `DATA_DIR`, `DB_PATH`, `BACKUP_DIR` | `data`, `data/concord.db`, `data/backups` | storage; backups every 6 h, last 14 kept |
+| `BASE_PATH` | *(empty)* | serve under a prefix such as `/concord` |
+| `TRUST_PROXY` | off | `1` to trust `CF-Connecting-IP`/`X-Forwarded-For` **only** from a loopback proxy |
+| `REGISTRATION` | `open` | `closed` disables sign-ups |
+| `ICE_SERVERS` | Cloudflare STUN | JSON array of WebRTC ICE servers (add a TURN server for strict NATs) |
 
-No licence file is committed yet: the recommendation in ADR 0002 needs your sign-off first.
+Make someone a platform admin (can suspend users, read platform reports): `node src/cli.ts make-admin <username>`.
+
+## Develop
+```
+npm run typecheck && npm test      # 18 integration tests against a real server and real WebSockets
+npx playwright install chromium && npm run e2e   # two real browsers: signup → chat → voice audio → DM …
+npm run bench                      # see docs/BENCHMARKS.md
+```
+Docs: [API](docs/API.md) · [Threat model](docs/THREAT_MODEL.md) · [Ledger](docs/LEDGER.md) · [Research](docs/RESEARCH.md) · [Dependencies](docs/DEPENDENCIES.md) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
+## Licence
+[AGPL-3.0-or-later](LICENSE), provisional, see [ADR 0002](docs/adr/0002-licence.md). "Concord" is a working name that has **not** been cleared as a trademark ([docs/RESEARCH.md](docs/RESEARCH.md)).
