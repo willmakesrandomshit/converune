@@ -47,6 +47,7 @@
       <span id="chtitle"></span>
       <form id="searchForm" role="search"><input id="search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search this community" maxlength="100"></form>
       <span id="conn" role="status">offline</span>
+      <button id="pinsbtn" class="ghost icon" aria-label="Pinned messages"></button>
       <button id="togglemembers" class="ghost icon" aria-label="Show or hide member list" aria-pressed="true"></button>
     </header>
     <section id="stage" aria-label="Voice channel" hidden><div id="voicepeople" aria-label="People in this voice channel"></div><div class="grid" hidden></div></section>
@@ -54,6 +55,7 @@
     <ol id="msgs" aria-live="polite" aria-label="Messages"></ol>
     <div id="replybar" hidden><span id="replytext"></span><button id="replycancel" class="ghost" aria-label="Cancel reply">&times;</button></div>
     <div id="staged"></div>
+    <div id="typing" role="status" aria-live="polite"></div>
     <form id="composer">
       <button type="button" id="attach" class="ghost" aria-label="Attach an image">+</button>
       <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>

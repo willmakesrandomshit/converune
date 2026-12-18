@@ -127,7 +127,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const rp = m.reply_to ? one<any>('SELECT m.id, m.content, m.deleted, u.username FROM messages m JOIN users u ON u.id = m.author_id WHERE m.id = ?', m.reply_to) : null;
     const au = one<{ username: string; is_bot: number; badges: string }>('SELECT username, is_bot, badges FROM users WHERE id = ?', m.author_id);
     return {
-      id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges),
+      id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
       reactions: m.deleted ? [] : reactions,
@@ -975,6 +975,61 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       broadcast(ch.community_id, { type: 'message.update', message: out });
       return [200, out];
     }
+    // ---- pins: community pins need an admin; in direct conversations any participant may pin ----
+    if ((method === 'PUT' || method === 'DELETE') && m(`/messages/${ID}/pin`)) {
+      const msg = one<any>('SELECT * FROM messages WHERE id = ?', r![1]);
+      if (!msg || msg.deleted) throw new HttpError(404, 'not found');
+      const ch = channelFor(msg.channel_id, user.id);
+      if (ch.kind === 'voice') throw new HttpError(400, 'cannot pin in a voice channel');
+      if (commKind(ch.community_id) === 'community') requireRole(ch.community_id, user.id, 'admin');
+      lim(`pin:${user.id}`, 30, 60_000);
+      if (method === 'PUT') {
+        if (one<{ n: number }>('SELECT COUNT(*) AS n FROM pins WHERE channel_id = ?', ch.id)!.n >= 50 && !one('SELECT 1 FROM pins WHERE message_id = ?', msg.id)) throw new HttpError(400, 'a channel can have at most 50 pinned messages');
+        run('INSERT OR IGNORE INTO pins (message_id, channel_id, pinned_by, created_at) VALUES (?,?,?,?)', msg.id, ch.id, user.id, now());
+      } else run('DELETE FROM pins WHERE message_id = ?', msg.id);
+      run('UPDATE messages SET rev = ? WHERE id = ?', nextRev(), msg.id);
+      const out = msgById(msg.id);
+      broadcast(ch.community_id, { type: 'message.update', message: out });
+      return [200, out];
+    }
+    if (method === 'GET' && m(`/channels/${ID}/pins`)) {
+      const ch = channelFor(r![1], user.id);
+      return [200, { messages: all<any>('SELECT m.* FROM pins p JOIN messages m ON m.id = p.message_id WHERE p.channel_id = ? AND m.deleted = 0 ORDER BY p.created_at DESC', ch.id).map(msgOut) }];
+    }
+    // ---- custom emoji (community assets: stored by the server, type-checked by content, served sandboxed) ----
+    if (method === 'GET' && m(`/communities/${ID}/emojis`)) {
+      requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
+      return [200, { emojis: all<any>('SELECT id, name FROM emojis WHERE community_id = ? ORDER BY name', r![1]) }];
+    }
+    if (method === 'POST' && m(`/communities/${ID}/emojis`)) {
+      requireRole(r![1], user.id, 'admin'); assertCommunity(r![1]);
+      lim(`emoji:${user.id}`, 20, 60_000);
+      const name = url.searchParams.get('name') ?? '';
+      if (!/^[A-Za-z0-9_]{2,32}$/.test(name)) throw new HttpError(400, 'emoji names are 2 to 32 letters, numbers or underscores');
+      const buf = await readBody(req, 256 * 1024);
+      const mime = sniffImage(buf);
+      if (!mime || mime === 'image/jpeg') throw new HttpError(415, 'emoji must be PNG, GIF or WebP, up to 256 KB');
+      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM emojis WHERE community_id = ?', r![1])!.n >= 50) throw new HttpError(400, 'a community can have at most 50 custom emoji');
+      if (one('SELECT 1 FROM emojis WHERE community_id = ? AND name = ?', r![1], name)) throw new HttpError(409, 'an emoji with that name already exists');
+      const id = randomUUID();
+      run('INSERT INTO emojis (id, community_id, name, mime, data, created_by, created_at) VALUES (?,?,?,?,?,?,?)', id, r![1], name, mime, buf, user.id, now());
+      audit(r![1], user.id, 'emoji.add', id, name);
+      broadcast(r![1], { type: 'emoji', communityId: r![1] });
+      return [201, { id, name }];
+    }
+    if (method === 'DELETE' && m(`/emojis/${ID}`)) {
+      const e = one<any>('SELECT id, community_id, name FROM emojis WHERE id = ?', r![1]);
+      if (!e) throw new HttpError(404, 'not found');
+      requireRole(e.community_id, user.id, 'admin');
+      run('DELETE FROM emojis WHERE id = ?', e.id); audit(e.community_id, user.id, 'emoji.remove', e.id, e.name);
+      broadcast(e.community_id, { type: 'emoji', communityId: e.community_id });
+      return [200, { ok: true }];
+    }
+    if (method === 'GET' && m(`/emojis/${ID}`)) {
+      const e = one<any>('SELECT community_id, mime, data FROM emojis WHERE id = ?', r![1]);
+      if (!e || !role(e.community_id, user.id)) throw new HttpError(404, 'not found'); // membership checked on every download
+      return { raw: true, status: 200, headers: { 'content-type': e.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' }, body: Buffer.from(e.data) };
+    }
     if (method === 'POST' && m(`/messages/${ID}/report`)) {
       const msg = one<any>('SELECT * FROM messages WHERE id = ?', r![1]);
       if (!msg || msg.deleted) throw new HttpError(404, 'not found');
@@ -1130,6 +1185,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           send(ws, { type: 'voice.peers', channelId: ch.id, peers });
           broadcast(ch.community_id, { type: 'voice.state', channelId: ch.id, users: voiceUsers(ch.id), media: voiceMedia(ch.id) });
         } else if (m.type === 'voice.leave') voiceLeave(c);
+        else if (m.type === 'typing') {
+          const ch = channelFor(String(m.channelId), c.userId);
+          if (ch.kind !== 'voice') broadcast(ch.community_id, { type: 'typing', channelId: ch.id, userId: c.userId });
+        }
         else if (m.type === 'voice.media') {
           if (!c.voiceChannel || !c.voiceCommunity) throw new HttpError(400, 'join a voice channel first');
           c.media = { camera: m.camera === true, screen: m.screen === true, muted: m.muted === true, deaf: m.deaf === true };

@@ -26,6 +26,7 @@ applyPrefs();
 const ICONS = {
   verified: 'M12 2l2.4 2 3.1-.3 1 3 2.7 1.7-1 3 1 3-2.7 1.7-1 3-3.1-.3L12 22l-2.4-2-3.1.3-1-3L2.8 15.6l1-3-1-3 2.7-1.7 1-3 3.1.3z M8.5 12.2l2.4 2.4 4.6-5',
   og: 'M4 4h8l8 8-8 8-8-8z M8.5 8.5h.01',
+  pin: 'M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4', micoff: 'M4 4l16 16M9 9v3a3 3 0 0 0 5 2M15 10V6a3 3 0 0 0-5.5-1.7M6 11a6 6 0 0 0 9 5M12 17v4',
   headphones: 'M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2zM20 15a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2z', headphonesoff: 'M4 4l16 16M4 15v-3a8 8 0 0 1 12-6.9M20 12v3a2 2 0 0 1-2 2h-1M7 13H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h1z',
   video: 'M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3', videooff: 'M4 4l16 16M3 7h8M14 8v1M16 11l5-3v8l-3-1.8M14 15v2H3V9',
@@ -100,7 +101,7 @@ const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https
 function inline(s, parent) {
   let last = 0;
   for (const m of s.matchAll(INLINE)) {
-    if (m.index > last) parent.append(s.slice(last, m.index));
+    if (m.index > last) withEmoji(parent, s.slice(last, m.index));
     const t = m[0];
     if (m[1]) parent.append(el('code', { textContent: t.slice(1, -1) }));
     else if (m[2]) parent.append(el('strong', { textContent: t.slice(2, -2) }));
@@ -113,7 +114,7 @@ function inline(s, parent) {
     } else parent.append(el('span', { className: t === '@' + S.me?.username || t === '@everyone' ? 'mention me' : 'mention', textContent: t }));
     last = m.index + t.length;
   }
-  if (last < s.length) parent.append(s.slice(last));
+  if (last < s.length) withEmoji(parent, s.slice(last));
 }
 function md(text) {
   const frag = document.createDocumentFragment();
@@ -223,6 +224,54 @@ async function boot() {
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
+
+// ---------- typing indicators ----------
+const typers = new Map(); // channelId -> Map(userId -> expiry timer)
+function onTyping(e) {
+  if (e.userId === S.me.id) return;
+  const m = typers.get(e.channelId) ?? new Map(); typers.set(e.channelId, m);
+  clearTimeout(m.get(e.userId)); m.set(e.userId, setTimeout(() => { m.delete(e.userId); drawTyping(); }, 6000)); drawTyping();
+}
+function stopTyping(channelId, userId) { const m = typers.get(channelId); if (m?.has(userId)) { clearTimeout(m.get(userId)); m.delete(userId); drawTyping(); } }
+function drawTyping() {
+  const names = [...(typers.get(S.chan?.id)?.keys() ?? [])].map((id) => S.names.get(id) ?? 'someone');
+  $('#typing').textContent = !names.length ? '' : names.length === 1 ? `${names[0]} is typing…` : names.length === 2 ? `${names[0]} and ${names[1]} are typing…` : 'Several people are typing…';
+}
+const typingSent = new Map(); // per channel, so typing somewhere else never suppresses this one
+$('#text').addEventListener('input', () => { if (S.chan && Date.now() - (typingSent.get(S.chan.id) ?? 0) > 3000 && $('#text').value.trim()) { typingSent.set(S.chan.id, Date.now()); wsSend({ type: 'typing', channelId: S.chan.id }); } });
+
+// ---------- pinned messages ----------
+$('#pinsbtn').onclick = async () => {
+  if (!S.chan || S.chan.kind === 'voice') return;
+  let list;
+  if (S.chan.e2ee) list = [...S.msgs.values()].filter((m) => m.pinned && !m.deleted); // decrypted on this device
+  else { try { list = (await api('GET', `/channels/${S.chan.id}/pins`)).messages; } catch (e) { return toast(e.message); } }
+  list.sort((a, b) => b.seq - a.seq);
+  const box = el('div', {}, ...(list.length ? list.map((m) => el('div', { className: 'pinned' }, el('b', { textContent: m.author ?? 'unknown' }), el('time', { className: 'fine', textContent: ' ' + new Date(m.createdAt).toLocaleString() }), el('div', {}, md(m.content)))) : [el('p', { className: 'fine', textContent: 'No pinned messages in this channel yet.' })]),
+    S.chan.e2ee ? el('p', { className: 'fine', textContent: 'This channel is end-to-end encrypted, so only pinned messages already loaded on this device are shown. Load older messages to see more.' }) : null);
+  await ask('Pinned messages', [], { content: box, cancel: 'Close' });
+};
+
+// ---------- custom emoji ----------
+S.emoji = new Map(); // lower-case name -> id, for the open community
+const emojiUrls = new Map();
+function emojiUrl(id) {
+  if (!emojiUrls.has(id)) emojiUrls.set(id, api('GET', `/emojis/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing')))).then((b) => URL.createObjectURL(b)));
+  return emojiUrls.get(id);
+}
+function emojiImg(name, id) { const img = el('img', { className: 'cemoji', alt: ':' + name + ':', title: ':' + name + ':' }); emojiUrl(id).then((u) => { img.src = u; }, () => { img.replaceWith(':' + name + ':'); }); return img; }
+async function loadEmoji() {
+  S.emoji = new Map();
+  if (S.mode === 'community' && S.cur) { try { for (const e of (await api('GET', `/communities/${S.cur.id}/emojis`)).emojis) S.emoji.set(e.name.toLowerCase(), e.id); } catch { /* not available */ } }
+  if (S.chan) render();
+}
+function withEmoji(parent, text) { // plain text with :name: swapped for custom emoji known in the open community
+  if (!S.emoji.size || !text.includes(':')) return void parent.append(text);
+  let last = 0;
+  for (const m of text.matchAll(/:([A-Za-z0-9_]{2,32}):/g)) { const id = S.emoji.get(m[1].toLowerCase()); if (!id) continue; if (m.index > last) parent.append(text.slice(last, m.index)); parent.append(emojiImg(m[1], id)); last = m.index + m[0].length; }
+  if (last < text.length) parent.append(text.slice(last));
+}
+
 // ---------- navigation ----------
 const num = (n) => (n > 99 ? '99+' : String(n));
 async function refresh() {
@@ -328,12 +377,12 @@ function drawMembers() {
 let memberTimer = 0; const refreshMembersSoon = (force) => { clearTimeout(memberTimer); memberTimer = setTimeout(() => refreshMembers(force), 250); };
 async function pick(id) {
   S.cur = S.communities.find((c) => c.id === id); if (!S.cur) return;
-  S.mode = 'community'; S.chan = null; drawNav(); drawSidebar();
+  S.mode = 'community'; S.chan = null; drawNav(); drawSidebar(); loadEmoji();
   fetchMembers(id).then((l) => { drawSidebar(); if (S.cur?.id === id) { roster.id = id; roster.list = l; drawMembers(); } });
   const first = S.cur.channels.find((c) => c.kind === 'text');
   if (first) open(first); else clearChat('No text channels');
 }
-function openDm(d) { S.cur = null; S.mode = 'dm'; open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
+function openDm(d) { S.cur = null; S.mode = 'dm'; S.emoji = new Map(); open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
 function clearChat(t) {
   S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); render(); $('#older').hidden = true; $('#composer').hidden = true;
   if (S.mode === 'community' && !S.communities.length || S.mode === 'dm' && !S.dms.length) {
@@ -358,7 +407,7 @@ function cacheSave() {
 }
 async function open(ch, title, dmId) {
   if (!dmId && S.cur?.e2ee) ch = { ...ch, e2ee: true, ready: S.cur.ready, owner: S.cur.role === 'owner', cid: S.cur.id };
-  S.chan = { ...ch, dmId }; refreshMembersSoon(); S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
+  S.chan = { ...ch, dmId }; refreshMembersSoon(); drawTyping(); $('#pinsbtn').hidden = ch.kind === 'voice'; S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
   $('#chtitle').textContent = title ?? '# ' + ch.name;
   $('#composer').hidden = ch.kind === 'voice';
   composerState(S.chan);
@@ -403,7 +452,7 @@ function msgEl(m, cont) {
   li.style.setProperty('--vc', voiceOf(m.author));
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
-  col.append(el('div', { className: 'head' }, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  col.append(el('div', { className: 'head' }, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.replyTo) col.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
   const body = el('div', { className: 'body' }); body.append(md(m.content)); col.append(body);
   if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id, a.key, a.mime).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
@@ -449,6 +498,7 @@ async function messageActions(m) {
       btn('Reply', () => { closeDlg(); setReply(m); }),
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
       mine && !m.bot ? btn('Edit', async () => { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) (S.chan?.e2ee ? sendEvent({ t: 'edit', target: m.id, text: v.content }) : api('PATCH', `/messages/${m.id}`, v)).catch((e) => toast(e.message)); }) : null,
+      !m.deleted && (S.mode === 'dm' || canMod) ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
   await ask('Message', [], { content: box });
@@ -563,6 +613,10 @@ $('#manage').onclick = async () => {
   const box = el('div');
   async function fill() {
     box.replaceChildren();
+    { const { emojis } = await api('GET', `/communities/${c.id}/emojis`).catch(() => ({ emojis: [] }));
+      box.append(section(`Custom emoji (${emojis.length}/50)`), el('p', { className: 'fine', textContent: 'Type :name: in a message to use one. Emoji are PNG, GIF or WebP up to 256 KB and are stored on the server, so everyone in the community can see them even if messages are encrypted.' }),
+        ...emojis.map((e) => item(el('span', { className: 'emorow' }, emojiImg(e.name, e.id), ' :' + e.name + ':'), admin ? btn('Remove', async () => { try { await api('DELETE', `/emojis/${e.id}`); } catch (x) { toast(x.message); } fill(); }, 'danger') : null)),
+        admin ? btn('Add emoji', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const name = file.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 32); const v = await ask('Emoji name', [{ name: 'name', label: 'Name (letters, numbers, underscores)', value: name, max: 32 }], { ok: 'Add' }); if (!v) return; const r = await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}`, file).catch((x) => (toast(x.message), null)); if (r) { toast('Emoji added'); } $('#manage').click(); }; f.click(); }) : null); }
     if (admin) {
       box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite code', [], { content: el('div', {}, el('p', { textContent: 'Shown once. Expires in 7 days.' }), el('code', { className: 'blk', textContent: code })) }); } }, ''));
       const { reports } = await api('GET', `/communities/${c.id}/reports`);
@@ -713,11 +767,14 @@ function connect() {
         await refresh().catch(() => {});
         break;
       case 'message.create': case 'message.update': case 'message.delete':
+        if (e.type === 'message.create') stopTyping(e.message.channelId, e.message.authorId);
         if (e.message.channelId === S.chan?.id) { ingest(e.message); render(); }
         if (e.type === 'message.create') onIncoming(e.message);
         break;
       case 'channel.create': case 'channel.delete': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
       case 'community.removed': S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
+      case 'typing': onTyping(e); break;
+      case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status }); drawMembers(); break;
       case 'member.join': case 'member.leave': refreshMembersSoon(true); break;
       case 'voice.state': {
@@ -973,7 +1030,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.chan) markRead(); });
 
 // ---------- chrome set-up ----------
-for (const [id, name, label] of [['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
+for (const [id, name, label] of [['#pinsbtn', 'pin', 'Pinned messages'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
 setIcon($('#newChannel'), 'plus', 'New channel'); updateMicUI(); syncMediaButtons();
 const syncMembersToggle = () => { $('#app').classList.toggle('withmembers', prefs.members); $('#togglemembers').setAttribute('aria-pressed', String(prefs.members)); };
 $('#togglemembers').onclick = () => { prefs.members = !prefs.members; savePrefs(); syncMembersToggle(); };

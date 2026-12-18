@@ -44,6 +44,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS messages_nonce ON messages(author_id, nonce) W
 CREATE INDEX IF NOT EXISTS messages_channel_seq ON messages(channel_id, seq);
 CREATE INDEX IF NOT EXISTS messages_channel_rev ON messages(channel_id, rev);
 CREATE INDEX IF NOT EXISTS messages_author ON messages(author_id);
+CREATE TABLE IF NOT EXISTS pins (
+  message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  pinned_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS pins_channel ON pins(channel_id, created_at);
+CREATE TABLE IF NOT EXISTS emojis (
+  id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  name TEXT NOT NULL COLLATE NOCASE, mime TEXT NOT NULL, data BLOB NOT NULL,
+  created_by TEXT NOT NULL REFERENCES users(id), created_at INTEGER NOT NULL, UNIQUE (community_id, name));
 CREATE TABLE IF NOT EXISTS reactions (
   message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,

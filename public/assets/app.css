@@ -217,3 +217,8 @@ input[type=range]{width:100%;accent-color:var(--ember)}
 #bootfail{max-width:30rem;margin:12vh auto;padding:28px;border-radius:20px;background:var(--panel);box-shadow:0 0 0 1px var(--line)}#bootfail[hidden]{display:none}#bootfail h1{margin-top:0}#bootdetail{font-weight:700;color:#E5484D;overflow-wrap:anywhere}.nojs{padding:2rem;text-align:center}
 
 .badge2{display:inline-grid;place-items:center;margin-left:5px;vertical-align:-.15em}.badge2 .ic{width:1.05em;height:1.05em}.badge2.verified{color:#2D8CFF}.badge2.verified .ic{fill:color-mix(in srgb,#2D8CFF 22%,transparent)}.badge2.og{color:#E8A317}.badge2.og .ic{fill:color-mix(in srgb,#E8A317 25%,transparent)}
+
+#typing{min-height:1.4em;margin:0 24px 2px;font-size:.8rem;color:var(--mute);font-style:italic}
+.pinmark{display:inline-grid;color:var(--ember);margin-left:6px;vertical-align:-.15em}.pinmark .ic{width:.95em;height:.95em}
+.pinned{padding:10px 12px;margin:6px 0;border-radius:10px;background:var(--raise);box-shadow:inset 3px 0 0 var(--ember)}
+.cemoji{width:1.4em;height:1.4em;object-fit:contain;vertical-align:-.3em}.emorow{display:inline-flex;align-items:center;gap:8px}.emorow .cemoji{width:28px;height:28px}

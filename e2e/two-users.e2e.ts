@@ -102,6 +102,25 @@ try {
   await A.fill('#text', 'psst'); await A.press('#text', 'Enter');
   await B.waitForSelector('#clist button:has-text("random") .pill');
 
+  // typing indicator, pins, custom emoji
+  await B.click('#clist button:has-text("random")'); await B.waitForSelector('#msgs li:has-text("psst")');
+  await B.fill('#text', 'hel'); await A.waitForFunction(() => document.querySelector('#typing')?.textContent?.includes('bob is typing'), null, { timeout: 8000 }).catch(async (e) => { console.log('typing text:', JSON.stringify(await A.evaluate(() => [document.querySelector('#typing')?.textContent, document.querySelector('#chtitle')?.textContent, [...document.querySelectorAll('#clist button[aria-current=true]')].map((b) => b.textContent)]))); throw e; });
+  await B.fill('#text', '');
+  await msg(A, 'psst').locator('.more').click(); await A.click('dialog[open] button:has-text("Pin")');
+  await msg(B, 'psst').locator('.pinmark').waitFor({ timeout: 8000 });
+  await B.click('#pinsbtn'); await B.waitForSelector('dialog[open] .pinned:has-text("psst")'); await B.keyboard.press('Escape');
+  console.log('typing indicator and pinned messages verified in the encrypted community');
+  await msg(B, 'psst').locator('.more').click(); assert.equal(await B.locator('dialog[open] button:has-text("Pin")').count(), 0, 'members cannot pin'); await B.keyboard.press('Escape');
+  writeFileSync(join(tmpdir(), 'cv-emoji.png'), PNG);
+  await A.click('#manage'); await A.waitForSelector('dialog[open] h3:has-text("Custom emoji")');
+  const [chooser] = await Promise.all([A.waitForEvent('filechooser'), A.click('dialog[open] button:has-text("Add emoji")')]); await chooser.setFiles(join(tmpdir(), 'cv-emoji.png'));
+  await dialog(A, 'Emoji name', { name: 'party' }, 'Add'); await A.waitForSelector('dialog[open] .emorow:has-text(":party:")'); await A.keyboard.press('Escape');
+  await A.fill('#text', 'custom :party: here'); await A.press('#text', 'Enter');
+  await msg(B, 'custom').locator('img.cemoji').waitFor({ timeout: 10000 });
+  await msg(A, 'custom').locator('img.cemoji').waitFor({ timeout: 10000 });
+  console.log('custom emoji: uploaded by an admin, rendered for both people from an encrypted message');
+
+  for (const [n, p] of [['A', A], ['B', B]] as const) await p.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(async () => { console.log(n, 'dialog still open:', await p.evaluate(() => document.querySelector('dialog[open]')?.textContent?.slice(0, 120))); await p.keyboard.press('Escape'); });
   // voice: both join a voice channel; real audio must flow
   await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'Lounge', kind: 'voice' }, 'Create');
   await B.waitForSelector('#clist button:has-text("Lounge")');

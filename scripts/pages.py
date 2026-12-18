@@ -106,7 +106,7 @@ pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordere
 <p>One person is building this. Nothing here is a date. Items move when they are done and verified, and the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/LEDGER.md">engineering ledger</a> records what has been tested.</p>
 <h2>Next</h2><ul>
 <li>TURN relay support so voice and video work behind strict networks</li><li>A media server (SFU) so video scales beyond a few people, with simulcast and quality choices</li><li>Voice and video end-to-end encryption with MLS-derived keys</li><li>Per-person volume, soundboard and voice effects; verifying the desktop app's global push-to-talk on real hardware</li>
-<li>Threads and forums</li><li>Custom emoji and stickers</li>
+<li>Threads and forums</li><li>Stickers, animated emoji reactions and emoji in reactions</li>
 <li>Adding devices and members to existing encrypted conversations; encrypted key backup</li>
 <li>Accessibility audit with real assistive technology</li>
 <li>Head-to-head benchmarks against other chat servers, published with method and limits</li></ul>
@@ -120,6 +120,7 @@ pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordere
 
 pages['changelog'] = ("Changelog", "Every notable change to Converune.", """
 <h1>Changelog</h1>
+<div class="release"><h3>Typing indicators, pinned messages and custom emoji</h3><time>2026-12-18</time><p>You can see who is typing. Admins can pin up to 50 messages per channel (anyone can pin in a direct conversation) and everyone can open the pinned list. Admins can add up to 50 custom emoji per community and use them as :name: in messages. Custom emoji images are stored on the server, so unlike messages they are not end-to-end encrypted.</p></div>
 <div class="release"><h3>Start-up errors, badges and a Rust desktop shell</h3><time>2026-12-18</time><p>If the app cannot start, you now get an error panel with Reload and reset buttons instead of a blank page. Verified and OG badges appear next to names; only the operator can grant them. A Rust desktop shell (source in <code>desktop/</code>, no published binaries yet) wraps the web app and adds a global push-to-talk hotkey and a tray icon.</p></div>
 <div class="release"><h3>Voice controls, member list and a new look for the app</h3><time>2026-12-18</time><p>Speaking indicators light up around whoever is talking, measured on your own device. Mute and deafen show to everyone in the call. Push-to-talk (a key you choose, or a hold-to-talk button), a device picker for microphone, speaker and camera with a live level test, and echo, noise and gain switches. The app also gets a call card, a user panel, a member list with online status, and icons throughout.</p></div>
 <div class="release"><h3>Camera and screen sharing</h3><time>2026-12-18</time><p>Turn on a camera or share a screen (with its audio, where the browser allows) in any voice channel. Click a video to enlarge it. The sidebar shows who is live. Video is peer to peer, so it works best with a few people; there is no relay or media server yet. Tested with two Chromium browsers using Chromium's built-in test camera and screen sources.</p></div>
