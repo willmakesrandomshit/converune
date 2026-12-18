@@ -117,6 +117,36 @@ try {
   }
   console.log('voice stats (alice):', JSON.stringify(await audioFlows(A)));
   console.log('voice stats (bob):', JSON.stringify(await audioFlows(B)));
+  // speaking indicator: alice's fake microphone beeps, so bob must see her chip light up (measured locally on bob's side)
+  await B.waitForSelector('#voicepeople .chip.speaking:not(:has-text("You"))', { timeout: 30000 });
+  console.log('speaking indicator: bob sees alice speaking');
+  // mute: alice mutes; everyone sees the muted marker and her speaking indicator stops
+  await A.click('#umute'); await B.waitForSelector('#voicepeople .chip:not(:has-text("You")) .ib.off');
+  assert.equal(await A.evaluate(() => (window as any).__converune.micEnabled()), false, 'muted track is disabled');
+  await B.waitForFunction(() => ![...document.querySelectorAll('#voicepeople .chip.speaking')].some((c) => !c.textContent?.includes('You')), null, { timeout: 15000 });
+  await A.click('#umute'); await B.waitForFunction(() => !document.querySelector('#voicepeople .chip .ib.off'));
+  // deafen: bob's incoming audio is silenced locally
+  await B.click('#udeaf'); assert.ok(await B.evaluate(() => [...document.querySelectorAll('#audio audio')].every((a) => (a as HTMLAudioElement).muted)), 'deafen mutes incoming audio');
+  await B.click('#udeaf'); assert.ok(await B.evaluate(() => [...document.querySelectorAll('#audio audio')].every((a) => !(a as HTMLAudioElement).muted)));
+  // push to talk: set in Settings, then the mic only opens while the key is held
+  await A.click('#settings'); await A.waitForSelector('select[aria-label="Input mode"]');
+  await A.selectOption('select[aria-label="Input mode"]', 'ptt'); await A.keyboard.press('Escape'); await A.waitForSelector('dialog[open]', { state: 'detached' }).catch(() => {});
+  await A.waitForSelector('#vptt:not([hidden])');
+  assert.equal(await A.evaluate(() => (window as any).__converune.micEnabled()), false, 'push-to-talk: mic closed until the key is held');
+  await A.keyboard.down('Backquote'); await A.waitForFunction(() => (window as any).__converune.micEnabled() === true);
+  await A.keyboard.up('Backquote'); await A.waitForFunction(() => (window as any).__converune.micEnabled() === false, null, { timeout: 5000 });
+  console.log('push-to-talk: mic opens only while the key is held');
+  // device picker: switch microphone mid-call; audio must keep flowing to bob afterwards
+  await A.click('#settings'); await A.waitForSelector('select[aria-label="Microphone"]');
+  await A.selectOption('select[aria-label="Input mode"]', 'vad');
+  const mics = await A.$$eval('select[aria-label="Microphone"] option', (o) => o.map((x) => [(x as HTMLOptionElement).value, x.textContent]));
+  console.log('microphones offered:', JSON.stringify(mics));
+  assert.ok(mics.length >= 2, 'device list is populated');
+  const before = (await B.evaluate(() => (window as any).__converune.voiceStats()))[0].bytes;
+  await A.selectOption('select[aria-label="Microphone"]', mics[1][0]!); await A.keyboard.press('Escape');
+  await B.waitForFunction((b) => (window as any).__converune.voiceStats().then((st: any) => st[0].bytes > b + 1500), before, { timeout: 30000 });
+  assert.equal(await A.evaluate(() => (window as any).__converune.micEnabled()), true, 'mic open again in voice-activity mode');
+  console.log('device picker: switched microphone mid-call, audio still flows');
   // video + screen share: alice turns on a camera, then shares a screen; bob must receive and decode real frames for each
   async function videoFlows(p: Page, tiles: number) {
     for (let i = 0; i < 80; i++) {
@@ -133,13 +163,13 @@ try {
   await A.click('#vscreen'); await B.waitForSelector('#stage .tile.screen video');
   const scr = await videoFlows(B, 2); console.log('screen share: bob has tiles', JSON.stringify(scr.t));
   await B.waitForFunction(() => { const v = [...document.querySelectorAll('#stage video')] as HTMLVideoElement[]; return v.length === 2 && v.every((x) => x.videoWidth > 0 && x.readyState >= 2); }, null, { timeout: 30000 }); // each tile shows a decoded picture
-  await B.waitForFunction(() => document.querySelector('#clist')?.textContent?.includes('live'));
+  await B.waitForFunction(() => document.querySelector('#clist')?.textContent?.includes('LIVE'));
   if (process.env.SHOT_VIDEO) await B.screenshot({ path: process.env.SHOT_VIDEO });
   await B.click('#stage .tile.screen'); await B.waitForSelector('#stage .tile.screen.focus'); // enlarge
   assert.equal(await B.locator('#stage .tile:visible').count(), 1, 'focused tile fills the stage');
   await A.click('#vscreen'); await B.waitForFunction(() => (window as any).__converune.tiles().length === 1); // screen stops, camera stays
   await A.click('#vcam'); await B.waitForFunction(() => (window as any).__converune.tiles().length === 0);
-  await B.waitForSelector('#stage', { state: 'hidden' });
+  await B.waitForSelector('#stage .grid', { state: 'hidden' });
   // mid-call join after sharing started: bob leaves and rejoins while alice shares her camera
   await A.click('#vcam'); await B.waitForSelector('#stage .tile.camera video');
   await B.click('#vleave'); await B.click('#clist button:has-text("Lounge")'); await B.waitForSelector('#voicebar:not([hidden])');

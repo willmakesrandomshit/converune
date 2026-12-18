@@ -26,15 +26,13 @@
 <div id="app" hidden>
   <nav id="communities" aria-label="Communities and direct messages"></nav>
   <aside id="channels" aria-label="Channels">
-    <header id="cname"></header>
+    <header class="chead"><span id="cname"></span><span class="hacts"><button id="newChannel" class="ghost icon" aria-label="New channel"></button><button id="people" class="ghost icon" aria-label="People and encryption codes"></button><button id="manage" class="ghost icon" aria-label="Manage community"></button></span></header>
     <ul id="clist"></ul>
-    <div id="voicebar" hidden><span id="voicelabel"></span><button id="vmute" class="ghost" aria-pressed="false">Mute</button><button id="vcam" class="ghost" aria-pressed="false">Camera</button><button id="vscreen" class="ghost" aria-pressed="false">Share screen</button><button id="vleave" class="ghost">Leave</button></div>
-    <div class="tools">
-      <button id="newChannel" class="ghost">+ channel</button>
-      <button id="people" class="ghost">People</button>
-      <button id="manage" class="ghost">Manage</button>
-      <button id="settings" class="ghost">Settings</button>
+    <div id="voicebar" hidden>
+      <div class="vhead"><span class="vdot" aria-hidden="true"></span><span class="vtxt"><b>Voice connected</b><small id="voicelabel"></small></span><button id="vleave" class="ghost icon danger" aria-label="Leave voice"></button></div>
+      <div class="vbtns"><button id="vcam" class="ghost icon" aria-pressed="false" aria-label="Camera"></button><button id="vscreen" class="ghost icon" aria-pressed="false" aria-label="Share screen"></button><button id="vptt" class="ghost" hidden>Hold to talk</button></div>
     </div>
+    <div class="me"><span id="meav" class="meav"></span><span class="who"><b id="mename"></b><small id="mestatus"></small></span><button id="umute" class="ghost icon" aria-pressed="false" aria-label="Mute microphone"></button><button id="udeaf" class="ghost icon" aria-pressed="false" aria-label="Deafen"></button><button id="settings" class="ghost icon" aria-label="Settings"></button></div>
   </aside>
   <section id="chat">
     <header>
@@ -42,8 +40,9 @@
       <span id="chtitle"></span>
       <form id="searchForm" role="search"><input id="search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search this community" maxlength="100"></form>
       <span id="conn" role="status">offline</span>
+      <button id="togglemembers" class="ghost icon" aria-label="Show or hide member list" aria-pressed="true"></button>
     </header>
-    <section id="stage" aria-label="Video and screen shares" hidden><div class="grid"></div></section>
+    <section id="stage" aria-label="Voice channel" hidden><div id="voicepeople" aria-label="People in this voice channel"></div><div class="grid" hidden></div></section>
     <div id="more-wrap"><button id="older" class="ghost" hidden>Load older messages</button></div>
     <ol id="msgs" aria-live="polite" aria-label="Messages"></ol>
     <div id="replybar" hidden><span id="replytext"></span><button id="replycancel" class="ghost" aria-label="Cancel reply">&times;</button></div>
@@ -55,6 +54,7 @@
       <button id="send">Send</button>
     </form>
   </section>
+  <aside id="members" aria-label="Members"></aside>
 </div>
 <dialog id="dlg" aria-labelledby="dlgTitle"><form method="dialog" id="dlgForm"><h2 id="dlgTitle"></h2><div id="dlgBody"></div><div class="row"><button value="ok" id="dlgOk">OK</button><button value="cancel" id="dlgCancel" class="ghost" formnovalidate>Cancel</button></div></form></dialog>
 <div id="toast" role="status" aria-live="polite"></div>

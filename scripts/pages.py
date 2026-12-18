@@ -21,6 +21,7 @@ pages['compare'] = ("Converune compared with Discord", "An honest comparison: wh
 <thead><tr><th>Area</th><th>Converune</th><th>Discord</th></tr></thead><tbody>
 <tr><th>Text messages</th><td class="y">End-to-end encrypted by default in communities, DMs and groups</td><td class="n">Not end-to-end encrypted. Discord has said it does not plan to change this for text.</td></tr>
 <tr><th>Voice calls</th><td class="p">Peer-to-peer mesh, up to 8 people. WebRTC transport encryption only; calls are not end-to-end encrypted by our own protocol.</td><td class="y">End-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
+<tr><th>Voice controls</th><td class="p">Speaking indicators, mute, deafen, push-to-talk, microphone, speaker and camera pickers, echo, noise and gain toggles. Push-to-talk only works while the tab is focused; no per-person volume, soundboard or effects.</td><td class="y">All of these, plus global push-to-talk in the desktop app</td></tr>
 <tr><th>Video and screen sharing</th><td class="p">Camera and screen share work, peer to peer. Each stream is uploaded once per viewer, so it suits small groups; no relay for strict networks, no stream-quality choices, no "Go Live" audience or stage channels.</td><td class="y">Mature, scales to large audiences, end-to-end encrypted</td></tr>
 <tr><th>Server-side search</th><td class="p">Works in unencrypted communities only. Encrypted communities cannot be searched by the server, and an on-device index is not built.</td><td class="y">Full search</td></tr>
 <tr><th>Bots and integrations</th><td class="p">Bot tokens and webhooks work in unencrypted communities. No bot library ecosystem yet.</td><td class="y">Large ecosystem</td></tr>
@@ -104,7 +105,7 @@ pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordere
 <h1>Roadmap</h1>
 <p>One person is building this. Nothing here is a date. Items move when they are done and verified, and the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/LEDGER.md">engineering ledger</a> records what has been tested.</p>
 <h2>Next</h2><ul>
-<li>TURN relay support so voice and video work behind strict networks</li><li>A media server (SFU) so video scales beyond a few people, with simulcast and quality choices</li><li>Voice and video end-to-end encryption with MLS-derived keys</li><li>Speaking indicators, push-to-talk, noise-suppression and device settings</li>
+<li>TURN relay support so voice and video work behind strict networks</li><li>A media server (SFU) so video scales beyond a few people, with simulcast and quality choices</li><li>Voice and video end-to-end encryption with MLS-derived keys</li><li>Global push-to-talk (needs a desktop app), per-person volume, soundboard and voice effects</li>
 <li>Threads and forums</li><li>Custom emoji and stickers</li>
 <li>Adding devices and members to existing encrypted conversations; encrypted key backup</li>
 <li>Accessibility audit with real assistive technology</li>
@@ -119,6 +120,7 @@ pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordere
 
 pages['changelog'] = ("Changelog", "Every notable change to Converune.", """
 <h1>Changelog</h1>
+<div class="release"><h3>Voice controls, member list and a new look for the app</h3><time>2026-12-18</time><p>Speaking indicators light up around whoever is talking, measured on your own device. Mute and deafen show to everyone in the call. Push-to-talk (a key you choose, or a hold-to-talk button), a device picker for microphone, speaker and camera with a live level test, and echo, noise and gain switches. The app also gets a call card, a user panel, a member list with online status, and icons throughout.</p></div>
 <div class="release"><h3>Camera and screen sharing</h3><time>2026-12-18</time><p>Turn on a camera or share a screen (with its audio, where the browser allows) in any voice channel. Click a video to enlarge it. The sidebar shows who is live. Video is peer to peer, so it works best with a few people; there is no relay or media server yet. Tested with two Chromium browsers using Chromium's built-in test camera and screen sources.</p></div>
 <div class="release"><h3>Rename to Converune</h3><time>2026-12-18</time><p>The project is now Converune. New logo, app icon, colours and website. The old <code>/concord</code> address redirects to <code>/converune</code>, existing accounts and data carry over, and your encrypted-message keys stay in your browser unchanged.</p></div>
 <div class="release"><h3>End-to-end encrypted communities and images</h3><time>2026-12-18</time><p>Channels in communities are encrypted by default, along with images. Members join and leave encrypted groups automatically.</p></div>

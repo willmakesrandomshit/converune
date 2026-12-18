@@ -26,7 +26,7 @@ export interface AppOptions {
 }
 export interface App { server: Server; port: number; close(): Promise<void> }
 
-type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; media: { camera: boolean; screen: boolean } };
+type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
 type Raw = { raw: true; status: number; headers: Record<string, string>; body: Buffer | string };
 
 export async function createApp(opts: AppOptions = {}): Promise<App> {
@@ -94,14 +94,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const notifyUser = (uid: string, event: unknown) => { for (const c of sockets) if (c.userId === uid) send(c.ws, event); };
   const voiceUsers = (ch: string) => [...(voice.get(ch)?.keys() ?? [])];
   // who has a camera or screen share live in a voice channel (the media itself is peer-to-peer and never touches the server)
-  const voiceMedia = (ch: string) => Object.fromEntries([...(voice.get(ch)?.entries() ?? [])].filter(([, e]) => e.media.camera || e.media.screen).map(([id, e]) => [id, e.media]));
+  const voiceMedia = (ch: string) => Object.fromEntries([...(voice.get(ch)?.entries() ?? [])].filter(([, e]) => e.media.camera || e.media.screen || e.media.muted || e.media.deaf).map(([id, e]) => [id, e.media]));
   function voiceLeave(c: Entry) {
     const ch = c.voiceChannel, comm = c.voiceCommunity;
     if (!ch) return;
     const room = voice.get(ch);
     if (room && room.get(c.userId!) === c) room.delete(c.userId!);
     if (room && !room.size) voice.delete(ch);
-    c.voiceChannel = null; c.voiceCommunity = null; c.media = { camera: false, screen: false };
+    c.voiceChannel = null; c.voiceCommunity = null; c.media = { camera: false, screen: false, muted: false, deaf: false };
     if (comm) broadcast(comm, { type: 'voice.state', channelId: ch, users: voiceUsers(ch), media: voiceMedia(ch) });
   }
   const voiceDropFromCommunity = (uid: string, cid: string) => { for (const c of sockets) if (c.userId === uid && c.voiceCommunity === cid) voiceLeave(c); };
@@ -1094,7 +1094,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const wss = new WebSocketServer({ server, path: base + '/ws', maxPayload: 64 * 1024 });
   wss.on('connection', (ws, req) => {
     const ip = clientIp(req, trustProxy);
-    const c: Entry = { ws, userId: null, tokenHash: null, ip, alive: true, voiceChannel: null, voiceCommunity: null, msgCount: 0, media: { camera: false, screen: false } };
+    const c: Entry = { ws, userId: null, tokenHash: null, ip, alive: true, voiceChannel: null, voiceCommunity: null, msgCount: 0, media: { camera: false, screen: false, muted: false, deaf: false } };
     let perIp = 0; for (const s of sockets) if (s.ip === ip) perIp++;
     if (limited && perIp >= 30) return void ws.close(4429, 'too many connections');
     sockets.add(c);
@@ -1131,7 +1131,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         } else if (m.type === 'voice.leave') voiceLeave(c);
         else if (m.type === 'voice.media') {
           if (!c.voiceChannel || !c.voiceCommunity) throw new HttpError(400, 'join a voice channel first');
-          c.media = { camera: m.camera === true, screen: m.screen === true };
+          c.media = { camera: m.camera === true, screen: m.screen === true, muted: m.muted === true, deaf: m.deaf === true };
           broadcast(c.voiceCommunity, { type: 'voice.state', channelId: c.voiceChannel, users: voiceUsers(c.voiceChannel), media: voiceMedia(c.voiceChannel) });
         }
         else if (m.type === 'voice.signal') {
