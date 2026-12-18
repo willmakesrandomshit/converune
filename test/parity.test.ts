@@ -128,7 +128,8 @@ test('categories, layout reorder and announcement channels', async () => {
     const body = { categories: [c2.id, c1.id], channels: [{ id: news.id, categoryId: c1.id }, { id: t.ch, categoryId: c2.id }] };
     assert.equal((await call(t.base, 'PUT', layout, t.member.token, body)).status, 403);
     assert.equal((await call(t.base, 'PUT', layout, t.owner.token, { ...body, categories: [c2.id] })).status, 400, 'must list every category');
-    assert.equal((await call(t.base, 'PUT', layout, t.owner.token, { ...body, channels: [body.channels[0]] })).status, 400, 'must list every channel');
+    assert.equal((await call(t.base, 'PUT', layout, t.owner.token, { ...body, channels: [...body.channels, { id: 'bogus', categoryId: null }] })).status, 400, 'unknown channels are refused');
+    assert.equal((await call(t.base, 'PUT', layout, t.owner.token, { ...body, channels: [body.channels[0], body.channels[0]] })).status, 400, 'duplicates are refused');
     assert.equal((await call(t.base, 'PUT', layout, t.owner.token, body)).status, 200);
     const mine = (await call(t.base, 'GET', '/communities', t.member.token)).data.communities.find((c: any) => c.id === t.comm.id);
     assert.deepEqual(mine.categories.map((c: any) => c.name), ['Chat', 'Info']);

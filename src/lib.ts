@@ -59,8 +59,10 @@ export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
 }
 
 export async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
-  const chunks: Buffer[] = []; let size = 0;
-  for await (const c of req) { size += c.length; if (size > limit) throw new HttpError(413, 'body too large'); chunks.push(c); }
+  const chunks: Buffer[] = []; let size = 0, over = false;
+  // On overflow keep reading (and discarding, up to a hard cap) so the client receives a clean 413 instead of a reset connection.
+  for await (const c of req) { size += c.length; if (size > limit) { over = true; chunks.length = 0; if (size > limit + 16 * 1024 * 1024) break; continue; } if (!over) chunks.push(c); }
+  if (over) throw new HttpError(413, 'body too large');
   return Buffer.concat(chunks);
 }
 
@@ -70,6 +72,14 @@ export function sniffImage(b: Buffer): string | null {
   if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
   if (b.length > 6 && (b.subarray(0, 6).toString('latin1') === 'GIF87a' || b.subarray(0, 6).toString('latin1') === 'GIF89a')) return 'image/gif';
   if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return null;
+}
+
+export function sniffAudio(b: Buffer): string | null {
+  if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE') return 'audio/wav';
+  if (b.length > 4 && b.subarray(0, 4).toString('latin1') === 'OggS') return 'audio/ogg';
+  if (b.length > 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'audio/webm';
+  if (b.length > 3 && (b.subarray(0, 3).toString('latin1') === 'ID3' || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0))) return 'audio/mpeg';
   return null;
 }
 
