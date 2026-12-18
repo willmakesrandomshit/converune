@@ -39,6 +39,7 @@ E2EE for channels and images, video/screen share, TURN, native apps, push/email,
 
 ## Rename to Converune (2026-12-18)
 Done and verified on the renamed tree: typecheck clean, 32 unit/integration tests pass (28 earlier plus 4 new: legacy `/concord` redirect, `converune.db`/`concord.db` fallback, website pages, demo-account sweep), two-browser E2E passes (including encrypted DM and community). The website's live demo was run in Chromium against a real server: two throwaway accounts, real MLS encryption, ciphertext shown next to plaintext, accounts deleted. Screenshots are regenerated from the running app with real encrypted messages decrypted by a real browser.
+Deployed 2026-12-18: DB and tunnel config backed up first; LaunchAgent `com.wilbot.converune` (with `LEGACY_BASE_PATH=/concord`); tunnel rule for `/converune` added and `cloudflared` restarted; GitHub repo renamed to `converune`. Afterwards: `/converune/` 200, `/concord/app` 301 to `/converune/app`, `/`, `/chat`, `/code` 200, `/beta/cocode` 401 as before, `verify-server.sh` all green, `e2e/live-smoke.ts` against `https://wilbot.link/converune` PASS (signup, WebSocket, encrypted community and DM through Cloudflare, cleanup), and the website demo passed live in Chromium. Existing production database (`concord.db`, auto-detected) was carried over unchanged.
 Compatibility by design: the old database file is auto-detected; the browser key store keeps its legacy IndexedDB name so existing encrypted-message keys survive; structure exports in either format import.
 
 ## History
