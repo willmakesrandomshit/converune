@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concord: open, self-hostable community chat (pre-alpha)</title>
+<meta name="description" content="Concord is an early-stage, open, self-hostable chat platform for communities. Pre-alpha: runs locally, no hosted service yet.">
+<style>
+:root{--bg:#f6efe4;--panel:#ece1cf;--ink:#2a1f17;--mute:#6d5e4d;--ember:#a8400f;--line:#d8c8b0}
+@media(prefers-color-scheme:dark){:root{--bg:#1b1511;--panel:#251d17;--ink:#f1e6d6;--mute:#b3a491;--ember:#ff8a4c;--line:#3a2e24}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.6 ui-serif,Georgia,"Iowan Old Style",serif}
+a{color:var(--ember)}:focus-visible{outline:3px solid var(--ember);outline-offset:2px}
+.wrap{max-width:880px;margin:0 auto;padding:0 22px}
+header.hero{padding:9vh 0 5vh}
+h1{font-size:clamp(3.2rem,10vw,6rem);line-height:1;margin:0;letter-spacing:-.04em}h1 span{color:var(--ember);font-style:italic}
+.lede{font-size:1.5rem;line-height:1.35;max-width:34ch;margin:1.2rem 0}
+.status{border:1px solid var(--ember);padding:.9rem 1.1rem;margin:1.6rem 0;background:var(--panel)}
+.status b{color:var(--ember)}
+h2{font-size:1.9rem;letter-spacing:-.02em;margin:3.2rem 0 .6rem;border-top:1px solid var(--line);padding-top:1.4rem}
+ul{padding-left:1.2rem}li{margin:.35rem 0}
+.cols{display:grid;grid-template-columns:1fr 1fr;gap:28px}
+@media(max-width:700px){.cols{grid-template-columns:1fr}}
+.shots{display:grid;grid-template-columns:2fr 1fr;gap:18px;align-items:start}
+@media(max-width:700px){.shots{grid-template-columns:1fr}}
+figure{margin:0}img{max-width:100%;height:auto;border:1px solid var(--line);display:block}
+figcaption{color:var(--mute);font-size:.85rem;margin-top:.4rem}
+pre{background:var(--panel);border:1px solid var(--line);padding:1rem;overflow:auto;font-size:.9rem}
+.todo li{color:var(--mute)}
+footer{margin:4rem 0 3rem;color:var(--mute);font-size:.85rem;border-top:1px solid var(--line);padding-top:1rem}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="hero">
+  <h1>Con<span>cord</span></h1>
+  <p class="lede">Community chat that belongs to the people in it.</p>
+  <p>An open-source, self-hostable alternative to Discord. No ads, no data sales, no telemetry, no paywalled basics, no forced AI.</p>
+  <div class="status" role="note"><b>Pre-alpha.</b> Concord runs on a developer machine today. There is no hosted service, no downloadable app and no public source repository yet, so there is nothing to sign up for. This page describes what has actually been built and tested, and what has not.</div>
+</header>
+
+<h2>What works today</h2>
+<p>Each item below is covered by automated tests, including an end-to-end test that drives two separate browsers through the interface.</p>
+<div class="cols">
+<ul>
+  <li>Accounts with scrypt-hashed passwords, device list and remote sign-out</li>
+  <li>Communities, channels, expiring invite links (stored only as hashes)</li>
+  <li>Owner / admin / member roles, kick, ban, moderation audit log</li>
+  <li>Real-time messaging, edit and delete, saved to disk and restart-safe</li>
+</ul>
+<ul>
+  <li>Direct messages and group chats, visible only to their members</li>
+  <li>Blocking, enforced on the server</li>
+  <li>Reconnect without losing or duplicating messages</li>
+  <li>Phone-sized layout, light and dark, reduced-motion friendly</li>
+</ul>
+</div>
+
+<h2>What it looks like</h2>
+<div class="shots">
+<figure><img src="img/dm.png" width="1100" height="700" alt="Concord desktop window showing a direct message conversation with a community list on the left."><figcaption>Direct messages, desktop. Real test-run screenshot.</figcaption></figure>
+<figure><img src="img/mobile.png" width="390" height="780" alt="Concord on a phone-width screen with the channel drawer open."><figcaption>Phone layout with the channel drawer.</figcaption></figure>
+</div>
+
+<h2>What it does not do yet</h2>
+<ul class="todo">
+  <li>Voice, video and screen sharing (not started)</li>
+  <li>File uploads, search, notifications, presence</li>
+  <li>Bots, webhooks and a developer API, themes and extensions</li>
+  <li>Passkeys and two-factor sign-in</li>
+  <li>End-to-end encryption. <strong>Nothing here is end-to-end encrypted</strong>, and no encryption claims are made.</li>
+  <li>Data export and migration tools</li>
+  <li>Packaged self-hosting: Docker files are written but have not yet been built or tested</li>
+</ul>
+
+<h2>Principles</h2>
+<ul>
+  <li><b>You own the community.</b> Self-hosting and full data export are design requirements, not extras.</li>
+  <li><b>No unauthorised migration.</b> Moving from other platforms will only use official exports and APIs, never account tokens or scraping.</li>
+  <li><b>Honest claims.</b> No performance or security claim is made without a test or measurement behind it.</li>
+  <li><b>Open source.</b> A licence has been recommended (AGPL-3.0 for the server, permissive for SDKs) but is not yet finalised.</li>
+</ul>
+
+<h2>Try it locally</h2>
+<p>Developers only, for now. Requires Node 24 or newer.</p>
+<pre>npm install
+npm start      # http://localhost:8080</pre>
+<p>Source access will be announced here when the repository is public.</p>
+
+<footer>Concord is a working name and has not been cleared for trademark use; other products already use similar names. Last updated 18 December 2026.</footer>
+</div>
+</body>
+</html>
