@@ -31,6 +31,7 @@ E2EE, video/screen share, TURN, native apps, push/email, threads/forums/polls/ev
 
 ## Decisions / risks needing the owner
 - **Licence:** AGPL-3.0 added provisionally (ADR 0002). Owner to confirm.
+- **E2EE:** designed (ADR 0003, MLS) and feasibility-spiked, **not implemented**. The live app is not end-to-end encrypted.
 - **Name:** "Concord" is uncleared and collides with existing products (docs/RESEARCH.md). No logo beyond a placeholder SVG mark.
 - **Hosting:** open public signups on a home machine means the owner is the de-facto operator/moderator (illegal-content reports, takedowns, abuse). Legal pages name no contact other than the GitHub repo. Consider `REGISTRATION=closed` or an invite-only phase if that is too much.
 - The earlier static page at `/concord` in the Next.js release directory is now shadowed by the tunnel rule and can be removed.

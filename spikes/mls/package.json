@@ -1,0 +1,11 @@
+{
+  "name": "concord-mls-spike",
+  "private": true,
+  "type": "module",
+  "description": "Feasibility spike only. Not used by the app.",
+  "dependencies": {
+    "ts-mls": "2.0.0",
+    "@noble/hashes": "2.4.0",
+    "@noble/curves": "2.4.0"
+  }
+}
