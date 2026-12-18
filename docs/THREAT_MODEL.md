@@ -2,7 +2,7 @@
 
 **Assets:** accounts, message content, uploads, availability. **Not protected:** message confidentiality from the server operator or host. There is **no end-to-end encryption**; TLS (via Cloudflare) protects transit only.
 
-## Controls in place (each has a test)
+## Controls in place (most are exercised by tests in `test/`; WS frame-size, quota and heartbeat limits are implemented but not specifically tested)
 | Threat | Control |
 |---|---|
 | Credential stuffing / brute force | scrypt hashes; per-IP and per-username lockout; constant-time verify incl. unknown users |
