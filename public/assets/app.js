@@ -73,13 +73,13 @@ function download(name, text) {
 }
 
 // ---------- dialogs (native <dialog>: focus trap, Esc to close) ----------
-async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel } = {}) {
+async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, needsOk } = {}) {
   // A previous dialog may still be closing; let its queued 'close' event fire first so it cannot resolve this one.
   if ($('#dlg').open) $('#dlg').close();
   await sleep(0);
   return new Promise((resolve) => {
     const d = $('#dlg'), body = $('#dlgBody');
-    $('#dlgTitle').textContent = title; $('#dlgOk').textContent = ok; $('#dlgOk').hidden = !fields.length && !content?.dataset?.needsOk;
+    $('#dlgTitle').textContent = title; $('#dlgOk').textContent = ok; $('#dlgOk').hidden = !fields.length && !needsOk && !content?.dataset?.needsOk;
     $('#dlgCancel').textContent = cancel ?? (fields.length ? 'Cancel' : 'Close');
     body.replaceChildren(...fields.map((f) => el('label', {}, f.label, f.type === 'select'
       ? el('select', { name: f.name }, ...f.options.map(([v, t]) => el('option', { value: v, textContent: t })))
@@ -206,6 +206,7 @@ async function composerState(ch) {
     else if (!(await S.e2ee.hasGroup(gidOf(ch)))) { ok = false; why = ch.cid ? 'Waiting for a member who is online to let you in…' : "This conversation can't be read on this device."; }
   }
   if (ok && ch.kind === 'announce' && !isAdminRole(S.cur?.role)) { ok = false; why = 'Only admins can post in announcement channels'; }
+  if (ok && ch.canSend === false) { ok = false; why = 'You can read this channel but not post in it'; }
   $('#text').disabled = !ok; $('#send').disabled = !ok; if (!ok) $('#text').placeholder = why;
 }
 let rebuildGen = 0, rebuildQueued = false;
@@ -253,6 +254,17 @@ const typingSent = new Map(); // per channel, so typing somewhere else never sup
 $('#text').addEventListener('input', () => { if (S.chan && Date.now() - (typingSent.get(S.chan.id) ?? 0) > 3000 && $('#text').value.trim()) { typingSent.set(S.chan.id, Date.now()); wsSend({ type: 'typing', channelId: S.chan.id }); } });
 
 // ---------- pinned messages ----------
+async function channelPermissions(ch) {
+  const [{ roles }, { overrides }] = await Promise.all([api('GET', `/communities/${S.cur.id}/roles`), api('GET', `/channels/${ch.id}/overrides`)]);
+  const rows = [{ id: 'everyone', name: '@everyone' }, ...roles], cur = (id) => overrides.find((o) => o.roleId === id) ?? { view: 0, send: 0 };
+  const opts = (name, val) => el('select', { name }, ...[['0', 'Inherit'], ['1', 'Allow'], ['-1', 'Deny']].map(([v, t]) => el('option', { value: v, textContent: t, selected: String(val) === v })));
+  const grid = el('div', { className: 'permgrid' }, el('b', { textContent: 'Role' }), el('b', { textContent: 'View' }), el('b', { textContent: 'Send' }),
+    ...rows.flatMap((r) => [el('span', { textContent: r.name }), opts('v_' + r.id, cur(r.id).view), opts('s_' + r.id, cur(r.id).send)]));
+  const v = await ask('Permissions: ' + ch.name, [], { ok: 'Save', needsOk: true, content: el('div', {}, el('p', { className: 'fine', textContent: 'Deny View for @everyone and allow it for a role to make a private channel. Admins and the owner always have access. Hidden channels are withheld by the server; messages in encrypted communities are still encrypted with the community key shared by every member.' }), grid), });
+  if (!v) return;
+  const list = rows.map((r) => ({ roleId: r.id, view: Number(v['v_' + r.id] ?? 0), send: Number(v['s_' + r.id] ?? 0) }));
+  try { await api('PUT', `/channels/${ch.id}/overrides`, { overrides: list }); toast('Permissions saved'); } catch (e) { toast(e.message); }
+}
 $('#chanset').onclick = async () => {
   const ch = S.chan; if (!ch || !S.cur) return;
   const v = await ask('Channel settings', [
@@ -260,11 +272,13 @@ $('#chanset').onclick = async () => {
     { name: 'topic', label: 'Topic (shown in the header)', value: ch.topic ?? '', max: 256, required: false },
     { name: 'slowmode', label: 'Slowmode, seconds between messages per member (0 = off)', value: String(ch.slowmode ?? 0), max: 5 },
     { name: 'nsfw', label: 'Age-restricted content', type: 'select', options: [['no', 'No'], ['yes', 'Yes, mark as NSFW']] },
+    { name: 'perms', label: 'Open the permissions editor after saving?', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] },
     ...((S.cur.categories ?? []).length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...S.cur.categories.map((k) => [k.id, k.name])] }] : [])], { ok: 'Save' });
   if (!v) return;
   if (v.categoryId !== undefined && (v.categoryId || null) !== (ch.categoryId ?? null)) await moveChannel(ch.id, null, v.categoryId || null);
   try { await api('PATCH', `/channels/${ch.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes' }); toast('Channel updated'); }
   catch (e) { toast(e.message); }
+  if (v.perms === 'yes') channelPermissions(ch).catch((e) => toast(e.message));
 };
 $('#pinsbtn').onclick = async () => {
   if (!S.chan || S.chan.kind === 'voice') return;
@@ -395,7 +409,7 @@ function drawSidebar() {
   const ul = $('#clist'); ul.replaceChildren();
   const dm = S.mode === 'dm';
   setIcon($('#newChannel'), 'plus', dm ? 'New message' : 'New channel');
-  $('#newChannel').hidden = !dm && !isAdminRole(S.cur?.role);
+  $('#newChannel').hidden = !dm && !hasPerm('manage_channels');
   $('#manage').hidden = dm || !S.cur; $('#people').hidden = !S.cur && !(dm && S.chan);
   if (dm) {
     $('#cname').textContent = 'Direct messages';
@@ -403,14 +417,14 @@ function drawSidebar() {
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
     $('#cname').textContent = (S.cur.e2ee ? '🔒 ' : '') + S.cur.name;
-    const cats = S.cur.categories ?? [], admin = isAdminRole(S.cur.role), known = new Set(cats.map((k) => k.id));
+    const cats = S.cur.categories ?? [], admin = hasPerm('manage_channels'), known = new Set(cats.map((k) => k.id));
     const groups = [{ cat: null, chans: S.cur.channels.filter((c) => !c.categoryId || !known.has(c.categoryId)) }, ...cats.map((k) => ({ cat: k, chans: S.cur.channels.filter((c) => c.categoryId === k.id) }))];
     for (const g of groups) {
       if (g.cat || (cats.length && admin)) ul.append(categoryHeader(g.cat, admin));
     for (const ch of g.chans) {
       const voice = ch.kind === 'voice';
       ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === ch.id || S.voice?.ch === ch.id, className: ch.unread ? 'unread' : '', onclick: () => (voice ? joinVoice(ch) : open(ch)) },
-        el('span', { className: 'cn' }, ch.kind === 'announce' ? el('span', { className: 'ann', title: 'Announcement channel', textContent: '📣' }) : icon(voice ? 'speaker' : 'hash'), ch.name), ch.unread && !isMuted(ch.id) ? el('span', { className: 'pill', textContent: num(ch.mentions || ch.unread) }) : null)));
+        el('span', { className: 'cn' }, ch.kind === 'announce' ? el('span', { className: 'ann', title: 'Announcement channel', textContent: '📣' }) : icon(voice ? 'speaker' : 'hash'), ch.name, ch.private ? el('span', { className: 'ann', title: 'Private channel', textContent: ' 🔒' }) : null), ch.unread && !isMuted(ch.id) ? el('span', { className: 'pill', textContent: num(ch.mentions || ch.unread) }) : null)));
       decorateDrag(ul.lastElementChild, ch, admin);
       if (voice && ch.voiceUsers?.length) ul.append(el('ul', { className: 'vu' }, ...ch.voiceUsers.map((id) => el('li', { className: 'vuser' + (S.voice?.speaking.has(id) ? ' speaking' : ''), 'data-uid': id }, avatar(S.names.get(id) ?? 'someone'), el('span', { textContent: S.names.get(id) ?? 'someone' }), ...mediaBadges(ch.voiceMedia?.[id])))));
     }
@@ -423,7 +437,7 @@ function updateTitle() {
   document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
-  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return []; }
+  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); if (m.color) roleColors.set(m.username, m.color); else roleColors.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return []; }
 }
 // ---------- member list (right-hand column) ----------
 const roster = { id: null, list: [] };
@@ -444,7 +458,7 @@ function drawMembers() {
       el('span', { className: 'pav' }, avatar(m.username), el('i', { className: 'pdot ' + (m.id === S.me.id ? S.me.presence : S.presence.get(m.id)?.mode ?? m.mode ?? '') })),
       el('span', { className: 'mtext' }, el('b', {}, m.nickname || m.username, ...(m.nickname ? [el('span', { className: 'nick', textContent: m.username })] : []), ...badgeEls(m.badges)), pres ? el('small', { textContent: pres }) : null),
       m.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : m.role !== 'member' ? el('span', { className: 'rtag ' + m.role, textContent: m.role }) : null);
-    b.style.setProperty('--vc', voiceOf(m.username)); return b;
+    b.style.setProperty('--vc', voiceOf(m.username)); { const nb = b.querySelector('.mtext b'), c = roleColors.get(m.username); if (nb && c) nb.style.setProperty('color', c); } return b;
   };
   const online = sorted.filter(on), offline = sorted.filter((m) => !on(m));
   box.replaceChildren(...[el('h2', { textContent: S.mode === 'dm' ? 'In this conversation' : 'Members' }),
@@ -514,7 +528,7 @@ async function open(ch, title, dmId) {
   S.chan = { ...ch, dmId }; refreshMembersSoon(); drawTyping(); $('#pinsbtn').hidden = ch.kind === 'voice'; S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
   $('#chtitle').textContent = title ?? '# ' + ch.name;
   $('#chtopic').textContent = !dmId && ch.topic ? ch.topic : ''; $('#chtopic').title = $('#chtopic').textContent;
-  $('#chanset').hidden = !!dmId || !isAdminRole(S.cur?.role);
+  $('#chanset').hidden = !!dmId || !hasPerm('manage_channels');
   $('#composer').hidden = ch.kind === 'voice';
   composerState(S.chan);
   $('#chat').classList.remove('open'); $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false');
@@ -552,6 +566,9 @@ const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', min
 // every person gets one of six "voice" colours, stable by username
 function voiceOf(name) { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `var(--v${1 + (h % 6)})`; }
 const initials = (n) => String(n ?? '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
+const roleColors = new Map(); // username -> #rrggbb of their top coloured role
+const whoEl = (name) => { const w = el('span', { className: 'who', textContent: name ?? 'unknown' }); const c = roleColors.get(name); if (c) w.style.setProperty('color', c); return w; };
+const hasPerm = (p) => S.mode === 'community' && !!S.cur && (isAdminRole(S.cur.role) || !!S.cur.myPerms?.includes(p));
 const avatars = new Map(), avatarUrls = new Map(); // username -> { id, ver }
 function avatarUrl(id, ver) {
   const k = id + ':' + ver;
@@ -568,7 +585,7 @@ function msgEl(m, cont) {
   li.style.setProperty('--vc', voiceOf(m.author));
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
-  col.append(el('div', { className: 'head' }, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.replyTo) col.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
   const body = el('div', { className: 'body' }); body.append(md(m.content)); col.append(body);
   if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id, a.key, a.mime).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
@@ -645,7 +662,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji') {
   $('#emobtn').onclick = () => openEmojiPicker((v) => { input.setRangeText(v + ' ', input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end'); input.focus(); });
 })();
 async function messageActions(m) {
-  const mine = m.authorId === S.me.id, canMod = S.mode === 'community' && isAdminRole(S.cur?.role);
+  const mine = m.authorId === S.me.id, canMod = hasPerm('delete_messages'), canPin = S.mode === 'dm' || hasPerm('pin');
   const box = el('div', {},
     el('div', { className: 'emojis' }, ...EMOJI.map((e) => el('button', { type: 'button', 'aria-label': 'React ' + e, textContent: e, onclick: () => { closeDlg(); react(m, e, !m.reactions.find((r) => r.emoji === e)?.users.includes(S.me.id)); } }))),
     el('div', { className: 'row' }, btn('More emoji…', () => { closeDlg(); openEmojiPicker((e) => react(m, e, true), 'React with…'); })),
@@ -654,7 +671,7 @@ async function messageActions(m) {
       !m.deleted ? btn('Forward', () => { closeDlg(); quickSwitch({ title: 'Forward to…', onPick: (t) => forwardTo(t, m) }); }) : null,
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
       mine && !m.bot ? btn('Edit', async () => { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) (S.chan?.e2ee ? sendEvent({ t: 'edit', target: m.id, text: v.content }) : api('PATCH', `/messages/${m.id}`, v)).catch((e) => toast(e.message)); }) : null,
-      !m.deleted && (S.mode === 'dm' || canMod) ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
+      !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
   await ask('Message', [], { content: box });
@@ -771,6 +788,15 @@ async function showProfile(username) {
     acts.push(btn('Message', () => startDmWith(u.username)));
     acts.push(btn('Add friend', async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); } catch (e) { toast(e.message); } }));
   }
+  if (S.mode === 'community' && S.cur && isAdminRole(S.cur.role) && !u.bot) {
+    acts.push(btn('Roles', async () => {
+      closeDlg();
+      const [{ roles }] = await Promise.all([api('GET', `/communities/${S.cur.id}/roles`)]); const mem = roster.list.find((x) => x.id === u.id);
+      if (!roles.length) return toast('Create a role first in Manage community');
+      const v = await ask('Roles: ' + u.username, [], { ok: 'Save', needsOk: true, content: el('fieldset', {}, ...roles.map((ro) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'r_' + ro.id, checked: !!mem?.roleIds?.includes(ro.id) }), ' ' + ro.name))) });
+      if (v) try { await api('PUT', `/communities/${S.cur.id}/members/${u.id}/roles`, { roles: roles.filter((ro) => v['r_' + ro.id] === 'on').map((ro) => ro.id) }); refreshMembersSoon(true); toast('Roles updated'); } catch (e) { toast(e.message); }
+    }));
+  }
   await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.username, ...badgeEls(u.badges)), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', { className: 'pbio', textContent: u.bio ?? (mine ? 'You have not written a bio yet.' : 'No bio.') }), el('div', { className: 'row' }, ...acts)) });
 }
 function pickImage(kind) {
@@ -815,6 +841,19 @@ $('#manage').onclick = async () => {
         ...emojis.map((e) => item(el('span', { className: 'emorow' }, emojiImg(e.name, e.id), ' :' + e.name + ':'), admin ? btn('Remove', async () => { try { await api('DELETE', `/emojis/${e.id}`); } catch (x) { toast(x.message); } fill(); }, 'danger') : null)),
         admin ? btn('Add emoji', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const name = file.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 32); const v = await ask('Emoji name', [{ name: 'name', label: 'Name (letters, numbers, underscores)', value: name, max: 32 }], { ok: 'Add' }); if (!v) return; const r = await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}`, file).catch((x) => (toast(x.message), null)); if (r) { toast('Emoji added'); } $('#manage').click(); }; f.click(); }) : null); }
     if (admin) {
+      const { roles, perms } = await api('GET', `/communities/${c.id}/roles`).catch(() => ({ roles: [], perms: [] }));
+      const roleForm = async (ro) => {
+        closeDlg();
+        const boxes = perms.map((p) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'perm_' + p, checked: !!ro?.perms.includes(p) }), ' ' + p.replace('_', ' ')));
+        const v = await ask(ro ? 'Edit role' : 'New role', [{ name: 'name', label: 'Name', value: ro?.name ?? '', max: 32 }, { name: 'color', label: 'Colour', type: 'color', value: ro?.color || '#5b86ff' }], { ok: 'Save', content: el('fieldset', {}, el('legend', { textContent: 'Permissions (owners and admins always have all of them)' }), ...boxes) });
+        if (!v) return;
+        const body = { name: v.name, color: v.color, perms: perms.filter((p) => v['perm_' + p] === 'on') };
+        try { await (ro ? api('PATCH', `/roles/${ro.id}`, body) : api('POST', `/communities/${c.id}/roles`, body)); } catch (e) { toast(e.message); }
+      };
+      box.append(section(`Roles (${roles.length}/25)`), el('p', { className: 'fine', textContent: 'Roles add a colour and optional permissions. Give them to people from their profile card.' }),
+        ...roles.map((ro) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : '')), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
+        btn('New role', () => roleForm(null)));
+      for (const sw of box.querySelectorAll('.swatch')) { const ro = roles[[...box.querySelectorAll('.swatch')].indexOf(sw)]; if (ro?.color) sw.style.setProperty('background', ro.color); }
       box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite code', [], { content: el('div', {}, el('p', { textContent: 'Shown once. Expires in 7 days.' }), el('code', { className: 'blk', textContent: code })) }); } }, ''));
       const { reports } = await api('GET', `/communities/${c.id}/reports`);
       box.append(section(`Reports (${reports.length})`), ...(reports.length ? reports.map((r) => item(el('span', {}, el('b', { textContent: 'Reason: ' }), r.reason, el('div', { className: 'fine', textContent: 'Message: ' + r.snapshot.slice(0, 200) })),
@@ -980,7 +1019,8 @@ function connect() {
       case 'avatar': refreshMembersSoon(true); break;
       case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else toast('Your friends list changed'); break;
       case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); } break; }
-      case 'layout': case 'channel.create': case 'channel.delete': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
+      case 'layout': refreshMembersSoon(true); // fall through to refresh the channel list too
+      case 'channel.create': case 'channel.delete': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
       case 'community.removed': S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'typing': onTyping(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;

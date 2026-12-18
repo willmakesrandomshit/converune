@@ -63,11 +63,36 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (RANK[r] < RANK[min]) throw new HttpError(403, 'insufficient permissions');
     return r;
   }
+  // ---- custom roles, permissions and per-channel overrides ----
+  const roleColor = (v: unknown) => { if (v === undefined || v === null || v === '') return ''; if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new HttpError(400, 'colour must look like #5B86FF'); return v; };
+  const rolePerms = (v: unknown) => { const l = Array.isArray(v) ? v.map(String) : []; if (l.some((x) => !PERMS.includes(x))) throw new HttpError(400, 'unknown permission'); return [...new Set(l)].join(','); };
+  const PERMS = ['pin', 'delete_messages', 'timeout', 'kick', 'manage_channels'];
+  const roleIdsOf = (cid: string, uid: string) => all<{ role_id: string }>('SELECT role_id FROM member_roles WHERE community_id = ? AND user_id = ?', cid, uid).map((x) => x.role_id);
+  function can(cid: string, uid: string, perm: string) {
+    const r = role(cid, uid); if (!r) return false; if (r !== 'member') return true;
+    return all<{ perms: string }>('SELECT r.perms FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ?', cid, uid).some((x) => x.perms.split(',').includes(perm));
+  }
+  // like requireRole(…, 'admin') but also satisfied by a custom role holding the permission; returns an effective role for rank checks
+  function requirePerm(cid: string, uid: string, perm: string) {
+    const r = role(cid, uid); if (!r) throw new HttpError(404, 'not found');
+    if (r !== 'member') return r;
+    if (!can(cid, uid, perm)) throw new HttpError(403, 'insufficient permissions');
+    return 'admin';
+  }
+  // channel access: owners/admins always pass. Otherwise start from the @everyone override, then any of your roles allowing wins, else any denying loses.
+  function chanAccess(ch: { id: string; community_id: string }, uid: string, what: 'view' | 'send'): boolean {
+    const r = role(ch.community_id, uid); if (!r) return false; if (r !== 'member') return true;
+    const ov = all<{ role_id: string; view: number; send: number }>('SELECT role_id, view, send FROM channel_overrides WHERE channel_id = ?', ch.id);
+    if (!ov.length) return true;
+    const mine = new Set(roleIdsOf(ch.community_id, uid)), own = ov.filter((o) => mine.has(o.role_id)), ev = ov.find((o) => o.role_id === 'everyone');
+    const decide = (k: 'view' | 'send') => { let ok = ev?.[k] !== -1; if (own.some((o) => o[k] === 1)) ok = true; else if (own.some((o) => o[k] === -1)) ok = false; return ok; };
+    return what === 'send' ? decide('view') && decide('send') : decide('view');
+  }
   const assertCommunity = (cid: string) => { if (commKind(cid) !== 'community') throw new HttpError(400, 'not supported for direct conversations'); };
   const blocked = (a: string, b: string) => !!one('SELECT 1 FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)', a, b, b, a);
   function channelFor(chId: string, uid: string) {
     const ch = one<{ id: string; community_id: string; kind: string }>('SELECT id, community_id, kind FROM channels WHERE id = ?', chId);
-    if (!ch || !role(ch.community_id, uid)) throw new HttpError(404, 'not found');
+    if (!ch || !role(ch.community_id, uid) || !chanAccess(ch, uid, 'view')) throw new HttpError(404, 'not found');
     return ch;
   }
   const str = (v: unknown, min: number, max: number, what: string) => {
@@ -89,7 +114,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const dropSessionSockets = (tokenHash: string) => { for (const c of sockets) if (c.tokenHash === tokenHash) c.ws.close(4401, 'session revoked'); };
   const dropUserSockets = (uid: string) => { for (const c of sockets) if (c.userId === uid) c.ws.close(4401, 'session revoked'); };
   function broadcast(communityId: string, event: unknown) {
-    for (const c of sockets) if (c.userId && role(communityId, c.userId)) send(c.ws, event); // membership rechecked per delivery
+    const e = event as any, chId: string | null = e?.channelId ?? e?.message?.channelId ?? (typeof e?.type === 'string' && e.type.startsWith('channel.') ? e?.channel?.id : null) ?? null;
+    const guarded = !!chId && !!one('SELECT 1 FROM channel_overrides WHERE channel_id = ? LIMIT 1', chId);
+    for (const c of sockets) if (c.userId && role(communityId, c.userId) && (!guarded || chanAccess({ id: chId!, community_id: communityId }, c.userId, 'view'))) send(c.ws, event); // membership (and channel access) rechecked per delivery
   }
   const notifyUser = (uid: string, event: unknown) => { for (const c of sockets) if (c.userId === uid) send(c.ws, event); };
   const voiceUsers = (ch: string) => [...(voice.get(ch)?.keys() ?? [])];
@@ -141,12 +168,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const esc = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
   function channelsOf(cid: string, uid: string) {
     const uname = one<{ username: string }>('SELECT username FROM users WHERE id = ?', uid)!.username;
-    return all<{ id: string; name: string; kind: string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null }>('SELECT id, name, kind, topic, slowmode, nsfw, category_id FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).map((ch) => {
+    return all<{ id: string; name: string; kind: string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null }>('SELECT id, name, kind, topic, slowmode, nsfw, category_id FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = ch.kind === 'voice' ? 0 : one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0', ch.id, last, uid)!.n;
       const mentions = unread ? one<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%')", ch.id, last, uid, `%@${esc(uname)}%`)!.n : 0;
-      return { id: ch.id, name: ch.name, kind: ch.kind, topic: ch.topic, slowmode: ch.slowmode, categoryId: ch.category_id, nsfw: !!ch.nsfw, unread, mentions, voiceUsers: ch.kind === 'voice' ? voiceUsers(ch.id) : undefined, voiceMedia: ch.kind === 'voice' ? voiceMedia(ch.id) : undefined };
+      return { id: ch.id, name: ch.name, kind: ch.kind, topic: ch.topic, slowmode: ch.slowmode, categoryId: ch.category_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, unread, mentions, voiceUsers: ch.kind === 'voice' ? voiceUsers(ch.id) : undefined, voiceMedia: ch.kind === 'voice' ? voiceMedia(ch.id) : undefined };
     });
   }
   function dmShape(c: any, uid: string) {
@@ -222,6 +249,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (ch.kind === 'voice') throw new HttpError(400, 'cannot post in a voice channel');
     const mem = one<{ timeout_until: number | null }>('SELECT timeout_until FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
     if (mem?.timeout_until && mem.timeout_until > now()) throw new HttpError(403, 'you are timed out in this community');
+    if (role(ch.community_id, user.id) && !chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot send messages in this channel');
     if (ch.kind === 'announce' && role(ch.community_id, user.id) === 'member') throw new HttpError(403, 'only admins can post in an announcement channel');
     const slow = one<{ slowmode: number }>('SELECT slowmode FROM channels WHERE id = ?', ch.id)?.slowmode ?? 0;
     if (slow > 0 && role(ch.community_id, user.id) === 'member') {
@@ -405,7 +433,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'PATCH' && m(`/channels/${ID}`)) {
       const ch = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![1]);
       if (!ch) throw new HttpError(404, 'not found');
-      assertCommunity(ch.community_id); requireRole(ch.community_id, user.id, 'admin');
+      assertCommunity(ch.community_id); requirePerm(ch.community_id, user.id, 'manage_channels');
       const b = await jbody(req);
       const cur = one<any>('SELECT name, topic, slowmode, nsfw FROM channels WHERE id = ?', ch.id)!;
       const name = b.name === undefined ? cur.name : str(b.name, 1, 64, 'name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
@@ -420,9 +448,62 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, channel];
     }
 
+
+    // ---- custom roles ----
+    if (method === 'GET' && m(`/communities/${ID}/roles`)) {
+      requireRole(r![1], user.id, 'member');
+      return [200, { roles: all<any>('SELECT id, name, color, perms, position FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map((x) => ({ ...x, perms: x.perms ? x.perms.split(',') : [] })), mine: roleIdsOf(r![1], user.id), perms: PERMS }];
+    }
+    if (method === 'POST' && m(`/communities/${ID}/roles`)) {
+      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM roles WHERE community_id = ?', r![1])!.n >= 25) throw new HttpError(400, 'role limit reached');
+      const b = await jbody(req), name = str(b.name, 1, 32, 'name'), color = roleColor(b.color), perms = rolePerms(b.perms), id = randomUUID();
+      run('INSERT INTO roles (id, community_id, name, color, perms, position) VALUES (?,?,?,?,?,?)', id, r![1], name, color, perms, 1e6);
+      audit(r![1], user.id, 'role.create', id, name); broadcast(r![1], { type: 'layout', communityId: r![1] });
+      return [201, { id, name, color, perms: perms ? perms.split(',') : [] }];
+    }
+    if ((method === 'PATCH' || method === 'DELETE') && m(`/roles/${ID}`)) {
+      const ro = one<any>('SELECT * FROM roles WHERE id = ?', r![1]);
+      if (!ro) throw new HttpError(404, 'not found');
+      requireRole(ro.community_id, user.id, 'admin');
+      if (method === 'DELETE') { run('DELETE FROM roles WHERE id = ?', ro.id); audit(ro.community_id, user.id, 'role.delete', ro.id, ro.name); }
+      else {
+        const b = await jbody(req);
+        run('UPDATE roles SET name = ?, color = ?, perms = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), b.perms === undefined ? ro.perms : rolePerms(b.perms), ro.id);
+        audit(ro.community_id, user.id, 'role.update', ro.id, ro.name);
+      }
+      broadcast(ro.community_id, { type: 'layout', communityId: ro.community_id });
+      return [200, { ok: true }];
+    }
+    if (method === 'PUT' && m(`/communities/${ID}/members/${ID}/roles`)) {
+      assertCommunity(r![1]); const mine = requireRole(r![1], user.id, 'admin');
+      const theirs = role(r![1], r![2]); if (!theirs) throw new HttpError(404, 'not a member');
+      if (RANK[theirs] >= RANK[mine] && r![2] !== user.id) throw new HttpError(403, 'cannot act on equal or higher role');
+      const body = await jbody(req);
+      const want: string[] = Array.isArray(body.roles) ? body.roles.slice(0, 25).map(String) : [];
+      const valid = new Set(all<{ id: string }>('SELECT id FROM roles WHERE community_id = ?', r![1]).map((x) => x.id));
+      if (want.some((x) => !valid.has(x))) throw new HttpError(400, 'unknown role');
+      tx(() => { run('DELETE FROM member_roles WHERE community_id = ? AND user_id = ?', r![1], r![2]); for (const x of new Set(want)) run('INSERT INTO member_roles (community_id, user_id, role_id) VALUES (?,?,?)', r![1], r![2], x); });
+      audit(r![1], user.id, 'member.roles', r![2], want.length + ' roles'); broadcast(r![1], { type: 'layout', communityId: r![1] });
+      return [200, { ok: true }];
+    }
+    if ((method === 'GET' || method === 'PUT') && m(`/channels/${ID}/overrides`)) {
+      const ch = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![1]);
+      if (!ch) throw new HttpError(404, 'not found');
+      assertCommunity(ch.community_id); requirePerm(ch.community_id, user.id, 'manage_channels');
+      if (method === 'GET') return [200, { overrides: all('SELECT role_id AS roleId, view, send FROM channel_overrides WHERE channel_id = ?', ch.id) }];
+      const list = (await jbody(req)).overrides; if (!Array.isArray(list) || list.length > 40) throw new HttpError(400, 'invalid overrides');
+      const valid = new Set(['everyone', ...all<{ id: string }>('SELECT id FROM roles WHERE community_id = ?', ch.community_id).map((x) => x.id)]);
+      const clean = list.map((o: any) => ({ roleId: String(o?.roleId), view: Number(o?.view) || 0, send: Number(o?.send) || 0 }));
+      if (clean.some((o) => !valid.has(o.roleId) || ![-1, 0, 1].includes(o.view) || ![-1, 0, 1].includes(o.send))) throw new HttpError(400, 'invalid overrides');
+      tx(() => { run('DELETE FROM channel_overrides WHERE channel_id = ?', ch.id); for (const o of clean) if (o.view || o.send) run('INSERT OR REPLACE INTO channel_overrides (channel_id, role_id, view, send) VALUES (?,?,?,?)', ch.id, o.roleId, o.view, o.send); });
+      audit(ch.community_id, user.id, 'channel.overrides', ch.id);
+      broadcast(ch.community_id, { type: 'layout', communityId: ch.community_id });
+      return [200, { ok: true }];
+    }
     // ---- categories and layout ----
     if (method === 'POST' && m(`/communities/${ID}/categories`)) {
-      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      assertCommunity(r![1]); requirePerm(r![1], user.id, 'manage_channels');
       const name = str((await jbody(req)).name, 1, 40, 'name');
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM categories WHERE community_id = ?', r![1])!.n >= 30) throw new HttpError(400, 'category limit reached');
       const id = randomUUID();
@@ -434,7 +515,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if ((method === 'PATCH' || method === 'DELETE') && m(`/categories/${ID}`)) {
       const c = one<any>('SELECT id, community_id FROM categories WHERE id = ?', r![1]);
       if (!c) throw new HttpError(404, 'not found');
-      requireRole(c.community_id, user.id, 'admin');
+      requirePerm(c.community_id, user.id, 'manage_channels');
       if (method === 'PATCH') run('UPDATE categories SET name = ? WHERE id = ?', str((await jbody(req)).name, 1, 40, 'name'), c.id);
       else { run('UPDATE channels SET category_id = NULL WHERE category_id = ?', c.id); run('DELETE FROM categories WHERE id = ?', c.id); }
       audit(c.community_id, user.id, method === 'PATCH' ? 'category.update' : 'category.delete', c.id);
@@ -443,7 +524,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'PUT' && m(`/communities/${ID}/layout`)) {
       // body: { categories: [id,...] (full order), channels: [{ id, categoryId|null }, ...] (full order) }
-      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      assertCommunity(r![1]); requirePerm(r![1], user.id, 'manage_channels');
       const b = await jbody(req);
       const cats = Array.isArray(b.categories) ? b.categories.map(String) : [], chans = Array.isArray(b.channels) ? b.channels : [];
       const haveCats = new Set(all<{ id: string }>('SELECT id FROM categories WHERE community_id = ?', r![1]).map((x) => x.id));
@@ -619,7 +700,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- communities ----
     if (method === 'GET' && path === '/communities') {
       const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
-      return [200, { communities: cs.map((c) => ({ ...c, public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
+      return [200, { communities: cs.map((c) => ({ ...c, public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)) })) }];
     }
     if (method === 'POST' && path === '/communities') {
       lim(`mk:${user.id}`, 10, 3600_000);
@@ -722,7 +803,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return { raw: true, status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="converune-community.json"', 'cache-control': 'no-store' }, body: JSON.stringify(data, null, 2) };
     }
     if (method === 'POST' && m(`/communities/${ID}/channels`)) {
-      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      assertCommunity(r![1]); requirePerm(r![1], user.id, 'manage_channels');
       lim(`ch:${user.id}`, 30, 3600_000);
       const b = await jbody(req);
       const name = str(b.name, 1, 64, 'name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
@@ -739,7 +820,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'DELETE' && m(`/channels/${ID}`)) {
       const ch = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![1]);
       if (!ch) throw new HttpError(404, 'not found');
-      assertCommunity(ch.community_id); requireRole(ch.community_id, user.id, 'admin');
+      assertCommunity(ch.community_id); requirePerm(ch.community_id, user.id, 'manage_channels');
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM channels WHERE community_id = ?', ch.community_id)!.n <= 1) throw new HttpError(400, 'a community needs at least one channel');
       for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE channel_id = ?', ch.id)) rmFile(a.id);
       voice.delete(ch.id);
@@ -776,13 +857,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m(`/communities/${ID}/members`)) {
       requireRole(r![1], user.id, 'member');
       return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, u.bio, u.presence, m.nickname, m.role, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
-        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, bio: x.bio ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
+        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, roleIds: roleIdsOf(r![1], x.id), color: one<any>("SELECT r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.color != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.color ?? null, bio: x.bio ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
     }
     if ((method === 'DELETE' || method === 'POST') && m(`/communities/${ID}/members/${ID}(/ban)?`)) {
       const [, cid, target, ban] = r!;
       assertCommunity(cid);
       if ((method === 'POST') !== !!ban) throw new HttpError(405, 'method not allowed');
-      const mine = requireRole(cid, user.id, 'admin');
+      const mine = ban ? requireRole(cid, user.id, 'admin') : requirePerm(cid, user.id, 'kick');
       const theirs = role(cid, target);
       if (!theirs) throw new HttpError(404, 'not a member');
       if (RANK[theirs] >= RANK[mine]) throw new HttpError(403, 'cannot act on equal or higher role');
@@ -807,7 +888,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'POST' && m(`/communities/${ID}/members/${ID}/timeout`)) {
       assertCommunity(r![1]);
-      const mine = requireRole(r![1], user.id, 'admin');
+      const mine = requirePerm(r![1], user.id, 'timeout');
       const theirs = role(r![1], r![2]);
       if (!theirs) throw new HttpError(404, 'not a member');
       if (RANK[theirs] >= RANK[mine]) throw new HttpError(403, 'cannot act on equal or higher role');
@@ -860,6 +941,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const q = str(url.searchParams.get('q'), 2, 100, 'query');
       return [200, { results: all<any>(`SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
         WHERE c.community_id = ? AND c.kind = 'text' AND m.deleted = 0 AND m.content LIKE ? ESCAPE '\\' ORDER BY m.seq DESC LIMIT 50`, r![1], `%${esc(q)}%`)
+        .filter((x) => chanAccess({ id: x.channel_id, community_id: r![1] }, user.id, 'view'))
         .map((x) => ({ ...msgOut(x), channelName: one<any>('SELECT name FROM channels WHERE id = ?', x.channel_id)?.name })) }];
     }
 
@@ -1092,7 +1174,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       } else {
         if (msg.author_id !== user.id) {
           if (commKind(ch.community_id) !== 'community') throw new HttpError(403, 'only the author can delete');
-          requireRole(ch.community_id, user.id, 'admin');
+          requirePerm(ch.community_id, user.id, 'delete_messages');
           audit(ch.community_id, user.id, 'message.delete', msg.id);
         }
         for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE message_id = ?', msg.id)) rmFile(a.id);
@@ -1129,7 +1211,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!msg || msg.deleted) throw new HttpError(404, 'not found');
       const ch = channelFor(msg.channel_id, user.id);
       if (ch.kind === 'voice') throw new HttpError(400, 'cannot pin in a voice channel');
-      if (commKind(ch.community_id) === 'community') requireRole(ch.community_id, user.id, 'admin');
+      if (commKind(ch.community_id) === 'community') requirePerm(ch.community_id, user.id, 'pin');
       lim(`pin:${user.id}`, 30, 60_000);
       if (method === 'PUT') {
         if (one<{ n: number }>('SELECT COUNT(*) AS n FROM pins WHERE channel_id = ?', ch.id)!.n >= 50 && !one('SELECT 1 FROM pins WHERE message_id = ?', msg.id)) throw new HttpError(400, 'a channel can have at most 50 pinned messages');

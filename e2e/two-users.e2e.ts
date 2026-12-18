@@ -162,6 +162,21 @@ try {
   await B.waitForFunction(() => (document.querySelector('#text') as HTMLInputElement).value.startsWith('> '), null, { timeout: 8000 });
   assert.match(await B.inputValue('#text'), /forwarded from alice/); await B.fill('#text', '');
   console.log('autocomplete and forward verified');
+  // custom roles: create with colour, give to bob, private channel visible only to that role
+  await A.click('#manage'); await A.waitForSelector('dialog[open] h3:has-text("Roles (0/25)")'); await A.click('dialog[open] button:has-text("New role")');
+  await A.waitForSelector('dialog[open] h2:has-text("New role")'); await A.fill('dialog[open] [name=name]', 'Staff'); await A.fill('dialog[open] [name=color]', '#ff8800'); await A.check('dialog[open] [name=perm_pin]'); await A.click('dialog[open] button:has-text("Save")');
+  await A.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(() => {});
+  const giveRole = async (on: boolean) => { await A.click('#members .member:has-text("bob")'); await A.click('dialog[open] button:has-text("Roles")'); await A.waitForSelector('dialog[open] h2:has-text("Roles: bob")'); if (on) await A.check('dialog[open] input[name^=r_]'); else await A.uncheck('dialog[open] input[name^=r_]'); await A.click('dialog[open] button:has-text("Save")'); await A.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(() => {}); };
+  await giveRole(true);
+  await B.waitForFunction(() => { const b = [...document.querySelectorAll('#members .member')].find((x) => x.textContent?.includes('bob'))?.querySelector('.mtext b') as HTMLElement | null; return !!b && getComputedStyle(b).color === 'rgb(255, 136, 0)'; }, null, { timeout: 8000 });
+  await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'vault' }, 'Create'); await A.click('#clist button:has-text("vault")');
+  await A.click('#chanset'); await dialog(A, 'Channel settings', { name: 'vault', perms: 'yes' }, 'Save'); await A.waitForSelector('dialog[open] h2:has-text("Permissions")');
+  await A.locator('dialog[open] select[name^="v_"]').nth(0).selectOption('-1'); await A.locator('dialog[open] select[name^="v_"]').nth(1).selectOption('1'); await A.click('dialog[open] button:has-text("Save")');
+  await A.waitForSelector('#clist button:has-text("vault") >> text=🔒', { timeout: 8000 });
+  await B.waitForSelector('#clist button:has-text("vault")');
+  await giveRole(false);
+  await B.waitForSelector('#clist button:has-text("vault")', { state: 'detached', timeout: 8000 });
+  console.log('roles: coloured role assigned live, private channel visible only to the role, then hidden when the role is removed');
   // avatar upload shows up for the other person live
   await A.click('#settings'); await A.waitForSelector('dialog[open] button:has-text("Upload avatar")');
   const [fc] = await Promise.all([A.waitForEvent('filechooser'), A.click('dialog[open] button:has-text("Upload avatar")')]); await fc.setFiles(join(tmpdir(), 'cv-emoji.png'));

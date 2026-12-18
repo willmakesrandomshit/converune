@@ -104,6 +104,10 @@ const COLUMNS: [string, string, string][] = [
 
 // End-to-end encryption delivery service: the server stores only opaque blobs (key packages, welcomes, ciphertext).
 const E2EE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS roles (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '', perms TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS member_roles (community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL, role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE, PRIMARY KEY (user_id, role_id));
+CREATE INDEX IF NOT EXISTS member_roles_comm ON member_roles(community_id, user_id);
+CREATE TABLE IF NOT EXISTS channel_overrides (channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, role_id TEXT NOT NULL, view INTEGER NOT NULL DEFAULT 0, send INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (channel_id, role_id));
 CREATE TABLE IF NOT EXISTS categories (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS friendships (user_a TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, user_b TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, requester TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending','accepted')), created_at INTEGER NOT NULL, PRIMARY KEY (user_a, user_b));
 CREATE TABLE IF NOT EXISTS user_images (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('avatar','banner')), mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, kind));
