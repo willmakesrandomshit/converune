@@ -127,7 +127,7 @@ try {
   await B.waitForSelector('.spoiler.shown'); assert.ok(await B.locator('h4.mdh:has-text("Big title")').count() >= 1); assert.ok(await B.locator('u:has-text("under")').count() >= 1);
   console.log('formatting: spoiler reveal, heading and underline render');
   // channel settings: topic reaches the other person live, slowmode throttles them
-  await A.click('#chanset'); await dialog(A, 'Channel settings', { name: 'general', topic: 'Be excellent', slowmode: '0' }, 'Save');
+  await A.click('#chanset'); await dialog(A, 'Channel settings', { name: 'random', topic: 'Be excellent', slowmode: '0' }, 'Save');
   await B.waitForFunction(() => document.querySelector('#chtopic')?.textContent === 'Be excellent', null, { timeout: 8000 });
   console.log('channel settings: topic updated live for the other member');
   // quick switcher
@@ -135,6 +135,39 @@ try {
   await B.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }); assert.ok((await B.textContent('#chtitle'))?.includes('general'));
   await B.keyboard.press('Control+/'); await B.waitForSelector('dialog[open] kbd'); await B.keyboard.press('Escape');
   console.log('quick switcher and shortcut list verified');
+  // categories, announcement channel, drag-to-reorder
+  await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'Info', kind: 'category' }, 'Create');
+  await A.waitForSelector('#clist .cathead:has-text("Info")'); await B.waitForSelector('#clist .cathead:has-text("Info")');
+  await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'news', kind: 'announce', categoryId: 'Info' }, 'Create');
+  await B.waitForSelector('#clist button:has-text("news")'); await B.click('#clist button:has-text("news")');
+  await B.waitForFunction(() => (document.querySelector('#text') as HTMLInputElement).disabled, null, { timeout: 8000 });
+  assert.match(await B.getAttribute('#text', 'placeholder') ?? '', /Only admins/);
+  await A.click('#clist button:has-text("news")'); await A.waitForFunction(() => !(document.querySelector('#text') as HTMLInputElement).disabled, null, { timeout: 8000 });
+  await A.locator('#clist li:has(button:has-text("random"))').dragTo(A.locator('#clist .cathead:has-text("Info")'));
+  await B.waitForSelector('#clist .cathead:has-text("Info") ~ li:has(button:has-text("random"))', { timeout: 8000 });
+  console.log('categories: created, announce channel locks members out, drag moved a channel and B saw it live');
+  await B.click('#clist button:has-text("random")'); await A.click('#clist button:has-text("random")');
+  await B.waitForSelector('#msgs li:has-text("secret")');
+  // reaction with a custom emoji through the picker
+  await msg(B, 'secret').locator('.more').click(); await B.click('dialog[open] button:has-text("More emoji")');
+  await B.click('dialog[open] .egrid button[title=":party:"]');
+  await msg(A, 'secret').locator('.reacts img.cemoji').waitFor({ timeout: 10000 });
+  console.log('emoji picker: custom emoji reaction in an encrypted channel reached the other person');
+  // :name autocomplete
+  await A.click('#text'); await A.keyboard.type('hi :par'); await A.waitForSelector('#ac:not([hidden]) button'); await A.keyboard.press('Tab');
+  assert.match(await A.inputValue('#text'), /hi :party: $/); await A.fill('#text', '');
+  // forward: prefilled for review, not sent
+  await msg(B, 'secret').locator('.more').click(); await B.click('dialog[open] button:has-text("Forward")');
+  await B.waitForSelector('dialog[open] .qsi'); await B.keyboard.type('general'); await B.keyboard.press('Enter');
+  await B.waitForFunction(() => (document.querySelector('#text') as HTMLInputElement).value.startsWith('> '), null, { timeout: 8000 });
+  assert.match(await B.inputValue('#text'), /forwarded from alice/); await B.fill('#text', '');
+  console.log('autocomplete and forward verified');
+  // avatar upload shows up for the other person live
+  await A.click('#settings'); await A.waitForSelector('dialog[open] button:has-text("Upload avatar")');
+  const [fc] = await Promise.all([A.waitForEvent('filechooser'), A.click('dialog[open] button:has-text("Upload avatar")')]); await fc.setFiles(join(tmpdir(), 'cv-emoji.png'));
+  await B.waitForSelector('#members .member:has-text("alice") .av img', { timeout: 10000 });
+  await A.keyboard.press('Escape'); await A.waitForSelector('dialog[open]', { state: 'detached' }).catch(() => {});
+  console.log('avatar: uploaded and rendered for the other member live');
 
   for (const [n, p] of [['A', A], ['B', B]] as const) await p.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(async () => { console.log(n, 'dialog still open:', await p.evaluate(() => document.querySelector('dialog[open]')?.textContent?.slice(0, 120))); await p.keyboard.press('Escape'); });
   // voice: both join a voice channel; real audio must flow
@@ -155,6 +188,9 @@ try {
   // speaking indicator: alice's fake microphone beeps, so bob must see her chip light up (measured locally on bob's side)
   await B.waitForSelector('#voicepeople .chip.speaking:not(:has-text("You"))', { timeout: 30000 });
   console.log('speaking indicator: bob sees alice speaking');
+  await A.locator('.chip[role=button]').first().click(); await A.fill('dialog[open] input[type=range]', '30');
+  await A.waitForFunction(() => [...document.querySelectorAll('#audio audio')].some((a) => Math.abs((a as HTMLAudioElement).volume - 0.3) < 0.01), null, { timeout: 5000 });
+  await A.keyboard.press('Escape'); console.log('per-user volume: set bob to 30% on alice\'s device');
   // mute: alice mutes; everyone sees the muted marker and her speaking indicator stops
   await A.click('#umute'); await B.waitForSelector('#voicepeople .chip:not(:has-text("You")) .ib.off');
   assert.equal(await A.evaluate(() => (window as any).__converune.micEnabled()), false, 'muted track is disabled');
@@ -307,6 +343,15 @@ try {
     await A.click('#menu'); await A.waitForTimeout(400); await A.screenshot({ path: `${shots}/mobile-drawer.png` });
   }
   assert.equal(errors.length, 0, 'no page errors: ' + errors.join(' | '));
+  // friends: request, accept, both lists
+  for (const p of [A, B]) { await p.keyboard.press('Escape').catch(() => {}); await p.click('button[title="Direct messages"]'); }
+  await A.click('.friendsbtn'); await A.click('dialog[open] button:has-text("Add friend")');
+  await dialog(A, 'Add friend', { username: 'bob' }, 'Send request'); await A.waitForSelector('dialog[open] h2:has-text("Friends")');
+  await A.waitForSelector('dialog[open] h3:has-text("Sent")'); await A.keyboard.press('Escape');
+  await B.click('.friendsbtn'); await B.waitForSelector('dialog[open] h3:has-text("Requests (1)")'); await B.click('dialog[open] button:has-text("Accept")');
+  await B.waitForSelector('dialog[open] h3:has-text("Friends (1)")'); await B.keyboard.press('Escape');
+  await A.click('.friendsbtn'); await A.waitForSelector('dialog[open] h3:has-text("Friends (1)")'); await A.keyboard.press('Escape');
+  console.log('friends: request sent, accepted, both see each other');
   console.log('E2E OK: landing, signup+recovery code, invite/join, live chat, XSS-safe, mentions, reply, reaction, image, search, unread, VOICE audio flow, offline resync, report, encrypted DM, ENCRYPTED COMMUNITY (join, text, image, kick; ciphertext-only on the server), theme');
 } catch (e) { failed = true; console.error('E2E FAILED:', e); }
 await browser.close(); await app.close();

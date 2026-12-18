@@ -13,7 +13,7 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Platform admin + badges (verified, OG) | Yes | Granted by operator CLI only. |
 | Presence: online, idle, do-not-disturb, invisible + custom status text | Yes | Do-not-disturb is a displayed state only; it does not yet silence notifications. Idle is set manually (no automatic idle detection). |
 | Profile bio | Yes | 300 characters. Shown via the profile API; no profile card UI yet. |
-| Avatar / banner images | No | Initial-letter avatars only. |
+| Avatar / banner images | Yes | PNG/JPEG/GIF/WebP, 512 KB avatar, 1 MB banner. Stored on the server (not E2EE), visible only to people who share a community or friendship with you. Profile card shows banner, bio and badges. |
 | Per-server nickname | Yes | Shown in the member list. Message authors still show the username. |
 | Pronouns, connections, linked accounts | No | |
 | Phone / email verification | No | Deliberately absent (no email/phone collected). |
@@ -47,11 +47,11 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Create / delete channel | Yes | |
 | Rename channel, topic, slowmode | Yes | Admins only; members are throttled, admins exempt. |
 | NSFW flag | Partial | Stored and sent to clients; no age gate or warning screen yet. |
-| Categories and drag-reorder | No | |
+| Categories and drag-reorder | Yes | Admins drag channels and categories (verified with a real drag in Chromium). Keyboard alternative: the Category field in channel settings. No keyboard reordering within a category, no collapsing. |
 | Threads | No | |
 | Forum channels | No | |
 | Stage channels | No | |
-| Announcement channels / follow | No | |
+| Announcement channels | Partial | Only admins can post. No following or cross-posting to other communities. |
 | Voice channel text chat | No | |
 
 ## Messaging
@@ -60,7 +60,7 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Send, edit, delete | Yes | |
 | Replies | Yes | |
 | Reactions (unicode) | Yes | |
-| Reactions with custom emoji | No | |
+| Reactions with custom emoji | Yes | Works in plain and encrypted channels. |
 | Markdown: bold, italic, strike, inline code | Yes | |
 | Code blocks, block quotes, headings, bullet lists, underline, spoilers | Yes | Rendered with DOM APIs, not innerHTML. No syntax highlighting. |
 | Mentions (@user, @everyone) with unread badge | Yes | Detected on the client, so it also works for encrypted channels. |
@@ -73,9 +73,10 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Custom emoji | Yes | Stored server-side, not E2EE. |
 | Stickers | No | |
 | GIF picker | No | Needs a third-party API key. |
-| Emoji picker / `:name:` autocomplete | No | |
+| Emoji picker / `:name:` autocomplete | Yes | About 110 built-in emoji plus the community's custom ones. Not the full Unicode set, no skin tones. |
 | Polls | No | |
-| Message forwarding, bookmarks, drafts | No | |
+| Message forwarding | Partial | Opens a destination picker and pre-fills your composer with a quoted copy; you review and send. It is not a native forward object. |
+| Bookmarks, drafts | No | |
 | Search (unencrypted channels) | Yes | |
 | Search in encrypted channels | No | Server cannot read them; client-side index not built. |
 | Message history paging | Yes | |
@@ -88,7 +89,7 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 |---|---|---|
 | 1:1 DMs, group DMs (E2EE) | Yes | |
 | Block users | Yes | |
-| Friends list / friend requests | No | |
+| Friends list / friend requests | Yes | Request, accept, decline, cancel, remove. Blocked users look like missing users. Friends are not required to message anyone. |
 | Message requests | No | |
 
 ## Voice, video, streaming
@@ -98,7 +99,7 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Video, screen share | Yes | |
 | Speaking indicators, mute, deafen | Yes | |
 | Push-to-talk, device picker | Yes | |
-| Per-user volume | No | |
+| Per-user volume | Yes | 0 to 100% on your device (no boost above 100%). Click a person in the call. |
 | Noise suppression toggle | No | |
 | Soundboard, voice effects | No | |
 | Go Live / stream to many viewers (SFU) | No | |

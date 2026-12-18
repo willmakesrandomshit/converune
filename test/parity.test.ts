@@ -110,3 +110,79 @@ test('profile: bio, nickname and presence mode; invisible users appear offline t
     assert.equal(hidden.online, false); assert.equal(hidden.mode, 'online', 'the invisible choice itself is not revealed');
   } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
 });
+
+test('categories, layout reorder and announcement channels', async () => {
+  const t = await setup();
+  try {
+    const cat = `/communities/${t.comm.id}/categories`;
+    assert.equal((await call(t.base, 'POST', cat, t.member.token, { name: 'Nope' })).status, 403);
+    assert.equal((await call(t.base, 'POST', cat, t.outsider.token, { name: 'Nope' })).status, 404);
+    const c1 = (await call(t.base, 'POST', cat, t.owner.token, { name: 'Info' })).data, c2 = (await call(t.base, 'POST', cat, t.owner.token, { name: 'Chat' })).data;
+    const news = (await call(t.base, 'POST', `/communities/${t.comm.id}/channels`, t.owner.token, { name: 'news', kind: 'announce', categoryId: c1.id })).data;
+    assert.equal(news.kind, 'announce');
+    assert.equal((await call(t.base, 'POST', `/communities/${t.comm.id}/channels`, t.owner.token, { name: 'x', categoryId: 'bogus' })).status, 400);
+    assert.equal((await call(t.base, 'POST', `/channels/${news.id}/messages`, t.member.token, { content: 'hi' })).status, 403, 'members cannot post announcements');
+    assert.equal((await call(t.base, 'POST', `/channels/${news.id}/messages`, t.owner.token, { content: 'Welcome' })).status, 201);
+    assert.equal((await call(t.base, 'GET', `/channels/${news.id}/messages`, t.member.token)).data.messages.length, 1, 'members can read');
+    const layout = `/communities/${t.comm.id}/layout`;
+    const body = { categories: [c2.id, c1.id], channels: [{ id: news.id, categoryId: c1.id }, { id: t.ch, categoryId: c2.id }] };
+    assert.equal((await call(t.base, 'PUT', layout, t.member.token, body)).status, 403);
+    assert.equal((await call(t.base, 'PUT', layout, t.owner.token, { ...body, categories: [c2.id] })).status, 400, 'must list every category');
+    assert.equal((await call(t.base, 'PUT', layout, t.owner.token, { ...body, channels: [body.channels[0]] })).status, 400, 'must list every channel');
+    assert.equal((await call(t.base, 'PUT', layout, t.owner.token, body)).status, 200);
+    const mine = (await call(t.base, 'GET', '/communities', t.member.token)).data.communities.find((c: any) => c.id === t.comm.id);
+    assert.deepEqual(mine.categories.map((c: any) => c.name), ['Chat', 'Info']);
+    assert.deepEqual(mine.channels.map((c: any) => [c.name, c.categoryId]), [['news', c1.id], [mine.channels[1].name, c2.id]]);
+    assert.equal((await call(t.base, 'DELETE', `/categories/${c1.id}`, t.owner.token)).status, 200);
+    assert.equal((await call(t.base, 'GET', '/communities', t.member.token)).data.communities.find((c: any) => c.id === t.comm.id).channels.find((c: any) => c.id === news.id).categoryId, null);
+  } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+test('friends: request, accept, decline, remove; blocked and unknown users look the same', async () => {
+  const t = await setup();
+  try {
+    const list = async (tok: string) => (await call(t.base, 'GET', '/friends', tok)).data;
+    assert.equal((await call(t.base, 'POST', '/friends', t.owner.token, { username: 'olivia' })).status, 404, 'cannot friend yourself');
+    assert.equal((await call(t.base, 'POST', '/friends', t.owner.token, { username: 'nobody1' })).status, 404);
+    assert.equal((await call(t.base, 'POST', '/friends', t.owner.token, { username: 'mike' })).status, 201);
+    assert.equal((await call(t.base, 'POST', '/friends', t.owner.token, { username: 'mike' })).status, 200, 'repeat is idempotent');
+    assert.deepEqual((await list(t.member.token)).incoming.map((x: any) => x.username), ['olivia']);
+    assert.deepEqual((await list(t.owner.token)).outgoing.map((x: any) => x.username), ['mike']);
+    assert.equal((await call(t.base, 'POST', '/friends', t.member.token, { username: 'olivia' })).data.status, 'accepted', 'a mutual request accepts');
+    assert.deepEqual((await list(t.owner.token)).friends.map((x: any) => x.username), ['mike']);
+    assert.equal((await call(t.base, 'DELETE', `/friends/${t.member.id}`, t.owner.token)).status, 200);
+    assert.deepEqual((await list(t.member.token)).friends, []);
+    await call(t.base, 'POST', `/blocks/${t.outsider.id}`, t.owner.token);
+    assert.equal((await call(t.base, 'POST', '/friends', t.outsider.token, { username: 'olivia' })).status, 404, 'blocked looks like no such user');
+  } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+test('avatars and banners: validated, visible to people you share a community with only', async () => {
+  const t = await setup();
+  try {
+    const put = (tok: string, q: string, body: Buffer) => fetch(t.base + '/api/me/image?' + q, { method: 'PUT', headers: { authorization: `Bearer ${tok}` }, body: new Uint8Array(body) });
+    assert.equal((await put(t.member.token, 'kind=hat', PNG)).status, 400);
+    assert.equal((await put(t.member.token, 'kind=avatar', Buffer.from('<svg onload=alert(1)>'))).status, 415, 'svg/html rejected by content sniffing');
+    assert.equal((await put(t.member.token, 'kind=avatar', Buffer.concat([PNG, Buffer.alloc(600 * 1024)]))).status, 413);
+    assert.equal((await put(t.member.token, 'kind=avatar', PNG)).status, 200);
+    const get = (tok: string, uid: string) => fetch(`${t.base}/api/users/${uid}/image?kind=avatar`, { headers: { authorization: `Bearer ${tok}` } });
+    const ok = await get(t.owner.token, t.member.id); assert.equal(ok.status, 200); assert.equal(ok.headers.get('content-type'), 'image/png');
+    assert.equal((await get(t.outsider.token, t.member.id)).status, 404, 'strangers cannot fetch it');
+    assert.ok((await call(t.base, 'GET', '/me', t.member.token)).data.user.avatar, 'me() reports the version for cache-busting');
+    assert.equal((await fetch(`${t.base}/api/me/image?kind=avatar`, { method: 'DELETE', headers: { authorization: `Bearer ${t.member.token}` } })).status, 200);
+    assert.equal((await get(t.owner.token, t.member.id)).status, 404);
+  } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+test('reactions accept custom emoji of that community only', async () => {
+  const t = await setup();
+  try {
+    await upload(t.base, `/communities/${t.comm.id}/emojis?name=party`, t.owner.token, PNG);
+    const m = (await call(t.base, 'POST', `/channels/${t.ch}/messages`, t.member.token, { content: 'hi' })).data;
+    const react = (e: string) => call(t.base, 'PUT', `/messages/${m.id}/reactions/${encodeURIComponent(e)}`, t.owner.token);
+    assert.equal((await react(':party:')).status, 200);
+    assert.equal((await react(':nope:')).status, 400);
+    assert.equal((await react('abc')).status, 400);
+    assert.deepEqual((await call(t.base, 'GET', `/channels/${t.ch}/messages`, t.member.token)).data.messages.at(-1).reactions.map((r: any) => r.emoji), [':party:']);
+  } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
+});

@@ -95,6 +95,7 @@ const COLUMNS: [string, string, string][] = [
   ['users', 'status', 'TEXT'], ['users', 'is_bot', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'owner_user_id', 'TEXT'],
   ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'badges', "TEXT NOT NULL DEFAULT ''"], ['users', 'suspended', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'deleted_at', 'INTEGER'],
   ['channels', 'topic', 'TEXT'], ['channels', 'slowmode', 'INTEGER NOT NULL DEFAULT 0'], ['channels', 'nsfw', 'INTEGER NOT NULL DEFAULT 0'],
+  ['channels', 'category_id', 'TEXT'], ['channels', 'position', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
@@ -103,6 +104,9 @@ const COLUMNS: [string, string, string][] = [
 
 // End-to-end encryption delivery service: the server stores only opaque blobs (key packages, welcomes, ciphertext).
 const E2EE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS categories (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL, position INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS friendships (user_a TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, user_b TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, requester TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending','accepted')), created_at INTEGER NOT NULL, PRIMARY KEY (user_a, user_b));
+CREATE TABLE IF NOT EXISTS user_images (user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('avatar','banner')), mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (user_id, kind));
 CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS key_packages (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, user_id TEXT NOT NULL, data BLOB NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS kp_dev ON key_packages(device_id, used);

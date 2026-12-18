@@ -141,12 +141,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const esc = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
   function channelsOf(cid: string, uid: string) {
     const uname = one<{ username: string }>('SELECT username FROM users WHERE id = ?', uid)!.username;
-    return all<{ id: string; name: string; kind: string; topic: string | null; slowmode: number; nsfw: number }>('SELECT id, name, kind, topic, slowmode, nsfw FROM channels WHERE community_id = ? ORDER BY created_at, rowid', cid).map((ch) => {
+    return all<{ id: string; name: string; kind: string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null }>('SELECT id, name, kind, topic, slowmode, nsfw, category_id FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = ch.kind === 'voice' ? 0 : one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0', ch.id, last, uid)!.n;
       const mentions = unread ? one<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%')", ch.id, last, uid, `%@${esc(uname)}%`)!.n : 0;
-      return { ...ch, nsfw: !!ch.nsfw, unread, mentions, voiceUsers: ch.kind === 'voice' ? voiceUsers(ch.id) : undefined, voiceMedia: ch.kind === 'voice' ? voiceMedia(ch.id) : undefined };
+      return { id: ch.id, name: ch.name, kind: ch.kind, topic: ch.topic, slowmode: ch.slowmode, categoryId: ch.category_id, nsfw: !!ch.nsfw, unread, mentions, voiceUsers: ch.kind === 'voice' ? voiceUsers(ch.id) : undefined, voiceMedia: ch.kind === 'voice' ? voiceMedia(ch.id) : undefined };
     });
   }
   function dmShape(c: any, uid: string) {
@@ -156,7 +156,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return { id: c.id, kind: c.kind, e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
-  const me = (u: any) => ({ id: u.id, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, presence: u.presence ?? 'online' });
+  const me = (u: any) => ({ id: u.id, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
 
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
@@ -222,6 +222,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (ch.kind === 'voice') throw new HttpError(400, 'cannot post in a voice channel');
     const mem = one<{ timeout_until: number | null }>('SELECT timeout_until FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
     if (mem?.timeout_until && mem.timeout_until > now()) throw new HttpError(403, 'you are timed out in this community');
+    if (ch.kind === 'announce' && role(ch.community_id, user.id) === 'member') throw new HttpError(403, 'only admins can post in an announcement channel');
     const slow = one<{ slowmode: number }>('SELECT slowmode FROM channels WHERE id = ?', ch.id)?.slowmode ?? 0;
     if (slow > 0 && role(ch.community_id, user.id) === 'member') {
       const k = `${ch.id}:${user.id}`, wait = (slowAt.get(k) ?? 0) + slow * 1000 - Date.now();
@@ -418,6 +419,94 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       broadcast(ch.community_id, { type: 'channel.update', communityId: ch.community_id, channel });
       return [200, channel];
     }
+
+    // ---- categories and layout ----
+    if (method === 'POST' && m(`/communities/${ID}/categories`)) {
+      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      const name = str((await jbody(req)).name, 1, 40, 'name');
+      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM categories WHERE community_id = ?', r![1])!.n >= 30) throw new HttpError(400, 'category limit reached');
+      const id = randomUUID();
+      run('INSERT INTO categories (id, community_id, name, position) VALUES (?,?,?,?)', id, r![1], name, 1e6);
+      audit(r![1], user.id, 'category.create', id, name);
+      broadcast(r![1], { type: 'layout', communityId: r![1] });
+      return [201, { id, name }];
+    }
+    if ((method === 'PATCH' || method === 'DELETE') && m(`/categories/${ID}`)) {
+      const c = one<any>('SELECT id, community_id FROM categories WHERE id = ?', r![1]);
+      if (!c) throw new HttpError(404, 'not found');
+      requireRole(c.community_id, user.id, 'admin');
+      if (method === 'PATCH') run('UPDATE categories SET name = ? WHERE id = ?', str((await jbody(req)).name, 1, 40, 'name'), c.id);
+      else { run('UPDATE channels SET category_id = NULL WHERE category_id = ?', c.id); run('DELETE FROM categories WHERE id = ?', c.id); }
+      audit(c.community_id, user.id, method === 'PATCH' ? 'category.update' : 'category.delete', c.id);
+      broadcast(c.community_id, { type: 'layout', communityId: c.community_id });
+      return [200, { ok: true }];
+    }
+    if (method === 'PUT' && m(`/communities/${ID}/layout`)) {
+      // body: { categories: [id,...] (full order), channels: [{ id, categoryId|null }, ...] (full order) }
+      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      const b = await jbody(req);
+      const cats = Array.isArray(b.categories) ? b.categories.map(String) : [], chans = Array.isArray(b.channels) ? b.channels : [];
+      const haveCats = new Set(all<{ id: string }>('SELECT id FROM categories WHERE community_id = ?', r![1]).map((x) => x.id));
+      const haveChans = new Set(all<{ id: string }>('SELECT id FROM channels WHERE community_id = ?', r![1]).map((x) => x.id));
+      if (cats.length !== haveCats.size || new Set(cats).size !== cats.length || cats.some((x: string) => !haveCats.has(x))) throw new HttpError(400, 'categories must list every category exactly once');
+      if (chans.length !== haveChans.size || new Set(chans.map((x: any) => String(x?.id))).size !== chans.length || chans.some((x: any) => !haveChans.has(String(x?.id)))) throw new HttpError(400, 'channels must list every channel exactly once');
+      if (chans.some((x: any) => x.categoryId != null && !haveCats.has(String(x.categoryId)))) throw new HttpError(400, 'unknown category');
+      tx(() => {
+        cats.forEach((id: string, i: number) => run('UPDATE categories SET position = ? WHERE id = ?', i, id));
+        chans.forEach((x: any, i: number) => run('UPDATE channels SET position = ?, category_id = ? WHERE id = ?', i, x.categoryId == null ? null : String(x.categoryId), String(x.id)));
+      });
+      audit(r![1], user.id, 'layout.update', r![1]);
+      broadcast(r![1], { type: 'layout', communityId: r![1] });
+      return [200, { ok: true }];
+    }
+    // ---- friends ----
+    const pair = (a: string, b: string) => (a < b ? [a, b] : [b, a]);
+    if (method === 'GET' && path === '/friends') {
+      const rows = all<any>(`SELECT f.requester, f.status, u.id, u.username FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END WHERE (f.user_a = ? OR f.user_b = ?) AND u.deleted_at IS NULL ORDER BY u.username`, user.id, user.id, user.id);
+      const ent = (x: any) => ({ id: x.id, username: x.username, online: online.has(x.id) });
+      return [200, { friends: rows.filter((x) => x.status === 'accepted').map(ent), incoming: rows.filter((x) => x.status === 'pending' && x.requester !== user.id).map(ent), outgoing: rows.filter((x) => x.status === 'pending' && x.requester === user.id).map(ent) }];
+    }
+    if (method === 'POST' && path === '/friends') {
+      lim(`fr:${user.id}`, 20, 3600_000);
+      const target = one<any>('SELECT id, username, is_bot FROM users WHERE username = ? AND deleted_at IS NULL', validName((await jbody(req)).username));
+      if (!target || target.id === user.id || target.is_bot || blocked(user.id, target.id)) throw new HttpError(404, 'no such user'); // blocked users look identical to missing ones
+      const [a, b2] = pair(user.id, target.id);
+      const ex = one<any>('SELECT requester, status FROM friendships WHERE user_a = ? AND user_b = ?', a, b2);
+      if (ex?.status === 'accepted') return [200, { status: 'accepted' }];
+      if (ex && ex.requester === user.id) return [200, { status: 'pending' }];
+      if (ex) { run("UPDATE friendships SET status = 'accepted' WHERE user_a = ? AND user_b = ?", a, b2); notifyUser(target.id, { type: 'friends' }); notifyUser(user.id, { type: 'friends' }); return [200, { status: 'accepted' }]; }
+      if (one<{ n: number }>("SELECT COUNT(*) AS n FROM friendships WHERE requester = ? AND status = 'pending'", user.id)!.n >= 50) throw new HttpError(400, 'too many pending requests');
+      run("INSERT INTO friendships (user_a, user_b, requester, status, created_at) VALUES (?,?,?,'pending',?)", a, b2, user.id, now());
+      notifyUser(target.id, { type: 'friends' });
+      return [201, { status: 'pending' }];
+    }
+    if (method === 'DELETE' && m(`/friends/${ID}`)) {
+      const [a, b2] = pair(user.id, r![1]);
+      run('DELETE FROM friendships WHERE user_a = ? AND user_b = ?', a, b2);
+      notifyUser(r![1], { type: 'friends' }); notifyUser(user.id, { type: 'friends' });
+      return [200, { ok: true }];
+    }
+    // ---- avatars and banners (stored on the server like custom emoji, so not end-to-end encrypted) ----
+    if ((method === 'PUT' || method === 'DELETE') && path === '/me/image') {
+      const kind = url.searchParams.get('kind');
+      if (kind !== 'avatar' && kind !== 'banner') throw new HttpError(400, 'kind must be avatar or banner');
+      if (method === 'DELETE') { run('DELETE FROM user_images WHERE user_id = ? AND kind = ?', user.id, kind); for (const c of all<{ community_id: string }>('SELECT community_id FROM members WHERE user_id = ?', user.id)) broadcast(c.community_id, { type: 'avatar', userId: user.id }); return [200, { ok: true }]; }
+      lim(`img:${user.id}`, 10, 60_000);
+      const buf = await readBody(req, kind === 'avatar' ? 512 * 1024 : 1024 * 1024);
+      const mime = sniffImage(buf);
+      if (!mime) throw new HttpError(415, 'image must be PNG, JPEG, GIF or WebP');
+      run('INSERT INTO user_images (user_id, kind, mime, data, updated_at) VALUES (?,?,?,?,?) ON CONFLICT(user_id, kind) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at', user.id, kind, mime, buf, now());
+      for (const c of all<{ community_id: string }>('SELECT community_id FROM members WHERE user_id = ?', user.id)) broadcast(c.community_id, { type: 'avatar', userId: user.id });
+      return [200, { updatedAt: now() }];
+    }
+    if (method === 'GET' && m(`/users/${ID}/image`)) {
+      const kind = url.searchParams.get('kind') === 'banner' ? 'banner' : 'avatar';
+      // visible to yourself and to anyone you share a community or friendship with
+      if (r![1] !== user.id && !shares(user.id, r![1]) && !one('SELECT 1 FROM friendships WHERE user_a = ? AND user_b = ?', ...pair(user.id, r![1]))) throw new HttpError(404, 'not found');
+      const img = one<any>('SELECT mime, data FROM user_images WHERE user_id = ? AND kind = ?', r![1], kind);
+      if (!img) throw new HttpError(404, 'not found');
+      return { raw: true, status: 200, headers: { 'content-type': img.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' }, body: Buffer.from(img.data) };
+    }
     if (method === 'GET' && path === '/sessions')
       return [200, { sessions: all<any>('SELECT rowid AS id, created_at, expires_at, user_agent, token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC', user.id)
         .map(({ token_hash, ...x }) => ({ ...x, current: token_hash === user.token_hash })) }];
@@ -488,7 +577,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m('/users/([A-Za-z0-9_]{3,32})')) {
       const u = one<any>('SELECT id, username, is_bot, bio, badges FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
       if (!u) throw new HttpError(404, 'not found');
-      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, bio: u.bio ?? null, badges: badgeList(u.badges) }];
+      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, bio: u.bio ?? null, badges: badgeList(u.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
     }
     if (method === 'GET' && path === '/blocks')
       return [200, { blocks: all('SELECT u.id, u.username FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', user.id) }];
@@ -530,7 +619,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- communities ----
     if (method === 'GET' && path === '/communities') {
       const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
-      return [200, { communities: cs.map((c) => ({ ...c, public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id) })) }];
+      return [200, { communities: cs.map((c) => ({ ...c, public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
     }
     if (method === 'POST' && path === '/communities') {
       lim(`mk:${user.id}`, 10, 3600_000);
@@ -637,13 +726,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`ch:${user.id}`, 30, 3600_000);
       const b = await jbody(req);
       const name = str(b.name, 1, 64, 'name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
-      const kind = b.kind === 'voice' ? 'voice' : 'text';
+      const kind = b.kind === 'voice' ? 'voice' : b.kind === 'announce' ? 'announce' : 'text';
+      const categoryId = b.categoryId ? String(b.categoryId) : null;
+      if (categoryId && !one('SELECT 1 FROM categories WHERE id = ? AND community_id = ?', categoryId, r![1])) throw new HttpError(400, 'unknown category');
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM channels WHERE community_id = ?', r![1])!.n >= 100) throw new HttpError(400, 'channel limit reached');
       const id = randomUUID();
-      run('INSERT INTO channels (id, community_id, name, created_at, kind) VALUES (?,?,?,?,?)', id, r![1], name, now(), kind);
+      run('INSERT INTO channels (id, community_id, name, created_at, kind, category_id, position) VALUES (?,?,?,?,?,?,?)', id, r![1], name, now(), kind, categoryId, 1e6);
       audit(r![1], user.id, 'channel.create', id, name);
       broadcast(r![1], { type: 'channel.create', communityId: r![1], channel: { id, name, kind } });
-      return [201, { id, name, kind }];
+      return [201, { id, name, kind, categoryId }];
     }
     if (method === 'DELETE' && m(`/channels/${ID}`)) {
       const ch = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![1]);
@@ -685,7 +776,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m(`/communities/${ID}/members`)) {
       requireRole(r![1], user.id, 'member');
       return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, u.bio, u.presence, m.nickname, m.role, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
-        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), bio: x.bio ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
+        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, bio: x.bio ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
     }
     if ((method === 'DELETE' || method === 'POST') && m(`/communities/${ID}/members/${ID}(/ban)?`)) {
       const [, cid, target, ban] = r!;
@@ -1020,7 +1111,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (msg.ciphertext != null) throw new HttpError(400, 'react to encrypted messages with an encrypted reaction');
       lim(`react:${user.id}`, 60, 60_000);
       let emoji: string; try { emoji = decodeURIComponent(r![2]); } catch { throw new HttpError(400, 'invalid emoji'); }
-      if (!/^[^\s\p{C}]{1,16}$/u.test(emoji) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(emoji)) throw new HttpError(400, 'invalid emoji');
+      const custom = /^:([A-Za-z0-9_]{2,32}):$/.exec(emoji);
+      if (custom) { if (!one('SELECT 1 FROM emojis WHERE community_id = ? AND name = ?', ch.community_id, custom[1])) throw new HttpError(400, 'unknown custom emoji'); }
+      else if (!/^[^\s\p{C}]{1,16}$/u.test(emoji) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(emoji)) throw new HttpError(400, 'invalid emoji');
       if (method === 'PUT') {
         if (one<{ n: number }>('SELECT COUNT(DISTINCT emoji) AS n FROM reactions WHERE message_id = ?', msg.id)!.n >= 20 && !one('SELECT 1 FROM reactions WHERE message_id = ? AND emoji = ?', msg.id, emoji)) throw new HttpError(400, 'too many reactions');
         run('INSERT OR IGNORE INTO reactions (message_id, user_id, emoji) VALUES (?,?,?)', msg.id, user.id, emoji);

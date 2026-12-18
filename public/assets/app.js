@@ -14,7 +14,7 @@ function el(tag, props = {}, ...kids) {
 
 // ---------- preferences (local only) ----------
 const PREFS_KEY = 'cc_prefs';
-const prefs = Object.assign({ theme: 'auto', accent: '', density: 'comfortable', font: 'serif', motion: 'auto', notify: 'all', quietFrom: '', quietTo: '', muted: [], members: true, ptt: false, pttKey: 'Backquote', pttRelease: 250, micId: '', speakerId: '', camId: '', echo: true, noise: true, agc: true, volume: 100 }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
+const prefs = Object.assign({ vol: {}, theme: 'auto', accent: '', density: 'comfortable', font: 'serif', motion: 'auto', notify: 'all', quietFrom: '', quietTo: '', muted: [], members: true, ptt: false, pttKey: 'Backquote', pttRelease: 250, micId: '', speakerId: '', camId: '', echo: true, noise: true, agc: true, volume: 100 }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
 function applyPrefs() {
   const h = document.documentElement;
   h.dataset.theme = prefs.theme; h.dataset.density = prefs.density; h.dataset.font = prefs.font; h.dataset.motion = prefs.motion;
@@ -205,6 +205,7 @@ async function composerState(ch) {
     else if (!ch.ready) { ok = false; why = ch.owner ? 'Setting up encryption…' : 'Waiting for the other person to finish setting up encryption…'; }
     else if (!(await S.e2ee.hasGroup(gidOf(ch)))) { ok = false; why = ch.cid ? 'Waiting for a member who is online to let you in…' : "This conversation can't be read on this device."; }
   }
+  if (ok && ch.kind === 'announce' && !isAdminRole(S.cur?.role)) { ok = false; why = 'Only admins can post in announcement channels'; }
   $('#text').disabled = !ok; $('#send').disabled = !ok; if (!ok) $('#text').placeholder = why;
 }
 let rebuildGen = 0, rebuildQueued = false;
@@ -258,8 +259,10 @@ $('#chanset').onclick = async () => {
     { name: 'name', label: 'Name', value: ch.name, max: 64 },
     { name: 'topic', label: 'Topic (shown in the header)', value: ch.topic ?? '', max: 256, required: false },
     { name: 'slowmode', label: 'Slowmode, seconds between messages per member (0 = off)', value: String(ch.slowmode ?? 0), max: 5 },
-    { name: 'nsfw', label: 'Age-restricted content', type: 'select', options: [['no', 'No'], ['yes', 'Yes, mark as NSFW']] }], { ok: 'Save' });
+    { name: 'nsfw', label: 'Age-restricted content', type: 'select', options: [['no', 'No'], ['yes', 'Yes, mark as NSFW']] },
+    ...((S.cur.categories ?? []).length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...S.cur.categories.map((k) => [k.id, k.name])] }] : [])], { ok: 'Save' });
   if (!v) return;
+  if (v.categoryId !== undefined && (v.categoryId || null) !== (ch.categoryId ?? null)) await moveChannel(ch.id, null, v.categoryId || null);
   try { await api('PATCH', `/channels/${ch.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes' }); toast('Channel updated'); }
   catch (e) { toast(e.message); }
 };
@@ -341,7 +344,52 @@ function drawNav() {
     [...b.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove()); b.prepend(icon(name));
   }
 }
-function drawMe() { if (!S.me) return; $('#meav').replaceChildren(avatar(S.me.username)); $('#mename').textContent = S.me.username; $('#mestatus').textContent = S.voice ? 'In voice · ' + S.voice.name : (S.mic.deaf ? 'Deafened' : S.me.status || 'Online'); }
+function drawMe() { if (!S.me) return; if (S.me.avatar) avatars.set(S.me.username, { id: S.me.id, ver: S.me.avatar }); else avatars.delete(S.me.username); $('#meav').replaceChildren(avatar(S.me.username)); $('#mename').textContent = S.me.username; $('#mestatus').textContent = S.voice ? 'In voice · ' + S.voice.name : (S.mic.deaf ? 'Deafened' : S.me.status || 'Online'); }
+// ---------- categories and drag-to-reorder ----------
+let drag = null;
+function currentLayout() {
+  const cats = S.cur.categories ?? [], known = new Set(cats.map((k) => k.id));
+  const chans = [...S.cur.channels.filter((c) => !c.categoryId || !known.has(c.categoryId)).map((c) => ({ id: c.id, categoryId: null })), ...cats.flatMap((k) => S.cur.channels.filter((c) => c.categoryId === k.id).map((c) => ({ id: c.id, categoryId: k.id })))];
+  return { categories: cats.map((k) => k.id), channels: chans };
+}
+async function saveLayout(l) { try { await api('PUT', `/communities/${S.cur.id}/layout`, l); } catch (e) { toast(e.message); } }
+function moveChannel(id, beforeId, categoryId) {
+  const l = currentLayout(), me = l.channels.find((c) => c.id === id); if (!me || id === beforeId) return;
+  l.channels = l.channels.filter((c) => c.id !== id);
+  if (beforeId) { const i = l.channels.findIndex((c) => c.id === beforeId); me.categoryId = l.channels[i].categoryId; l.channels.splice(i, 0, me); }
+  else { me.categoryId = categoryId; const last = l.channels.map((c, i) => (c.categoryId === categoryId ? i : -1)).filter((i) => i >= 0).pop(); l.channels.splice(last === undefined ? l.channels.length : last + 1, 0, me); }
+  return saveLayout(l);
+}
+function moveCategory(id, beforeId) {
+  const l = currentLayout(); if (id === beforeId) return;
+  l.categories = l.categories.filter((c) => c !== id); l.categories.splice(l.categories.indexOf(beforeId), 0, id);
+  return saveLayout(l);
+}
+function decorateDrag(li, ch, admin) {
+  if (!li || !admin) return;
+  li.draggable = true;
+  li.addEventListener('dragstart', (e) => { drag = { type: 'ch', id: ch.id }; e.dataTransfer?.setData('text/plain', ch.id); });
+  li.addEventListener('dragend', () => { drag = null; });
+  li.addEventListener('dragover', (e) => { if (drag?.type === 'ch') e.preventDefault(); });
+  li.addEventListener('drop', (e) => { if (drag?.type !== 'ch') return; e.preventDefault(); const d = drag; drag = null; moveChannel(d.id, ch.id, null); });
+}
+function categoryHeader(cat, admin) {
+  const li = el('li', { className: 'cathead' }, el('span', { textContent: cat ? cat.name : 'Channels' }));
+  if (!admin) return li;
+  if (cat) {
+    li.draggable = true; li.title = 'Drag to reorder. Click to rename or delete.'; li.tabIndex = 0; li.setAttribute('role', 'button');
+    const edit = async () => {
+      const v = await ask('Category: ' + cat.name, [{ name: 'name', label: 'Name', value: cat.name, max: 40 }], { ok: 'Rename', content: el('div', { className: 'row' }, btn('Delete category', async () => { closeDlg(); try { await api('DELETE', `/categories/${cat.id}`); } catch (e) { toast(e.message); } }, 'danger')) });
+      if (v) try { await api('PATCH', `/categories/${cat.id}`, { name: v.name }); } catch (e) { toast(e.message); }
+    };
+    li.onclick = edit; li.onkeydown = (e) => { if (e.key === 'Enter') edit(); };
+    li.addEventListener('dragstart', (e) => { drag = { type: 'cat', id: cat.id }; e.dataTransfer?.setData('text/plain', cat.id); });
+    li.addEventListener('dragend', () => { drag = null; });
+  }
+  li.addEventListener('dragover', (e) => { if (drag) e.preventDefault(); });
+  li.addEventListener('drop', (e) => { if (!drag) return; e.preventDefault(); const d = drag; drag = null; if (d.type === 'cat' && cat) moveCategory(d.id, cat.id); else if (d.type === 'ch') moveChannel(d.id, null, cat ? cat.id : null); });
+  return li;
+}
 function drawSidebar() {
   drawMe();
   const ul = $('#clist'); ul.replaceChildren();
@@ -351,14 +399,21 @@ function drawSidebar() {
   $('#manage').hidden = dm || !S.cur; $('#people').hidden = !S.cur && !(dm && S.chan);
   if (dm) {
     $('#cname').textContent = 'Direct messages';
+    ul.append(el('li', {}, el('button', { className: 'friendsbtn', onclick: openFriends }, el('span', { className: 'cn', textContent: 'Friends' }))));
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
     $('#cname').textContent = (S.cur.e2ee ? '🔒 ' : '') + S.cur.name;
-    for (const ch of S.cur.channels) {
+    const cats = S.cur.categories ?? [], admin = isAdminRole(S.cur.role), known = new Set(cats.map((k) => k.id));
+    const groups = [{ cat: null, chans: S.cur.channels.filter((c) => !c.categoryId || !known.has(c.categoryId)) }, ...cats.map((k) => ({ cat: k, chans: S.cur.channels.filter((c) => c.categoryId === k.id) }))];
+    for (const g of groups) {
+      if (g.cat || (cats.length && admin)) ul.append(categoryHeader(g.cat, admin));
+    for (const ch of g.chans) {
       const voice = ch.kind === 'voice';
       ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === ch.id || S.voice?.ch === ch.id, className: ch.unread ? 'unread' : '', onclick: () => (voice ? joinVoice(ch) : open(ch)) },
-        el('span', { className: 'cn' }, icon(voice ? 'speaker' : 'hash'), ch.name), ch.unread && !isMuted(ch.id) ? el('span', { className: 'pill', textContent: num(ch.mentions || ch.unread) }) : null)));
+        el('span', { className: 'cn' }, ch.kind === 'announce' ? el('span', { className: 'ann', title: 'Announcement channel', textContent: '📣' }) : icon(voice ? 'speaker' : 'hash'), ch.name), ch.unread && !isMuted(ch.id) ? el('span', { className: 'pill', textContent: num(ch.mentions || ch.unread) }) : null)));
+      decorateDrag(ul.lastElementChild, ch, admin);
       if (voice && ch.voiceUsers?.length) ul.append(el('ul', { className: 'vu' }, ...ch.voiceUsers.map((id) => el('li', { className: 'vuser' + (S.voice?.speaking.has(id) ? ' speaking' : ''), 'data-uid': id }, avatar(S.names.get(id) ?? 'someone'), el('span', { textContent: S.names.get(id) ?? 'someone' }), ...mediaBadges(ch.voiceMedia?.[id])))));
+    }
     }
   } else $('#cname').textContent = '';
 }
@@ -368,7 +423,7 @@ function updateTitle() {
   document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
-  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return []; }
+  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return []; }
 }
 // ---------- member list (right-hand column) ----------
 const roster = { id: null, list: [] };
@@ -385,7 +440,7 @@ function drawMembers() {
   const sorted = [...roster.list].sort((a, b) => (rank[a.role] ?? 3) - (rank[b.role] ?? 3) || a.username.localeCompare(b.username));
   const row = (m) => {
     const pres = S.presence.get(m.id)?.status ?? m.status;
-    const b = el('button', { className: 'member' + (on(m) ? ' online' : ''), 'data-uid': m.id, title: m.id === S.me.id ? 'You' : 'Message ' + m.username, 'aria-label': m.username + (on(m) ? ', online' : ', offline') + (m.role !== 'member' ? ', ' + m.role : ''), onclick: () => { if (m.id !== S.me.id && !m.bot) startDmWith(m.username); } },
+    const b = el('button', { className: 'member' + (on(m) ? ' online' : ''), 'data-uid': m.id, title: m.id === S.me.id ? 'You' : 'Message ' + m.username, 'aria-label': m.username + (on(m) ? ', online' : ', offline') + (m.role !== 'member' ? ', ' + m.role : ''), onclick: () => showProfile(m.username) },
       el('span', { className: 'pav' }, avatar(m.username), el('i', { className: 'pdot ' + (m.id === S.me.id ? S.me.presence : S.presence.get(m.id)?.mode ?? m.mode ?? '') })),
       el('span', { className: 'mtext' }, el('b', {}, m.nickname || m.username, ...(m.nickname ? [el('span', { className: 'nick', textContent: m.username })] : []), ...badgeEls(m.badges)), pres ? el('small', { textContent: pres }) : null),
       m.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : m.role !== 'member' ? el('span', { className: 'rtag ' + m.role, textContent: m.role }) : null);
@@ -404,7 +459,7 @@ async function pick(id) {
   const first = S.cur.channels.find((c) => c.kind === 'text');
   if (first) open(first); else clearChat('No text channels');
 }
-async function quickSwitch() {
+async function quickSwitch(opts = {}) {
   if ($('#dlg').open || !S.me) return;
   const targets = [
     ...S.communities.flatMap((c) => c.channels.filter((ch) => ch.kind !== 'voice').map((ch) => ({ label: `# ${ch.name}`, sub: c.name, go: () => { if (S.cur?.id !== c.id || S.mode !== 'community') { pick(c.id).then(() => open(ch)); } else open(ch); } }))),
@@ -415,16 +470,16 @@ async function quickSwitch() {
   const draw = () => {
     const q = input.value.trim().toLowerCase();
     shown = targets.filter((t) => !q || (t.label + ' ' + t.sub).toLowerCase().includes(q)).slice(0, 12); sel = Math.min(sel, Math.max(0, shown.length - 1));
-    list.replaceChildren(...(shown.length ? shown.map((t, i) => el('button', { type: 'button', className: 'qsi' + (i === sel ? ' sel' : ''), onclick: () => { closeDlg(); t.go(); } }, el('b', { textContent: t.label }), el('small', { textContent: t.sub }))) : [el('p', { textContent: 'Nothing matches. Try part of a channel or person name.' })]));
+    list.replaceChildren(...(shown.length ? shown.map((t, i) => el('button', { type: 'button', className: 'qsi' + (i === sel ? ' sel' : ''), onclick: () => { closeDlg(); opts.onPick ? opts.onPick(t) : t.go(); } }, el('b', { textContent: t.label }), el('small', { textContent: t.sub }))) : [el('p', { textContent: 'Nothing matches. Try part of a channel or person name.' })]));
   };
   input.oninput = () => { sel = 0; draw(); };
   input.onkeydown = (e) => {
     if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, shown.length - 1); draw(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); draw(); }
-    else if (e.key === 'Enter' && shown[sel]) { e.preventDefault(); const t = shown[sel]; closeDlg(); t.go(); }
+    else if (e.key === 'Enter' && shown[sel]) { e.preventDefault(); const t = shown[sel]; closeDlg(); opts.onPick ? opts.onPick(t) : t.go(); }
   };
   draw();
-  ask('Quick switcher', [], { content: el('div', {}, input, list), onOpen: () => input.focus() });
+  ask(opts.title ?? 'Quick switcher', [], { content: el('div', {}, input, list), onOpen: () => input.focus() });
 }
 function showShortcuts() {
   if ($('#dlg').open) return;
@@ -497,7 +552,17 @@ const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', min
 // every person gets one of six "voice" colours, stable by username
 function voiceOf(name) { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `var(--v${1 + (h % 6)})`; }
 const initials = (n) => String(n ?? '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
-function avatar(name) { const a = el('span', { className: 'av', textContent: initials(name), 'aria-hidden': 'true' }); a.style.setProperty('--vc', voiceOf(name)); return a; }
+const avatars = new Map(), avatarUrls = new Map(); // username -> { id, ver }
+function avatarUrl(id, ver) {
+  const k = id + ':' + ver;
+  if (!avatarUrls.has(k)) avatarUrls.set(k, api('GET', `/users/${id}/image?kind=avatar`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing')))).then((b) => URL.createObjectURL(b)));
+  return avatarUrls.get(k);
+}
+function avatar(name) {
+  const a = el('span', { className: 'av', textContent: initials(name), 'aria-hidden': 'true' }); a.style.setProperty('--vc', voiceOf(name));
+  const i = avatars.get(name); if (i) avatarUrl(i.id, i.ver).then((u) => a.replaceChildren(el('img', { src: u, alt: '' })), () => {});
+  return a;
+}
 function msgEl(m, cont) {
   const li = el('li', { 'data-id': m.id, className: cont ? 'cont' : '' });
   li.style.setProperty('--vc', voiceOf(m.author));
@@ -507,7 +572,7 @@ function msgEl(m, cont) {
   if (m.replyTo) col.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
   const body = el('div', { className: 'body' }); body.append(md(m.content)); col.append(body);
   if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id, a.key, a.mime).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
-  if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, textContent: `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }))));
+  if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }, emojiNode(r.emoji), ' ' + r.users.length))));
   li.append(avatar(m.author), col, el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
   return li;
 }
@@ -541,18 +606,65 @@ function markRead() {
 }
 async function react(m, emoji, add) { try { if (S.chan?.e2ee) await sendEvent({ t: 'react', target: m.id, emoji, on: add }); else await api(add ? 'PUT' : 'DELETE', `/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`); } catch (e) { toast(e.message); } }
 const EMOJI = ['👍', '❤️', '😂', '🎉', '🔥', '👀', '🙏', '😮'];
+const EMOJI_SET = [['grin','😀'],['smile','😄'],['joy','😂'],['rofl','🤣'],['wink','😉'],['blush','😊'],['heart_eyes','😍'],['kiss','😘'],['thinking','🤔'],['neutral','😐'],['unamused','😒'],['roll_eyes','🙄'],['sob','😭'],['cry','😢'],['angry','😠'],['scream','😱'],['sweat','😅'],['sunglasses','😎'],['nerd','🤓'],['sleepy','😴'],['party','🥳'],['pleading','🥺'],['skull','💀'],['ghost','👻'],['clown','🤡'],['poop','💩'],['thumbsup','👍'],['thumbsdown','👎'],['clap','👏'],['pray','🙏'],['wave','👋'],['ok_hand','👌'],['victory','✌️'],['muscle','💪'],['eyes','👀'],['raised_hands','🙌'],['handshake','🤝'],['point_up','☝️'],['heart','❤️'],['orange_heart','🧡'],['yellow_heart','💛'],['green_heart','💚'],['blue_heart','💙'],['purple_heart','💜'],['broken_heart','💔'],['sparkling_heart','💖'],['fire','🔥'],['sparkles','✨'],['star','⭐'],['boom','💥'],['100','💯'],['tada','🎉'],['gift','🎁'],['trophy','🏆'],['crown','👑'],['rocket','🚀'],['zap','⚡'],['rainbow','🌈'],['sun','☀️'],['moon','🌙'],['cloud','☁️'],['snowflake','❄️'],['tree','🌲'],['flower','🌸'],['dog','🐶'],['cat','🐱'],['fox','🦊'],['panda','🐼'],['unicorn','🦄'],['bee','🐝'],['butterfly','🦋'],['pizza','🍕'],['burger','🍔'],['fries','🍟'],['taco','🌮'],['cake','🎂'],['cookie','🍪'],['coffee','☕'],['beer','🍺'],['wine','🍷'],['apple','🍎'],['banana','🍌'],['soccer','⚽'],['basketball','🏀'],['game','🎮'],['music','🎵'],['guitar','🎸'],['headphones','🎧'],['camera','📷'],['phone','📱'],['computer','💻'],['bulb','💡'],['book','📖'],['pencil','✏️'],['pushpin','📌'],['lock','🔒'],['key','🔑'],['bell','🔔'],['check','✅'],['x','❌'],['warning','⚠️'],['question','❓'],['exclamation','❗'],['hourglass','⏳'],['car','🚗'],['plane','✈️'],['house','🏠'],['earth','🌍']];
+const emojiName = (e) => { const m = /^:([A-Za-z0-9_]{2,32}):$/.exec(e); return m ? m[1].toLowerCase() : null; };
+function emojiNode(e) { const n = emojiName(e); if (n && S.emoji.has(n)) return emojiImg(n, S.emoji.get(n)); return document.createTextNode(e); }
+function emojiMatches(q) {
+  q = q.toLowerCase();
+  return [...[...S.emoji.keys()].filter((n) => n.includes(q)).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.filter(([n]) => n.includes(q)).map(([n, g]) => ({ value: g, label: ':' + n + ':', node: () => document.createTextNode(g) }))];
+}
+async function openEmojiPicker(onPick, title = 'Pick an emoji') {
+  const search = el('input', { type: 'search', placeholder: 'Search emoji', 'aria-label': 'Search emoji', maxlength: 32, autocomplete: 'off' });
+  const grid = el('div', { className: 'egrid' });
+  const draw = () => { const q = search.value.trim(); const items = q ? emojiMatches(q) : [...[...S.emoji.keys()].map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.map(([n, g]) => ({ value: g, label: ':' + n + ':', node: () => document.createTextNode(g) }))];
+    grid.replaceChildren(...(items.length ? items.slice(0, 200).map((it) => el('button', { type: 'button', title: it.label, 'aria-label': it.label, onclick: () => { closeDlg(); onPick(it.value); } }, it.node())) : [el('p', { textContent: 'No emoji match that name.' })])); };
+  search.oninput = draw; draw();
+  await ask(title, [], { content: el('div', {}, search, grid), onOpen: () => search.focus() });
+}
+// :name autocomplete in the composer
+(() => {
+  const box = el('div', { id: 'ac', role: 'listbox', hidden: true }), input = $('#text'); let items = [], sel = 0, range = null;
+  $('#composer').append(box);
+  const hide = () => { box.hidden = true; items = []; };
+  const accept = (i) => { const it = items[i]; if (!it || !range) return; input.setRangeText(it.value + ' ', range[0], range[1], 'end'); hide(); input.focus(); };
+  const draw = () => box.replaceChildren(...items.map((it, i) => el('button', { type: 'button', role: 'option', 'aria-selected': String(i === sel), className: i === sel ? 'sel' : '', onmousedown: (e) => { e.preventDefault(); accept(i); } }, it.node(), el('small', { textContent: it.label }))));
+  input.addEventListener('input', () => {
+    const pos = input.selectionStart ?? input.value.length, m = /(?:^|\s):([A-Za-z0-9_]{2,})$/.exec(input.value.slice(0, pos));
+    if (!m) return hide();
+    items = emojiMatches(m[1]).slice(0, 8); if (!items.length) return hide();
+    range = [pos - m[1].length - 1, pos]; sel = 0; box.hidden = false; draw();
+  });
+  input.addEventListener('keydown', (e) => {
+    if (box.hidden) return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % items.length; draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + items.length - 1) % items.length; draw(); }
+    else if (e.key === 'Tab' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); accept(sel); }
+    else if (e.key === 'Escape') { e.stopPropagation(); hide(); }
+  }, true);
+  input.addEventListener('blur', () => setTimeout(hide, 100));
+  $('#emobtn').onclick = () => openEmojiPicker((v) => { input.setRangeText(v + ' ', input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end'); input.focus(); });
+})();
 async function messageActions(m) {
   const mine = m.authorId === S.me.id, canMod = S.mode === 'community' && isAdminRole(S.cur?.role);
   const box = el('div', {},
     el('div', { className: 'emojis' }, ...EMOJI.map((e) => el('button', { type: 'button', 'aria-label': 'React ' + e, textContent: e, onclick: () => { closeDlg(); react(m, e, !m.reactions.find((r) => r.emoji === e)?.users.includes(S.me.id)); } }))),
+    el('div', { className: 'row' }, btn('More emoji…', () => { closeDlg(); openEmojiPicker((e) => react(m, e, true), 'React with…'); })),
     el('div', { className: 'row' },
       btn('Reply', () => { closeDlg(); setReply(m); }),
+      !m.deleted ? btn('Forward', () => { closeDlg(); quickSwitch({ title: 'Forward to…', onPick: (t) => forwardTo(t, m) }); }) : null,
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
       mine && !m.bot ? btn('Edit', async () => { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) (S.chan?.e2ee ? sendEvent({ t: 'edit', target: m.id, text: v.content }) : api('PATCH', `/messages/${m.id}`, v)).catch((e) => toast(e.message)); }) : null,
       !m.deleted && (S.mode === 'dm' || canMod) ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
   await ask('Message', [], { content: box });
+}
+async function forwardTo(t, m) {
+  const before = S.chan?.id; t.go();
+  for (let i = 0; i < 40; i++) { await sleep(100); if (S.chan && S.chan.id !== before) break; if (t.label.startsWith('#') && S.chan?.name === t.label.slice(2)) break; }
+  await sleep(150);
+  const text = ('> ' + m.content.split('\n').join('\n> ') + `\n↪ forwarded from ${m.author}`).slice(0, 4000);
+  $('#text').value = text; $('#text').focus(); toast('Forward ready: review it, then send');
 }
 function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: m.content.slice(0, 80) }; $('#replytext').textContent = `Replying to ${m.author}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
 function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
@@ -631,10 +743,44 @@ $('#newChannel').onclick = async () => {
     const v = await ask('New message', [{ name: 'names', label: 'Username (comma-separate several for a group chat)', max: 300 }], { ok: 'Start' }); if (!v) return;
     try { const d = await api('POST', '/dms', { usernames: v.names.split(',').map((s) => s.trim()).filter(Boolean) }); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { toast(e.message); }
   } else {
-    const v = await ask('New channel', [{ name: 'name', label: 'Channel name', max: 64 }, { name: 'kind', label: 'Type', type: 'select', options: [['text', 'Text'], ['voice', 'Voice']] }], { ok: 'Create' }); if (!v) return;
-    try { await api('POST', `/communities/${S.cur.id}/channels`, v); } catch (e) { toast(e.message); }
+    const cats = S.cur.categories ?? [];
+    const v = await ask('New channel', [{ name: 'name', label: 'Name', max: 64 }, { name: 'kind', label: 'Type', type: 'select', options: [['text', 'Text'], ['voice', 'Voice'], ['announce', 'Announcement (only admins post)'], ['category', 'Category (a group of channels)']] }, ...(cats.length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...cats.map((k) => [k.id, k.name])] }] : [])], { ok: 'Create' }); if (!v) return;
+    try { if (v.kind === 'category') await api('POST', `/communities/${S.cur.id}/categories`, { name: v.name }); else await api('POST', `/communities/${S.cur.id}/channels`, { name: v.name, kind: v.kind, categoryId: v.categoryId || undefined }); } catch (e) { toast(e.message); }
   }
 };
+async function openFriends() {
+  let d; try { d = await api('GET', '/friends'); } catch (e) { return toast(e.message); }
+  const act = (fn) => async () => { try { await fn(); } catch (e) { toast(e.message); } openFriends(); };
+  const row = (u, ...acts) => item(el('span', { className: 'frow' }, avatar(u.username), el('span', { textContent: u.username + (u.online ? ' · online' : '') })), ...acts);
+  const box = el('div', { id: 'friendsbox' },
+    el('div', { className: 'row' }, btn('Add friend', async () => { closeDlg(); const v = await ask('Add friend', [{ name: 'username', label: 'Username', max: 32 }], { ok: 'Send request' }); if (v) { try { const r = await api('POST', '/friends', { username: v.username.trim() }); toast(r.status === 'accepted' ? 'You are now friends' : 'Request sent'); } catch (e) { toast(e.message); } } openFriends(); }, 'btn')),
+    d.incoming.length ? section(`Requests (${d.incoming.length})`) : null,
+    ...d.incoming.map((u) => row(u, btn('Accept', act(() => api('POST', '/friends', { username: u.username }))), btn('Decline', act(() => api('DELETE', `/friends/${u.id}`))))),
+    d.outgoing.length ? section('Sent') : null, ...d.outgoing.map((u) => row(u, btn('Cancel', act(() => api('DELETE', `/friends/${u.id}`))))),
+    section(`Friends (${d.friends.length})`),
+    ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [el('p', { textContent: 'No friends yet. Add someone by username.' })]));
+  await ask('Friends', [], { content: box });
+}
+async function showProfile(username) {
+  let u; try { u = await api('GET', `/users/${encodeURIComponent(username)}`); } catch (e) { return toast(e.message); }
+  if (u.avatar) avatars.set(u.username, { id: u.id, ver: u.avatar });
+  const banner = el('div', { className: 'pbanner' });
+  if (u.banner) api('GET', `/users/${u.id}/image?kind=banner`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('x')))).then((b) => banner.append(el('img', { src: URL.createObjectURL(b), alt: '' })), () => {});
+  const mine = u.id === S.me.id, acts = [];
+  if (!mine && !u.bot) {
+    acts.push(btn('Message', () => startDmWith(u.username)));
+    acts.push(btn('Add friend', async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); } catch (e) { toast(e.message); } }));
+  }
+  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.username, ...badgeEls(u.badges)), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', { className: 'pbio', textContent: u.bio ?? (mine ? 'You have not written a bio yet.' : 'No bio.') }), el('div', { className: 'row' }, ...acts)) });
+}
+function pickImage(kind) {
+  const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
+  f.onchange = async () => {
+    const file = f.files[0]; if (!file) return;
+    try { const r = await api('PUT', `/me/image?kind=${kind}`, file); if (kind === 'avatar') { avatars.set(S.me.username, { id: S.me.id, ver: r.updatedAt }); drawMe(); drawMembers(); render(); } toast(kind === 'avatar' ? 'Avatar updated' : 'Banner updated'); } catch (e) { toast(e.message); }
+  };
+  f.click();
+}
 async function startDmWith(username) { try { const d = await api('POST', '/dms', { usernames: [username] }); closeDlg(); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { toast(e.message); } }
 
 $('#people').onclick = async () => {
@@ -756,6 +902,7 @@ $('#settings').onclick = async () => {
       el('div', { className: 'row' }, lab('Presence', (() => { const sl = el('select', { onchange: async (e) => { try { await api('PUT', '/me/presence', { mode: e.target.value }); S.me.presence = e.target.value; drawMembers(); toast('Presence updated'); } catch (x) { toast(x.message); } } }, ...[['online', 'Online'], ['idle', 'Idle'], ['dnd', 'Do not disturb'], ['invisible', 'Invisible']].map(([v, t]) => el('option', { value: v, textContent: t, selected: (user.presence ?? 'online') === v }))); return sl; })()),
         btn('Edit bio', async () => { closeDlg(); const v = await ask('About you', [{ name: 'bio', label: 'Short bio (blank to clear)', value: user.bio ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', '/me/profile', { bio: v.bio || null }); S.me.bio = v.bio || null; toast('Bio saved'); } catch (x) { toast(x.message); } } }),
         S.cur && S.mode === 'community' ? btn('Nickname here', async () => { closeDlg(); const cur = roster.list.find((m) => m.id === S.me.id)?.nickname ?? ''; const v = await ask('Nickname in ' + S.cur.name, [{ name: 'nickname', label: 'Nickname (blank to clear)', value: cur, max: 32, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', `/communities/${S.cur.id}/nickname`, { nickname: v.nickname || null }); toast('Nickname saved'); } catch (x) { toast(x.message); } } }) : null),
+      el('div', { className: 'row' }, btn('Upload avatar', () => pickImage('avatar')), btn('Upload banner', () => pickImage('banner')), btn('Remove images', async () => { try { await api('DELETE', '/me/image?kind=avatar'); await api('DELETE', '/me/image?kind=banner'); avatars.delete(S.me.username); drawMe(); toast('Images removed'); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Set status', async () => { closeDlg(); const v = await ask('Status', [{ name: 'status', label: 'What are you up to? (blank to clear)', value: user.status ?? '', max: 80, required: false }], { ok: 'Save' }); if (v) await api('PUT', '/me/status', v).catch((e) => toast(e.message)); }),
         btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
         user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
@@ -830,8 +977,10 @@ function connect() {
         if (ch) { Object.assign(ch, e.channel); if (S.chan?.id === ch.id) { Object.assign(S.chan, e.channel); $('#chtitle').textContent = '# ' + ch.name; $('#chtopic').textContent = ch.topic ?? ''; } drawSidebar(); }
         break;
       }
+      case 'avatar': refreshMembersSoon(true); break;
+      case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else toast('Your friends list changed'); break;
       case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); } break; }
-      case 'channel.create': case 'channel.delete': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
+      case 'layout': case 'channel.create': case 'channel.delete': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
       case 'community.removed': S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'typing': onTyping(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
@@ -954,11 +1103,19 @@ async function switchMic() {
 }
 function applySpeaker() { for (const p of S.voice?.peers.values() ?? []) setSink(p.audio); for (const t of S.voice?.tiles.values() ?? []) { const vid = t.el.querySelector('video'); if (vid && !t.local) setSink(vid); } }
 // --- peer connections ---
+const userVol = (id) => { const v = prefs.vol?.[id]; return typeof v === 'number' && v >= 0 && v <= 1 ? v : 1; };
+async function volumeDialog(id) {
+  const name = S.names.get(id) ?? 'someone';
+  const slider = el('input', { type: 'range', min: '0', max: '100', value: String(Math.round(userVol(id) * 100)), 'aria-label': 'Volume for ' + name });
+  const out = el('output', { textContent: slider.value + '%' });
+  slider.oninput = () => { const v = Number(slider.value) / 100; prefs.vol = { ...prefs.vol, [id]: v }; savePrefs(); const p = S.voice?.peers.get(id); if (p) p.audio.volume = v; out.textContent = slider.value + '%'; };
+  await ask('Volume: ' + name, [], { content: el('div', { className: 'vol' }, slider, out, el('p', { className: 'hint', textContent: 'Only changes what you hear, on this device. Maximum is 100%.' })) });
+}
 function makePeer(id) {
   const v = S.voice; if (!v) return null;
   if (v.peers.has(id)) return v.peers.get(id);
   const pc = new RTCPeerConnection({ iceServers: S.config.iceServers });
-  const audio = el('audio', { autoplay: true }); audio.muted = S.mic.deaf; setSink(audio); $('#audio').append(audio);
+  const audio = el('audio', { autoplay: true }); audio.muted = S.mic.deaf; audio.volume = userVol(id); setSink(audio); $('#audio').append(audio);
   const peer = { pc, audio, queue: [], meta: new Map(), senders: new Map(), micSenders: [], making: false, ignore: false, polite: S.me.id < id };
   v.peers.set(id, peer);
   peer.micSenders = v.stream.getTracks().map((t) => pc.addTrack(t, v.stream));
@@ -1055,7 +1212,7 @@ function drawPeople() {
   const box = $('#voicepeople'), v = S.voice;
   if (!v) return box.replaceChildren();
   const ch = voiceChan(), ids = ch?.voiceUsers?.length ? ch.voiceUsers : [S.me.id];
-  box.replaceChildren(...ids.map((id) => el('span', { className: 'chip' + (v.speaking.has(id) ? ' speaking' : ''), 'data-uid': id }, avatar(S.names.get(id) ?? S.me.username), el('span', { textContent: id === S.me.id ? 'You' : (S.names.get(id) ?? 'someone') }), ...mediaBadges(ch?.voiceMedia?.[id]))));
+  box.replaceChildren(...ids.map((id) => el('span', { className: 'chip' + (v.speaking.has(id) ? ' speaking' : ''), 'data-uid': id, ...(id !== S.me.id ? { tabIndex: 0, role: 'button', title: 'Adjust volume', onclick: () => volumeDialog(id), onkeydown: (e) => { if (e.key === 'Enter') volumeDialog(id); } } : {}) }, avatar(S.names.get(id) ?? S.me.username), el('span', { textContent: id === S.me.id ? 'You' : (S.names.get(id) ?? 'someone') }), ...mediaBadges(ch?.voiceMedia?.[id]))));
 }
 function addTile(userId, name, kind, stream, local) {
   const v = S.voice; if (!v || v.tiles.has(stream.id)) return;
