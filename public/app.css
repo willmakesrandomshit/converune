@@ -1,4 +1,4 @@
-:root{--bg:#f6efe4;--panel:#ece1cf;--ink:#2a1f17;--mute:#7a6a58;--ember:#c4501b;--line:#d8c8b0;--me:#fbe7d3}
+:root{--bg:#f6efe4;--panel:#ece1cf;--ink:#2a1f17;--mute:#7a6a58;--ember:#a8400f;--line:#d8c8b0;--me:#fbe7d3}
 @media(prefers-color-scheme:dark){:root{--bg:#1b1511;--panel:#251d17;--ink:#f1e6d6;--mute:#a39481;--ember:#ff8a4c;--line:#3a2e24;--me:#33241a}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 *{box-sizing:border-box}[hidden]{display:none!important}
@@ -32,4 +32,12 @@ button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line
 #msgs .del{color:var(--mute);font-style:italic}
 @keyframes in{from{opacity:0;transform:translateY(4px)}}
 #composer{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line)}#composer input{margin:0;flex:1}
-@media(max-width:700px){#app{grid-template-columns:56px 1fr}#channels{display:none}}
+#menu{display:none;margin-right:10px;padding:.1rem .6rem}
+@media(max-width:700px){#app{grid-template-columns:56px 1fr}#menu{display:inline-block}#chat header{justify-content:flex-start}#conn{margin-left:auto}#channels{position:fixed;left:56px;top:0;bottom:0;width:min(260px,80vw);z-index:5;transform:translateX(-130%);transition:transform .2s;box-shadow:4px 0 16px #0004}#channels.open{transform:none}}
+
+dialog{background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:2px;padding:20px;min-width:min(420px,92vw)}
+dialog::backdrop{background:#0008}dialog h2{margin:0 0 1rem}dialog p{margin:.2rem 0;overflow-wrap:anywhere}
+dialog .item{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid var(--line)}
+dialog code{background:var(--panel);padding:.2rem .4rem;user-select:all;overflow-wrap:anywhere;display:block;margin:.5rem 0}
+#toast{position:fixed;bottom:16px;left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:.5rem 1rem;border-radius:2px;opacity:0;pointer-events:none;transition:opacity .2s}#toast.show{opacity:1}
+#communities .sep{height:1px;background:var(--line);margin:2px 6px}

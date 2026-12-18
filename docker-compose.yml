@@ -1,0 +1,10 @@
+# Self-host: `docker compose up -d` then open http://localhost:8080
+# Put a TLS reverse proxy (Caddy, nginx) in front for anything beyond localhost.
+services:
+  concord:
+    build: .
+    ports: ["8080:8080"]
+    volumes: ["concord-data:/data"]
+    restart: unless-stopped
+volumes:
+  concord-data:

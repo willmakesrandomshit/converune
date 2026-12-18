@@ -25,15 +25,17 @@
     <div class="tools">
       <button id="newChannel" class="ghost">+ channel</button>
       <button id="invite" class="ghost">Invite</button>
-      <button id="logout" class="ghost">Sign out</button>
+      <button id="settings" class="ghost">Settings</button>
     </div>
   </aside>
   <section id="chat">
-    <header><span id="chtitle"></span><span id="conn" role="status">offline</span></header>
+    <header><button id="menu" class="ghost" aria-label="Open channel list" aria-expanded="false">☰</button><span id="chtitle"></span><span id="conn" role="status">offline</span></header>
     <ol id="msgs" aria-live="polite"></ol>
     <form id="composer"><input id="text" placeholder="Say something…" maxlength="4000" autocomplete="off" aria-label="Message"><button>Send</button></form>
   </section>
 </div>
+<dialog id="dlg"><form method="dialog" id="dlgForm"><h2 id="dlgTitle"></h2><div id="dlgBody"></div><div class="row"><button value="ok" id="dlgOk">OK</button><button value="cancel" class="ghost" formnovalidate>Cancel</button></div></form></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
 <script type="module" src="/app.js"></script>
 </body>
 </html>

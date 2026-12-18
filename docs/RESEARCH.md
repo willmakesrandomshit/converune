@@ -24,4 +24,4 @@ Sources are tech-press and blog summaries found via web search: directional, not
 Voice/video SFU bandwidth and object storage dominate. A £0 budget means self-hosted LiveKit on user hardware or free tiers; hosted voice at scale will need funding. *No cost figures are claimed here until benchmarked.*
 
 ## Naming
-"Concord": no chat/software hit in one web search. This is **not** a trademark clearance. Required before branding: UKIPO, USPTO, EUIPO, domain and GitHub checks, classes 9/38/42.
+**Renamed from "Hearthline" to "Concord" on 2026-12-18 at the owner's request. Not cleared, and the risk is high.** A quick web search found several existing products using "Concord" in this exact space, including a Discord-style community chat app on the App Store / Product Hunt, a Discourse "Discord alternative" theme, and a Discord TUI client crate. Registered marks were not checked. Stoat/Revolt was forced to rename over a trademark dispute (see above), so this is a real risk. Before any public launch: UKIPO / USPTO / EUIPO search (classes 9, 38, 42), domains, GitHub org, and a decision whether to keep the name or pick a more distinctive one.

@@ -1,8 +1,8 @@
-# Concord (working name)
+# Concord (working name, uncleared: see docs/RESEARCH.md)
 
 An open, self-hostable community chat platform. **Status: pre-alpha, Phase 1 foundation in progress.** See [docs/LEDGER.md](docs/LEDGER.md) for exactly what works and what doesn't.
 
-The name is provisional: no formal trademark search (UKIPO / USPTO / EUIPO) has been done yet.
+The name is provisional and has known conflicts; no formal trademark search has been done.
 
 ## Run
 
@@ -11,7 +11,9 @@ Requires Node >= 24 (uses built-in `node:sqlite` and TypeScript type stripping; 
 ```bash
 npm install
 npm start          # http://localhost:8080, data in ./data/concord.db
-npm test
+npm test           # server integration tests
+npm run typecheck
+npm run e2e        # two-browser acceptance test (needs: npx playwright install chromium)
 ```
 
 ## Docs
