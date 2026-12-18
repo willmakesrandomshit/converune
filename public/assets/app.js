@@ -97,7 +97,7 @@ const item = (left, ...acts) => el('div', { className: 'item' }, left, el('span'
 const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', textContent: text, className: cls, onclick });
 
 // ---------- safe Markdown (DOM only) ----------
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)|(\|\|[^|\n]+\|\|)|(__[^_\n]+__)/g;
 function inline(s, parent) {
   let last = 0;
   for (const m of s.matchAll(INLINE)) {
@@ -111,7 +111,14 @@ function inline(s, parent) {
       const url = t.replace(/[.,!?);:]+$/, '');
       try { const u = new URL(url); if (u.protocol === 'http:' || u.protocol === 'https:') parent.append(el('a', { href: u.href, textContent: url, target: '_blank', rel: 'noopener noreferrer nofollow' })); else parent.append(url); } catch { parent.append(url); }
       parent.append(t.slice(url.length));
-    } else parent.append(el('span', { className: t === '@' + S.me?.username || t === '@everyone' ? 'mention me' : 'mention', textContent: t }));
+    } else if (m[7]) {
+      const sp = el('span', { className: 'spoiler', tabIndex: 0, role: 'button', 'aria-label': 'Spoiler, activate to reveal', title: 'Click to reveal' });
+      sp.append(el('span', { textContent: t.slice(2, -2) }));
+      const reveal = () => { sp.classList.add('shown'); sp.removeAttribute('role'); sp.removeAttribute('aria-label'); };
+      sp.onclick = reveal; sp.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); reveal(); } };
+      parent.append(sp);
+    } else if (m[8]) parent.append(el('u', { textContent: t.slice(2, -2) }));
+    else parent.append(el('span', { className: t === '@' + S.me?.username || t === '@everyone' ? 'mention me' : 'mention', textContent: t }));
     last = m.index + t.length;
   }
   if (last < s.length) withEmoji(parent, s.slice(last));
@@ -122,9 +129,13 @@ function md(text) {
     if (part.length >= 6 && part.startsWith('```') && part.endsWith('```')) { frag.append(el('pre', {}, el('code', { textContent: part.slice(3, -3).replace(/^\n/, '') }))); continue; }
     const lines = part.split('\n');
     lines.forEach((line, i) => {
-      const q = line.startsWith('> ');
-      const node = el(q ? 'blockquote' : 'span'); inline(q ? line.slice(2) : line, node); frag.append(node);
-      if (!q && i < lines.length - 1) frag.append(document.createElement('br'));
+      const q = line.startsWith('> '), h = /^(#{1,3}) (.+)$/.exec(line), li = /^[-*] (.+)$/.exec(line), sub = /^-# (.+)$/.exec(line);
+      const node = el(q ? 'blockquote' : h ? 'h' + (h[1].length + 3) : li ? 'div' : sub ? 'small' : 'span');
+      if (h) node.className = 'mdh'; if (li) node.className = 'mdli';
+      inline(q ? line.slice(2) : h ? h[2] : li ? li[1] : sub ? sub[1] : line, node);
+      if (li) node.prepend('• ');
+      frag.append(node);
+      if (!q && !h && !li && !sub && i < lines.length - 1) frag.append(document.createElement('br'));
     });
   }
   return frag;
@@ -241,6 +252,17 @@ const typingSent = new Map(); // per channel, so typing somewhere else never sup
 $('#text').addEventListener('input', () => { if (S.chan && Date.now() - (typingSent.get(S.chan.id) ?? 0) > 3000 && $('#text').value.trim()) { typingSent.set(S.chan.id, Date.now()); wsSend({ type: 'typing', channelId: S.chan.id }); } });
 
 // ---------- pinned messages ----------
+$('#chanset').onclick = async () => {
+  const ch = S.chan; if (!ch || !S.cur) return;
+  const v = await ask('Channel settings', [
+    { name: 'name', label: 'Name', value: ch.name, max: 64 },
+    { name: 'topic', label: 'Topic (shown in the header)', value: ch.topic ?? '', max: 256, required: false },
+    { name: 'slowmode', label: 'Slowmode, seconds between messages per member (0 = off)', value: String(ch.slowmode ?? 0), max: 5 },
+    { name: 'nsfw', label: 'Age-restricted content', type: 'select', options: [['no', 'No'], ['yes', 'Yes, mark as NSFW']] }], { ok: 'Save' });
+  if (!v) return;
+  try { await api('PATCH', `/channels/${ch.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes' }); toast('Channel updated'); }
+  catch (e) { toast(e.message); }
+};
 $('#pinsbtn').onclick = async () => {
   if (!S.chan || S.chan.kind === 'voice') return;
   let list;
@@ -346,7 +368,7 @@ function updateTitle() {
   document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
-  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); S.presence.set(m.id, { online: m.online, status: m.status }); } return members; } catch { return []; }
+  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return []; }
 }
 // ---------- member list (right-hand column) ----------
 const roster = { id: null, list: [] };
@@ -364,8 +386,8 @@ function drawMembers() {
   const row = (m) => {
     const pres = S.presence.get(m.id)?.status ?? m.status;
     const b = el('button', { className: 'member' + (on(m) ? ' online' : ''), 'data-uid': m.id, title: m.id === S.me.id ? 'You' : 'Message ' + m.username, 'aria-label': m.username + (on(m) ? ', online' : ', offline') + (m.role !== 'member' ? ', ' + m.role : ''), onclick: () => { if (m.id !== S.me.id && !m.bot) startDmWith(m.username); } },
-      el('span', { className: 'pav' }, avatar(m.username), el('i', { className: 'pdot' })),
-      el('span', { className: 'mtext' }, el('b', {}, m.username, ...badgeEls(m.badges)), pres ? el('small', { textContent: pres }) : null),
+      el('span', { className: 'pav' }, avatar(m.username), el('i', { className: 'pdot ' + (m.id === S.me.id ? S.me.presence : S.presence.get(m.id)?.mode ?? m.mode ?? '') })),
+      el('span', { className: 'mtext' }, el('b', {}, m.nickname || m.username, ...(m.nickname ? [el('span', { className: 'nick', textContent: m.username })] : []), ...badgeEls(m.badges)), pres ? el('small', { textContent: pres }) : null),
       m.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : m.role !== 'member' ? el('span', { className: 'rtag ' + m.role, textContent: m.role }) : null);
     b.style.setProperty('--vc', voiceOf(m.username)); return b;
   };
@@ -381,6 +403,33 @@ async function pick(id) {
   fetchMembers(id).then((l) => { drawSidebar(); if (S.cur?.id === id) { roster.id = id; roster.list = l; drawMembers(); } });
   const first = S.cur.channels.find((c) => c.kind === 'text');
   if (first) open(first); else clearChat('No text channels');
+}
+async function quickSwitch() {
+  if ($('#dlg').open || !S.me) return;
+  const targets = [
+    ...S.communities.flatMap((c) => c.channels.filter((ch) => ch.kind !== 'voice').map((ch) => ({ label: `# ${ch.name}`, sub: c.name, go: () => { if (S.cur?.id !== c.id || S.mode !== 'community') { pick(c.id).then(() => open(ch)); } else open(ch); } }))),
+    ...S.communities.map((c) => ({ label: c.name, sub: 'Community', go: () => pick(c.id) })),
+    ...S.dms.map((d) => ({ label: (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), sub: 'Direct message', go: () => openDm(d) }))];
+  const list = el('div', { className: 'qs' }); let sel = 0, shown = [];
+  const input = el('input', { type: 'search', placeholder: 'Jump to a channel, community or person', 'aria-label': 'Jump to', maxlength: 60, autocomplete: 'off' });
+  const draw = () => {
+    const q = input.value.trim().toLowerCase();
+    shown = targets.filter((t) => !q || (t.label + ' ' + t.sub).toLowerCase().includes(q)).slice(0, 12); sel = Math.min(sel, Math.max(0, shown.length - 1));
+    list.replaceChildren(...(shown.length ? shown.map((t, i) => el('button', { type: 'button', className: 'qsi' + (i === sel ? ' sel' : ''), onclick: () => { closeDlg(); t.go(); } }, el('b', { textContent: t.label }), el('small', { textContent: t.sub }))) : [el('p', { textContent: 'Nothing matches. Try part of a channel or person name.' })]));
+  };
+  input.oninput = () => { sel = 0; draw(); };
+  input.onkeydown = (e) => {
+    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, shown.length - 1); draw(); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); draw(); }
+    else if (e.key === 'Enter' && shown[sel]) { e.preventDefault(); const t = shown[sel]; closeDlg(); t.go(); }
+  };
+  draw();
+  ask('Quick switcher', [], { content: el('div', {}, input, list), onOpen: () => input.focus() });
+}
+function showShortcuts() {
+  if ($('#dlg').open) return;
+  const rows = [['Ctrl/Cmd + K', 'Quick switcher'], ['Ctrl/Cmd + Shift + F', 'Search messages'], ['Ctrl/Cmd + /', 'This list'], ['Alt + Up / Down', 'Previous / next channel'], ['Esc', 'Close dialog, cancel reply or edit']];
+  ask('Keyboard shortcuts', [], { content: el('dl', { className: 'keys' }, ...rows.flatMap(([k, d]) => [el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: d })])) });
 }
 function openDm(d) { S.cur = null; S.mode = 'dm'; S.emoji = new Map(); open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
 function clearChat(t) {
@@ -409,6 +458,8 @@ async function open(ch, title, dmId) {
   if (!dmId && S.cur?.e2ee) ch = { ...ch, e2ee: true, ready: S.cur.ready, owner: S.cur.role === 'owner', cid: S.cur.id };
   S.chan = { ...ch, dmId }; refreshMembersSoon(); drawTyping(); $('#pinsbtn').hidden = ch.kind === 'voice'; S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
   $('#chtitle').textContent = title ?? '# ' + ch.name;
+  $('#chtopic').textContent = !dmId && ch.topic ? ch.topic : ''; $('#chtopic').title = $('#chtopic').textContent;
+  $('#chanset').hidden = !!dmId || !isAdminRole(S.cur?.role);
   $('#composer').hidden = ch.kind === 'voice';
   composerState(S.chan);
   $('#chat').classList.remove('open'); $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false');
@@ -702,6 +753,9 @@ $('#settings').onclick = async () => {
       btn('Enable desktop notifications', async () => toast(('Notification' in window ? await Notification.requestPermission() : 'unsupported') === 'granted' ? 'Enabled' : 'Not enabled')),
       el('details', {}, el('summary', { textContent: 'Muted channels' }), ...allChans.map(([id, name]) => el('label', {}, el('input', { type: 'checkbox', checked: prefs.muted.includes(id), onchange: (e) => { prefs.muted = e.target.checked ? [...prefs.muted, id] : prefs.muted.filter((x) => x !== id); savePrefs(); drawNav(); drawSidebar(); updateTitle(); } }), ' ' + name))),
       section('Account · ' + user.username),
+      el('div', { className: 'row' }, lab('Presence', (() => { const sl = el('select', { onchange: async (e) => { try { await api('PUT', '/me/presence', { mode: e.target.value }); S.me.presence = e.target.value; drawMembers(); toast('Presence updated'); } catch (x) { toast(x.message); } } }, ...[['online', 'Online'], ['idle', 'Idle'], ['dnd', 'Do not disturb'], ['invisible', 'Invisible']].map(([v, t]) => el('option', { value: v, textContent: t, selected: (user.presence ?? 'online') === v }))); return sl; })()),
+        btn('Edit bio', async () => { closeDlg(); const v = await ask('About you', [{ name: 'bio', label: 'Short bio (blank to clear)', value: user.bio ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', '/me/profile', { bio: v.bio || null }); S.me.bio = v.bio || null; toast('Bio saved'); } catch (x) { toast(x.message); } } }),
+        S.cur && S.mode === 'community' ? btn('Nickname here', async () => { closeDlg(); const cur = roster.list.find((m) => m.id === S.me.id)?.nickname ?? ''; const v = await ask('Nickname in ' + S.cur.name, [{ name: 'nickname', label: 'Nickname (blank to clear)', value: cur, max: 32, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', `/communities/${S.cur.id}/nickname`, { nickname: v.nickname || null }); toast('Nickname saved'); } catch (x) { toast(x.message); } } }) : null),
       el('div', { className: 'row' }, btn('Set status', async () => { closeDlg(); const v = await ask('Status', [{ name: 'status', label: 'What are you up to? (blank to clear)', value: user.status ?? '', max: 80, required: false }], { ok: 'Save' }); if (v) await api('PUT', '/me/status', v).catch((e) => toast(e.message)); }),
         btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
         user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
@@ -771,11 +825,17 @@ function connect() {
         if (e.message.channelId === S.chan?.id) { ingest(e.message); render(); }
         if (e.type === 'message.create') onIncoming(e.message);
         break;
+      case 'channel.update': {
+        const c = S.communities.find((x) => x.id === e.communityId), ch = c?.channels.find((x) => x.id === e.channel.id);
+        if (ch) { Object.assign(ch, e.channel); if (S.chan?.id === ch.id) { Object.assign(S.chan, e.channel); $('#chtitle').textContent = '# ' + ch.name; $('#chtopic').textContent = ch.topic ?? ''; } drawSidebar(); }
+        break;
+      }
+      case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); } break; }
       case 'channel.create': case 'channel.delete': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
       case 'community.removed': S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'typing': onTyping(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
-      case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status }); drawMembers(); break;
+      case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembers(); break;
       case 'member.join': case 'member.leave': refreshMembersSoon(true); break;
       case 'voice.state': {
         for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) { ch.voiceUsers = e.users; ch.voiceMedia = e.media ?? {}; }
@@ -1018,7 +1078,9 @@ window.__converune = { async voiceStats() { const out = []; for (const [id, p] o
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#search').focus(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); quickSwitch(); }
+  else if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); showShortcuts(); }
+  else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#search').focus(); }
   else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
     const list = S.mode === 'dm' ? S.dms.map((d) => () => openDm(d)) : (S.cur?.channels ?? []).filter((c) => c.kind === 'text').map((c) => () => open(c));
     const ids = S.mode === 'dm' ? S.dms.map((d) => d.channelId) : (S.cur?.channels ?? []).filter((c) => c.kind === 'text').map((c) => c.id);
@@ -1030,7 +1092,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.chan) markRead(); });
 
 // ---------- chrome set-up ----------
-for (const [id, name, label] of [['#pinsbtn', 'pin', 'Pinned messages'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
+for (const [id, name, label] of [['#chanset', 'gear', 'Channel settings'], ['#pinsbtn', 'pin', 'Pinned messages'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
 setIcon($('#newChannel'), 'plus', 'New channel'); updateMicUI(); syncMediaButtons();
 const syncMembersToggle = () => { $('#app').classList.toggle('withmembers', prefs.members); $('#togglemembers').setAttribute('aria-pressed', String(prefs.members)); };
 $('#togglemembers').onclick = () => { prefs.members = !prefs.members; savePrefs(); syncMembersToggle(); };

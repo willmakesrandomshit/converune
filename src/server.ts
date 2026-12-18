@@ -107,8 +107,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const voiceDropFromCommunity = (uid: string, cid: string) => { for (const c of sockets) if (c.userId === uid && c.voiceCommunity === cid) voiceLeave(c); };
   const shares = (a: string, b: string) => !!one('SELECT 1 FROM members x JOIN members y ON x.community_id = y.community_id WHERE x.user_id = ? AND y.user_id = ? LIMIT 1', a, b);
   function presence(uid: string, isOnline: boolean) {
-    const status = one<{ status: string | null }>('SELECT status FROM users WHERE id = ?', uid)?.status ?? null;
-    for (const c of sockets) if (c.userId && c.userId !== uid && shares(c.userId, uid)) send(c.ws, { type: 'presence', userId: uid, online: isOnline, status });
+    const row = one<{ status: string | null; presence: string }>('SELECT status, presence FROM users WHERE id = ?', uid);
+    const status = row?.status ?? null, hidden = row?.presence === 'invisible';
+    const mode = hidden ? 'online' : row?.presence ?? 'online';
+    for (const c of sockets) if (c.userId && c.userId !== uid && shares(c.userId, uid)) send(c.ws, { type: 'presence', userId: uid, online: isOnline && !hidden, status, mode });
   }
 
   const authUser = (token: string | undefined) => token
@@ -139,12 +141,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const esc = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
   function channelsOf(cid: string, uid: string) {
     const uname = one<{ username: string }>('SELECT username FROM users WHERE id = ?', uid)!.username;
-    return all<{ id: string; name: string; kind: string }>('SELECT id, name, kind FROM channels WHERE community_id = ? ORDER BY created_at, rowid', cid).map((ch) => {
+    return all<{ id: string; name: string; kind: string; topic: string | null; slowmode: number; nsfw: number }>('SELECT id, name, kind, topic, slowmode, nsfw FROM channels WHERE community_id = ? ORDER BY created_at, rowid', cid).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = ch.kind === 'voice' ? 0 : one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0', ch.id, last, uid)!.n;
       const mentions = unread ? one<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%')", ch.id, last, uid, `%@${esc(uname)}%`)!.n : 0;
-      return { ...ch, unread, mentions, voiceUsers: ch.kind === 'voice' ? voiceUsers(ch.id) : undefined, voiceMedia: ch.kind === 'voice' ? voiceMedia(ch.id) : undefined };
+      return { ...ch, nsfw: !!ch.nsfw, unread, mentions, voiceUsers: ch.kind === 'voice' ? voiceUsers(ch.id) : undefined, voiceMedia: ch.kind === 'voice' ? voiceMedia(ch.id) : undefined };
     });
   }
   function dmShape(c: any, uid: string) {
@@ -154,7 +156,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return { id: c.id, kind: c.kind, e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
-  const me = (u: any) => ({ id: u.id, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges) });
+  const me = (u: any) => ({ id: u.id, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, presence: u.presence ?? 'online' });
 
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
@@ -207,10 +209,25 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM communities WHERE id = ?', cid);
   }
 
+  const slowAt = new Map<string, number>();
+  let slowPending: string | null = null;
   function postMessage(user: { id: string }, ch: { id: string; community_id: string; kind: string }, b: any) {
+    slowPending = null;
+    const out = postMessageInner(user, ch, b);
+    if (slowPending && out[0] === 201) slowAt.set(slowPending, Date.now());
+    slowPending = null;
+    return out;
+  }
+  function postMessageInner(user: { id: string }, ch: { id: string; community_id: string; kind: string }, b: any) {
     if (ch.kind === 'voice') throw new HttpError(400, 'cannot post in a voice channel');
     const mem = one<{ timeout_until: number | null }>('SELECT timeout_until FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
     if (mem?.timeout_until && mem.timeout_until > now()) throw new HttpError(403, 'you are timed out in this community');
+    const slow = one<{ slowmode: number }>('SELECT slowmode FROM channels WHERE id = ?', ch.id)?.slowmode ?? 0;
+    if (slow > 0 && role(ch.community_id, user.id) === 'member') {
+      const k = `${ch.id}:${user.id}`, wait = (slowAt.get(k) ?? 0) + slow * 1000 - Date.now();
+      if (wait > 0) throw new HttpError(429, `slowmode: wait ${Math.ceil(wait / 1000)}s`);
+      slowPending = k; // only recorded once the message is actually accepted, so a retry after a stale-epoch 409 is not penalised
+    }
     if (commKind(ch.community_id) === 'dm') {
       const other = one<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', ch.community_id, user.id);
       if (other && blocked(user.id, other.user_id)) throw new HttpError(403, 'cannot message this user');
@@ -363,6 +380,44 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       presence(user.id, true);
       return [200, { status }];
     }
+    if (method === 'PUT' && path === '/me/presence') {
+      const mode = String((await jbody(req)).mode);
+      if (!['online', 'idle', 'dnd', 'invisible'].includes(mode)) throw new HttpError(400, 'invalid presence');
+      run('UPDATE users SET presence = ? WHERE id = ?', mode, user.id);
+      presence(user.id, true);
+      return [200, { presence: mode }];
+    }
+    if (method === 'PUT' && path === '/me/profile') {
+      const b = await jbody(req);
+      const bio = b.bio == null || b.bio === '' ? null : str(b.bio, 1, 300, 'bio');
+      run('UPDATE users SET bio = ? WHERE id = ?', bio, user.id);
+      return [200, { bio }];
+    }
+    if (method === 'PUT' && m(`/communities/${ID}/nickname`)) {
+      requireRole(r![1], user.id, 'member');
+      const b = await jbody(req);
+      const nickname = b.nickname == null || b.nickname === '' ? null : str(b.nickname, 1, 32, 'nickname');
+      run('UPDATE members SET nickname = ? WHERE community_id = ? AND user_id = ?', nickname, r![1], user.id);
+      broadcast(r![1], { type: 'member.update', communityId: r![1], userId: user.id, nickname });
+      return [200, { nickname }];
+    }
+    if (method === 'PATCH' && m(`/channels/${ID}`)) {
+      const ch = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![1]);
+      if (!ch) throw new HttpError(404, 'not found');
+      assertCommunity(ch.community_id); requireRole(ch.community_id, user.id, 'admin');
+      const b = await jbody(req);
+      const cur = one<any>('SELECT name, topic, slowmode, nsfw FROM channels WHERE id = ?', ch.id)!;
+      const name = b.name === undefined ? cur.name : str(b.name, 1, 64, 'name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
+      const topic = b.topic === undefined ? cur.topic : (b.topic === null || b.topic === '' ? null : str(b.topic, 1, 256, 'topic'));
+      const slowmode = b.slowmode === undefined ? cur.slowmode : Number(b.slowmode);
+      if (!Number.isInteger(slowmode) || slowmode < 0 || slowmode > 21600) throw new HttpError(400, 'invalid slowmode (0 to 21600 seconds)');
+      const nsfw = b.nsfw === undefined ? cur.nsfw : (b.nsfw ? 1 : 0);
+      run('UPDATE channels SET name = ?, topic = ?, slowmode = ?, nsfw = ? WHERE id = ?', name, topic, slowmode, nsfw, ch.id);
+      audit(ch.community_id, user.id, 'channel.update', ch.id, name);
+      const channel = { id: ch.id, name, topic, slowmode, nsfw: !!nsfw };
+      broadcast(ch.community_id, { type: 'channel.update', communityId: ch.community_id, channel });
+      return [200, channel];
+    }
     if (method === 'GET' && path === '/sessions')
       return [200, { sessions: all<any>('SELECT rowid AS id, created_at, expires_at, user_agent, token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC', user.id)
         .map(({ token_hash, ...x }) => ({ ...x, current: token_hash === user.token_hash })) }];
@@ -431,9 +486,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { ok: true }];
     }
     if (method === 'GET' && m('/users/([A-Za-z0-9_]{3,32})')) {
-      const u = one<any>('SELECT id, username, is_bot FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
+      const u = one<any>('SELECT id, username, is_bot, bio, badges FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
       if (!u) throw new HttpError(404, 'not found');
-      return [200, { id: u.id, username: u.username, bot: !!u.is_bot }];
+      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, bio: u.bio ?? null, badges: badgeList(u.badges) }];
     }
     if (method === 'GET' && path === '/blocks')
       return [200, { blocks: all('SELECT u.id, u.username FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', user.id) }];
@@ -629,8 +684,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/members`)) {
       requireRole(r![1], user.id, 'member');
-      return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, m.role, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
-        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), role: x.role, online: online.has(x.id), timeoutUntil: x.timeout_until })) }];
+      return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, u.bio, u.presence, m.nickname, m.role, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
+        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), bio: x.bio ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
     }
     if ((method === 'DELETE' || method === 'POST') && m(`/communities/${ID}/members/${ID}(/ban)?`)) {
       const [, cid, target, ban] = r!;

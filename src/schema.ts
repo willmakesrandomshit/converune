@@ -94,6 +94,8 @@ const COLUMNS: [string, string, string][] = [
   ['sessions', 'expires_at', 'INTEGER'],
   ['users', 'status', 'TEXT'], ['users', 'is_bot', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'owner_user_id', 'TEXT'],
   ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'badges', "TEXT NOT NULL DEFAULT ''"], ['users', 'suspended', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'deleted_at', 'INTEGER'],
+  ['channels', 'topic', 'TEXT'], ['channels', 'slowmode', 'INTEGER NOT NULL DEFAULT 0'], ['channels', 'nsfw', 'INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
   ['communities', 'e2ee', 'INTEGER NOT NULL DEFAULT 0'], ['communities', 'mls_ready', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'ciphertext', 'BLOB'], ['communities', 'mls_epoch', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'epoch', 'INTEGER'], ['users', 'ephemeral', 'INTEGER NOT NULL DEFAULT 0'],

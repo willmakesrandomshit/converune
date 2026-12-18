@@ -119,6 +119,22 @@ try {
   await msg(B, 'custom').locator('img.cemoji').waitFor({ timeout: 10000 });
   await msg(A, 'custom').locator('img.cemoji').waitFor({ timeout: 10000 });
   console.log('custom emoji: uploaded by an admin, rendered for both people from an encrypted message');
+  for (const p of [A, B]) { if (await p.locator('dialog[open]').count()) await p.keyboard.press('Escape'); await p.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }); }
+  // formatting: spoiler hides until clicked, headings and underline render
+  await A.fill('#text', '# Big title\nsecret ||the butler|| and __under__'); await A.press('#text', 'Enter');
+  await msg(B, 'secret').locator('.spoiler').waitFor({ timeout: 10000 });
+  assert.ok(await B.locator('.spoiler:not(.shown)').first().isVisible()); await B.locator('.spoiler').last().click();
+  await B.waitForSelector('.spoiler.shown'); assert.ok(await B.locator('h4.mdh:has-text("Big title")').count() >= 1); assert.ok(await B.locator('u:has-text("under")').count() >= 1);
+  console.log('formatting: spoiler reveal, heading and underline render');
+  // channel settings: topic reaches the other person live, slowmode throttles them
+  await A.click('#chanset'); await dialog(A, 'Channel settings', { name: 'general', topic: 'Be excellent', slowmode: '0' }, 'Save');
+  await B.waitForFunction(() => document.querySelector('#chtopic')?.textContent === 'Be excellent', null, { timeout: 8000 });
+  console.log('channel settings: topic updated live for the other member');
+  // quick switcher
+  await B.keyboard.press('Control+K'); await B.waitForSelector('dialog[open] .qsi'); await B.keyboard.type('general'); await B.keyboard.press('Enter');
+  await B.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }); assert.ok((await B.textContent('#chtitle'))?.includes('general'));
+  await B.keyboard.press('Control+/'); await B.waitForSelector('dialog[open] kbd'); await B.keyboard.press('Escape');
+  console.log('quick switcher and shortcut list verified');
 
   for (const [n, p] of [['A', A], ['B', B]] as const) await p.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(async () => { console.log(n, 'dialog still open:', await p.evaluate(() => document.querySelector('dialog[open]')?.textContent?.slice(0, 120))); await p.keyboard.press('Escape'); });
   // voice: both join a voice channel; real audio must flow

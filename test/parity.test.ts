@@ -69,3 +69,44 @@ test('typing events reach channel members only, and not the typist', async () =>
     assert.equal(a.events.filter((e) => e.type === 'typing' && e.userId === t.outsider.id).length, 0);
   } finally { a.ws.close(); b.ws.close(); o.ws.close(); await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
 });
+
+test('channel settings: admins edit name/topic/slowmode, members cannot, slowmode throttles members but not admins', async () => {
+  const t = await setup();
+  try {
+    const p = `/channels/${t.ch}`;
+    assert.equal((await call(t.base, 'PATCH', p, t.member.token, { topic: 'x' })).status, 403);
+    assert.equal((await call(t.base, 'PATCH', p, t.outsider.token, { topic: 'x' })).status, 404);
+    assert.equal((await call(t.base, 'PATCH', p, t.owner.token, { slowmode: -1 })).status, 400);
+    assert.equal((await call(t.base, 'PATCH', p, t.owner.token, { slowmode: 99999 })).status, 400);
+    const r = await call(t.base, 'PATCH', p, t.owner.token, { name: 'Town Square', topic: 'Be kind', slowmode: 30, nsfw: true });
+    assert.equal(r.status, 200); assert.equal(r.data.name, 'town-square'); assert.equal(r.data.topic, 'Be kind'); assert.equal(r.data.nsfw, true);
+    const listed = (await call(t.base, 'GET', '/communities', t.member.token)).data.communities.find((c: any) => c.id === t.comm.id).channels[0];
+    assert.equal(listed.topic, 'Be kind'); assert.equal(listed.slowmode, 30);
+    assert.equal((await call(t.base, 'POST', `${p}/messages`, t.member.token, { content: 'one' })).status, 201);
+    const second = await call(t.base, 'POST', `${p}/messages`, t.member.token, { content: 'two' });
+    assert.equal(second.status, 429, 'second message inside the window is throttled');
+    assert.equal((await call(t.base, 'POST', `${p}/messages`, t.owner.token, { content: 'a' })).status, 201);
+    assert.equal((await call(t.base, 'POST', `${p}/messages`, t.owner.token, { content: 'b' })).status, 201, 'admins are exempt');
+    await call(t.base, 'PATCH', p, t.owner.token, { slowmode: 0 });
+    assert.equal((await call(t.base, 'POST', `${p}/messages`, t.member.token, { content: 'three' })).status, 201, 'slowmode off');
+  } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
+});
+
+test('profile: bio, nickname and presence mode; invisible users appear offline to others', async () => {
+  const t = await setup();
+  try {
+    assert.equal((await call(t.base, 'PUT', '/me/profile', t.member.token, { bio: 'x'.repeat(301) })).status, 400);
+    assert.equal((await call(t.base, 'PUT', '/me/profile', t.member.token, { bio: 'hello there' })).status, 200);
+    assert.equal((await call(t.base, 'GET', '/users/mike', t.owner.token)).data.bio, 'hello there');
+    assert.equal((await call(t.base, 'PUT', `/communities/${t.comm.id}/nickname`, t.outsider.token, { nickname: 'sneaky' })).status, 404, 'non-members cannot set one');
+    assert.equal((await call(t.base, 'PUT', `/communities/${t.comm.id}/nickname`, t.member.token, { nickname: 'Mikey' })).status, 200);
+    const mem = (await call(t.base, 'GET', `/communities/${t.comm.id}/members`, t.owner.token)).data.members.find((x: any) => x.username === 'mike');
+    assert.equal(mem.nickname, 'Mikey'); assert.equal(mem.mode, 'online');
+    assert.equal((await call(t.base, 'PUT', '/me/presence', t.member.token, { mode: 'busy' })).status, 400);
+    assert.equal((await call(t.base, 'PUT', '/me/presence', t.member.token, { mode: 'dnd' })).status, 200);
+    assert.equal((await call(t.base, 'GET', `/communities/${t.comm.id}/members`, t.owner.token)).data.members.find((x: any) => x.username === 'mike').mode, 'dnd');
+    await call(t.base, 'PUT', '/me/presence', t.member.token, { mode: 'invisible' });
+    const hidden = (await call(t.base, 'GET', `/communities/${t.comm.id}/members`, t.owner.token)).data.members.find((x: any) => x.username === 'mike');
+    assert.equal(hidden.online, false); assert.equal(hidden.mode, 'online', 'the invisible choice itself is not revealed');
+  } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
+});
