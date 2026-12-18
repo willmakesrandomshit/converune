@@ -1,0 +1,100 @@
+import { randomBytes, scrypt, timingSafeEqual, createHash, createHmac } from 'node:crypto';
+import type { IncomingMessage } from 'node:http';
+
+export class HttpError extends Error {
+  status: number;
+  extra?: Record<string, unknown>;
+  constructor(status: number, message: string, extra?: Record<string, unknown>) { super(message); this.status = status; this.extra = extra; }
+}
+
+export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
+export const now = () => Date.now();
+
+const DUMMY = 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + Buffer.alloc(64).toString('base64');
+export function hashPassword(pw: string): Promise<string> {
+  const salt = randomBytes(16);
+  return new Promise((res, rej) => scrypt(pw, salt, 64, (e, k) =>
+    e ? rej(e) : res(`scrypt$${salt.toString('base64')}$${k.toString('base64')}`)));
+}
+export function verifyPassword(pw: string, stored: string | null | undefined): Promise<boolean> {
+  const [, s, h] = (stored && stored.startsWith('scrypt$') ? stored : DUMMY).split('$');
+  const expected = Buffer.from(h, 'base64');
+  return new Promise((res, rej) => scrypt(pw, Buffer.from(s, 'base64'), 64, (e, k) =>
+    e ? rej(e) : res(timingSafeEqual(k, expected) && !!stored && stored.startsWith('scrypt$'))));
+}
+
+/** Sliding-window limiter; keys are pruned opportunistically so memory stays bounded. */
+export class Limiter {
+  hits = new Map<string, number[]>();
+  calls = 0;
+  check(key: string, max: number, windowMs: number) {
+    const t = now();
+    if (++this.calls % 2000 === 0) for (const [k, v] of this.hits) if (!v.length || t - v[v.length - 1] > 3600_000) this.hits.delete(k);
+    const arr = (this.hits.get(key) ?? []).filter((x) => t - x < windowMs);
+    if (arr.length >= max) { this.hits.set(key, arr); throw new HttpError(429, 'rate limited'); }
+    arr.push(t); this.hits.set(key, arr);
+  }
+  count(key: string, windowMs: number) { const t = now(); return (this.hits.get(key) ?? []).filter((x) => t - x < windowMs).length; }
+  add(key: string) { const a = this.hits.get(key) ?? []; a.push(now()); this.hits.set(key, a); }
+}
+
+/** Client IP. Forwarding headers are honoured ONLY when the TCP peer is loopback (our reverse proxy / tunnel). */
+export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
+  const peer = req.socket.remoteAddress ?? 'unknown';
+  if (trustProxy && (peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1')) {
+    const cf = req.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf) return cf.trim();
+    const xf = req.headers['x-forwarded-for'];
+    if (typeof xf === 'string' && xf) return xf.split(',')[0].trim();
+  }
+  return peer;
+}
+
+export async function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  const chunks: Buffer[] = []; let size = 0;
+  for await (const c of req) { size += c.length; if (size > limit) throw new HttpError(413, 'body too large'); chunks.push(c); }
+  return Buffer.concat(chunks);
+}
+
+/** Identify an image by magic bytes. The client-declared content type is never trusted. SVG is deliberately unsupported. */
+export function sniffImage(b: Buffer): string | null {
+  if (b.length > 8 && b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (b.length > 3 && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b.length > 6 && (b.subarray(0, 6).toString('latin1') === 'GIF87a' || b.subarray(0, 6).toString('latin1') === 'GIF89a')) return 'image/gif';
+  if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WEBP') return 'image/webp';
+  return null;
+}
+
+// ---- TOTP (RFC 6238, HMAC-SHA1, 30s, 6 digits) using only node:crypto ----
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+export function b32encode(buf: Buffer): string {
+  let bits = 0, val = 0, out = '';
+  for (const byte of buf) { val = (val << 8) | byte; bits += 8; while (bits >= 5) { out += B32[(val >>> (bits - 5)) & 31]; bits -= 5; } }
+  if (bits > 0) out += B32[(val << (5 - bits)) & 31];
+  return out;
+}
+export function b32decode(s: string): Buffer {
+  let bits = 0, val = 0; const out: number[] = [];
+  for (const ch of s.replace(/=+$/, '').toUpperCase()) {
+    const i = B32.indexOf(ch); if (i < 0) throw new Error('bad base32');
+    val = (val << 5) | i; bits += 5;
+    if (bits >= 8) { out.push((val >>> (bits - 8)) & 255); bits -= 8; }
+  }
+  return Buffer.from(out);
+}
+export function totpAt(secret: string, step: number): string {
+  const msg = Buffer.alloc(8); msg.writeBigUInt64BE(BigInt(step));
+  const h = createHmac('sha1', b32decode(secret)).update(msg).digest();
+  const o = h[h.length - 1] & 15;
+  const n = ((h[o] & 0x7f) << 24) | (h[o + 1] << 16) | (h[o + 2] << 8) | h[o + 3];
+  return String(n % 1_000_000).padStart(6, '0');
+}
+/** Returns the matching time step (for replay protection) or null. Accepts +-1 step of clock drift. */
+export function totpVerify(secret: string, code: string, at = now()): number | null {
+  if (!/^\d{6}$/.test(code)) return null;
+  const cur = Math.floor(at / 30000);
+  for (const s of [cur, cur - 1, cur + 1]) if (totpAt(secret, s) === code) return s;
+  return null;
+}
+export const newTotpSecret = () => b32encode(randomBytes(20));
+export const newRecoveryCode = () => { const r = randomBytes(10).toString('hex'); return `${r.slice(0, 5)}-${r.slice(5, 10)}-${r.slice(10, 15)}-${r.slice(15)}`; };

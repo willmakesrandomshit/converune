@@ -1,0 +1,29 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Privacy Policy · Concord</title><link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/site.css"></head><body><div class="wrap">
+<nav class="top"><a class="brand" href="%BASE%/">Con<span>cord</span></a><a href="%BASE%/legal/terms">Terms</a><a href="%BASE%/legal/privacy">Privacy</a><a href="%BASE%/legal/guidelines">Guidelines</a><a class="btn" href="%BASE%/app">Open Concord</a></nav>
+<article class="legal">
+<h1>Privacy Policy</h1><p class="updated">Public alpha. Last updated 18 December 2026.</p>
+<p>Short version: no ads, no tracking, no data sales, no analytics. We store what is needed to run a chat service, and you can export or delete it.</p>
+<h2>What is stored</h2>
+<ul>
+<li><b>Account:</b> username, a salted scrypt hash of your password (never the password), a hash of your recovery code, optional two-factor secret, optional status text, creation time.</li>
+<li><b>Sessions:</b> a hash of each sign-in token, creation and expiry time, and the browser&rsquo;s User-Agent string (so you can recognise your devices). No IP addresses are written to the database.</li>
+<li><b>Content:</b> messages, reactions, replies, uploaded images, community and channel settings, membership, blocks, reports you file, and moderation audit entries.</li>
+</ul>
+<h2>What is <i>not</i> end-to-end encrypted</h2>
+<p><b>Messages, direct messages and images are not end-to-end encrypted.</b> They are stored unencrypted on the server&rsquo;s disk, and the operator could technically read them. Traffic between your browser and Cloudflare, and from Cloudflare to the server, is protected by TLS in transit, but Cloudflare, which fronts this site, can process that traffic. Do not send anything you would not want an operator or a hosting provider to be able to see.</p>
+<h2>Who can see what</h2>
+<ul><li>Community messages: members of that community, its admins, and the operator.</li>
+<li>Direct messages and group chats: the participants and the operator.</li>
+<li>Reports: the message text is copied into the report so moderators can review it even if it is later edited or deleted. Community admins see reports for their community; the operator sees reports for direct messages.</li>
+<li>Your online status and status text are visible to people who share a community or conversation with you.</li></ul>
+<h2>Network data</h2>
+<p>Rate limits use your IP address in server memory only, for a short time; it is not stored. Voice chat connects browsers directly to each other (peer-to-peer), which reveals your IP address to the other participants in the call. By default your browser also contacts Cloudflare&rsquo;s public STUN server (stun.cloudflare.com) to discover how to connect; no audio goes through it.</p>
+<h2>Your controls</h2>
+<ul><li><b>Export:</b> Settings &rarr; Download my data gives you a JSON file.</li>
+<li><b>Delete:</b> Settings &rarr; Delete account removes your sign-ins and memberships, wipes your messages and uploads, and renames you to a deleted placeholder. Communities you own that still have other members must be transferred first.</li>
+<li><b>Backups:</b> the database is backed up every 6 hours and the last 14 backups are kept, so deleted data can survive in backups for up to about 3.5 days.</li></ul>
+<h2>Third parties and retention</h2>
+<p>No data is sold or shared with advertisers. The hosting setup involves Cloudflare as described above. Data is kept until you or a community admin delete it, or until the service is shut down.</p>
+<h2>Contact</h2>
+<p>Privacy questions: open an issue at <a href="https://github.com/willmakesrandomshit/concord/issues">github.com/willmakesrandomshit/concord</a> without including personal information.</p>
+</article><footer>Concord public alpha. <a href="%BASE%/">Home</a></footer></div></body></html>

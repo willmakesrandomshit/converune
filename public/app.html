@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en" data-theme="auto" data-density="comfortable" data-font="serif">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="base" content="%BASE%">
+<title>Concord</title>
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/app.css">
+</head>
+<body>
+<a class="skip" href="#text">Skip to message box</a>
+<main id="auth" hidden>
+  <a class="back" href="%BASE%/">&larr; Concord home</a>
+  <h1>Con<span>cord</span></h1>
+  <p class="tag">Public alpha. Your community, your rules. No ads, no tracking.</p>
+  <form id="authForm">
+    <label>Username <input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="10" maxlength="200"></label>
+    <label id="totpRow" hidden>Two-factor code <input name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
+    <div class="row"><button value="login">Sign in</button><button value="register" class="ghost">Create account</button></div>
+    <p id="authErr" role="alert"></p>
+    <p class="fine"><button type="button" id="forgot" class="link">Forgot password? Use a recovery code</button></p>
+    <p class="fine">By creating an account you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>. Alpha software: messages are not end-to-end encrypted.</p>
+  </form>
+</main>
+<div id="app" hidden>
+  <nav id="communities" aria-label="Communities and direct messages"></nav>
+  <aside id="channels" aria-label="Channels">
+    <header id="cname"></header>
+    <ul id="clist"></ul>
+    <div id="voicebar" hidden><span id="voicelabel"></span><button id="vmute" class="ghost" aria-pressed="false">Mute</button><button id="vleave" class="ghost">Leave</button></div>
+    <div class="tools">
+      <button id="newChannel" class="ghost">+ channel</button>
+      <button id="people" class="ghost">People</button>
+      <button id="manage" class="ghost">Manage</button>
+      <button id="settings" class="ghost">Settings</button>
+    </div>
+  </aside>
+  <section id="chat">
+    <header>
+      <button id="menu" class="ghost" aria-label="Open channel list" aria-expanded="false">&#9776;</button>
+      <span id="chtitle"></span>
+      <form id="searchForm" role="search"><input id="search" type="search" placeholder="Search (Ctrl+K)" aria-label="Search this community" maxlength="100"></form>
+      <span id="conn" role="status">offline</span>
+    </header>
+    <div id="more-wrap"><button id="older" class="ghost" hidden>Load older messages</button></div>
+    <ol id="msgs" aria-live="polite" aria-label="Messages"></ol>
+    <div id="replybar" hidden><span id="replytext"></span><button id="replycancel" class="ghost" aria-label="Cancel reply">&times;</button></div>
+    <div id="staged"></div>
+    <form id="composer">
+      <button type="button" id="attach" class="ghost" aria-label="Attach an image">+</button>
+      <input type="file" id="file" accept="image/png,image/jpeg,image/gif,image/webp" hidden>
+      <input id="text" placeholder="Message (Markdown supported)" maxlength="4000" autocomplete="off" aria-label="Message">
+      <button id="send">Send</button>
+    </form>
+  </section>
+</div>
+<dialog id="dlg" aria-labelledby="dlgTitle"><form method="dialog" id="dlgForm"><h2 id="dlgTitle"></h2><div id="dlgBody"></div><div class="row"><button value="ok" id="dlgOk">OK</button><button value="cancel" id="dlgCancel" class="ghost" formnovalidate>Cancel</button></div></form></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<div id="audio" hidden></div>
+<script type="module" src="%BASE%/assets/app.js"></script>
+</body>
+</html>

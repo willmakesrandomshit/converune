@@ -1,0 +1,575 @@
+// Concord web client. No framework, no external requests. All user text is rendered with DOM text nodes (never innerHTML).
+const BASE = document.querySelector('meta[name=base]').content;
+const $ = (s) => document.querySelector(s);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (v === undefined || v === null) continue;
+    if (k.startsWith('aria-') || k.startsWith('data-') || k === 'role') e.setAttribute(k, String(v)); else e[k] = v;
+  }
+  for (const kid of kids) if (kid !== null && kid !== undefined && kid !== false) e.append(kid);
+  return e;
+}
+
+// ---------- preferences (local only) ----------
+const PREFS_KEY = 'cc_prefs';
+const prefs = Object.assign({ theme: 'auto', accent: '', density: 'comfortable', font: 'serif', motion: 'auto', notify: 'all', quietFrom: '', quietTo: '', muted: [] }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
+function applyPrefs() {
+  const h = document.documentElement;
+  h.dataset.theme = prefs.theme; h.dataset.density = prefs.density; h.dataset.font = prefs.font; h.dataset.motion = prefs.motion;
+  if (prefs.accent && prefs.theme !== 'contrast') h.style.setProperty('--ember', prefs.accent); else h.style.removeProperty('--ember');
+}
+function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); applyPrefs(); }
+applyPrefs();
+
+// ---------- state ----------
+const S = {
+  token: localStorage.getItem('cc_token'), me: null, config: { iceServers: [] },
+  communities: [], dms: [], mode: 'community', cur: null, chan: null,
+  msgs: new Map(), maxRev: 0, minSeq: Infinity, hasOlder: false, pending: new Map(), staged: [], replyTo: null,
+  names: new Map(), presence: new Map(), ws: null, retry: 0,
+};
+const isAdminRole = (r) => r === 'owner' || r === 'admin';
+
+async function api(method, path, body, raw) {
+  const isBlob = typeof Blob !== 'undefined' && body instanceof Blob;
+  const r = await fetch(BASE + '/api' + path, {
+    method,
+    headers: { ...(body !== undefined && !isBlob ? { 'content-type': 'application/json' } : {}), ...(S.token ? { authorization: 'Bearer ' + S.token } : {}) },
+    body: body === undefined ? undefined : isBlob ? body : JSON.stringify(body),
+  });
+  if (raw) return r;
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 401 && d.error === 'authentication required' && S.token) signedOut();
+    throw Object.assign(new Error(d.error || r.statusText), { status: r.status, data: d });
+  }
+  return d;
+}
+let toastTimer;
+function toast(t) { const n = $('#toast'); n.textContent = t; n.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => n.classList.remove('show'), 4000); }
+function download(name, text) {
+  const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name });
+  document.body.append(a); a.click(); a.remove();
+}
+
+// ---------- dialogs (native <dialog>: focus trap, Esc to close) ----------
+async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel } = {}) {
+  // A previous dialog may still be closing; let its queued 'close' event fire first so it cannot resolve this one.
+  if ($('#dlg').open) $('#dlg').close();
+  await sleep(0);
+  return new Promise((resolve) => {
+    const d = $('#dlg'), body = $('#dlgBody');
+    $('#dlgTitle').textContent = title; $('#dlgOk').textContent = ok; $('#dlgOk').hidden = !fields.length && !content?.dataset?.needsOk;
+    $('#dlgCancel').textContent = cancel ?? (fields.length ? 'Cancel' : 'Close');
+    body.replaceChildren(...fields.map((f) => el('label', {}, f.label, f.type === 'select'
+      ? el('select', { name: f.name }, ...f.options.map(([v, t]) => el('option', { value: v, textContent: t })))
+      : el('input', { name: f.name, type: f.type ?? 'text', required: f.required !== false, maxlength: f.max ?? 200, placeholder: f.placeholder ?? '', value: f.value ?? '', autocomplete: 'off' }))));
+    if (content) body.append(content);
+    const done = () => { d.removeEventListener('close', done); resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('#dlgForm'))) : null); };
+    d.addEventListener('close', done); d.returnValue = '';
+    d.showModal(); onOpen?.();
+    (body.querySelector('input,select') ?? $('#dlgForm button:not([hidden])')).focus();
+  });
+}
+const closeDlg = () => $('#dlg').close();
+const section = (title) => el('h3', { textContent: title });
+const item = (left, ...acts) => el('div', { className: 'item' }, left, el('span', { className: 'acts' }, ...acts));
+const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', textContent: text, className: cls, onclick });
+
+// ---------- safe Markdown (DOM only) ----------
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)/g;
+function inline(s, parent) {
+  let last = 0;
+  for (const m of s.matchAll(INLINE)) {
+    if (m.index > last) parent.append(s.slice(last, m.index));
+    const t = m[0];
+    if (m[1]) parent.append(el('code', { textContent: t.slice(1, -1) }));
+    else if (m[2]) parent.append(el('strong', { textContent: t.slice(2, -2) }));
+    else if (m[3]) parent.append(el('em', { textContent: t.slice(1, -1) }));
+    else if (m[4]) parent.append(el('s', { textContent: t.slice(2, -2) }));
+    else if (m[5]) {
+      const url = t.replace(/[.,!?);:]+$/, '');
+      try { const u = new URL(url); if (u.protocol === 'http:' || u.protocol === 'https:') parent.append(el('a', { href: u.href, textContent: url, target: '_blank', rel: 'noopener noreferrer nofollow' })); else parent.append(url); } catch { parent.append(url); }
+      parent.append(t.slice(url.length));
+    } else parent.append(el('span', { className: t === '@' + S.me?.username || t === '@everyone' ? 'mention me' : 'mention', textContent: t }));
+    last = m.index + t.length;
+  }
+  if (last < s.length) parent.append(s.slice(last));
+}
+function md(text) {
+  const frag = document.createDocumentFragment();
+  for (const part of text.split(/(```[\s\S]*?```)/g)) {
+    if (part.length >= 6 && part.startsWith('```') && part.endsWith('```')) { frag.append(el('pre', {}, el('code', { textContent: part.slice(3, -3).replace(/^\n/, '') }))); continue; }
+    const lines = part.split('\n');
+    lines.forEach((line, i) => {
+      const q = line.startsWith('> ');
+      const node = el(q ? 'blockquote' : 'span'); inline(q ? line.slice(2) : line, node); frag.append(node);
+      if (!q && i < lines.length - 1) frag.append(document.createElement('br'));
+    });
+  }
+  return frag;
+}
+
+// ---------- auth ----------
+function signedOut() { S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
+async function showRecovery(code) {
+  await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'This is the only way to get back in if you forget your password. There is no email recovery. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
+}
+$('#authForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const f = new FormData(ev.target), mode = ev.submitter?.value || 'login';
+  try {
+    const d = await api('POST', '/' + mode, { username: f.get('username'), password: f.get('password'), totp: f.get('totp') || undefined });
+    S.token = d.token; localStorage.setItem('cc_token', d.token);
+    if (d.recoveryCode) await showRecovery(d.recoveryCode);
+    boot();
+  } catch (e) {
+    if (e.data?.totp) { $('#totpRow').hidden = false; $('#totpRow input').focus(); }
+    $('#authErr').textContent = e.message;
+  }
+});
+$('#forgot').onclick = async () => {
+  const v = await ask('Recover your account', [{ name: 'username', label: 'Username', max: 32 }, { name: 'recoveryCode', label: 'Recovery code', max: 40 }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password', max: 200 }], { ok: 'Reset password' });
+  if (!v) return;
+  try { const d = await api('POST', '/recover', v); S.token = d.token; localStorage.setItem('cc_token', d.token); await showRecovery(d.recoveryCode); boot(); } catch (e) { $('#authErr').textContent = e.message; }
+};
+
+async function boot() {
+  if (!S.token) { $('#auth').hidden = false; return; }
+  try { [S.me, S.config] = await Promise.all([api('GET', '/me').then((r) => r.user), api('GET', '/config')]); } catch { return; }
+  S.names.set(S.me.id, S.me.username);
+  $('#auth').hidden = true; $('#app').hidden = false;
+  await refresh(); connect();
+}
+
+// ---------- navigation ----------
+const num = (n) => (n > 99 ? '99+' : String(n));
+async function refresh() {
+  const [c, d] = await Promise.all([api('GET', '/communities'), api('GET', '/dms')]);
+  S.communities = c.communities; S.dms = d.dms;
+  if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
+  drawNav(); drawSidebar(); updateTitle();
+  if (!S.chan) {
+    if (S.mode === 'dm') { if (S.dms[0]) openDm(S.dms[0]); else clearChat('No conversations yet'); }
+    else if (S.communities.length) pick((S.cur ?? S.communities[0]).id);
+    else clearChat('Create or join a community to begin');
+  }
+}
+const commCounts = (c) => c.channels.reduce((a, ch) => (isMuted(ch.id) ? a : { u: a.u + ch.unread, m: a.m + ch.mentions }), { u: 0, m: 0 });
+function drawNav() {
+  const nav = $('#communities'); nav.replaceChildren();
+  const dmU = S.dms.reduce((a, d) => a + (isMuted(d.channelId) ? 0 : d.unread), 0);
+  nav.append(el('button', { title: 'Direct messages', 'aria-label': 'Direct messages', textContent: '✉', 'aria-current': S.mode === 'dm', onclick: () => { S.mode = 'dm'; S.chan = null; S.cur = null; drawNav(); drawSidebar(); if (S.dms[0]) openDm(S.dms[0]); else clearChat('No conversations yet'); } }, dmU ? el('span', { className: 'badge', textContent: num(dmU) }) : null), el('div', { className: 'sep' }));
+  for (const c of S.communities) {
+    const { u, m } = commCounts(c);
+    nav.append(el('button', { title: c.name, 'aria-label': c.name + (u ? `, ${u} unread` : ''), textContent: c.name.slice(0, 2).toUpperCase(), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, u ? el('span', { className: 'badge', textContent: num(m || u) }) : null));
+  }
+  nav.append(el('button', { title: 'Create community', 'aria-label': 'Create community', textContent: '+', onclick: createCommunity }),
+    el('button', { title: 'Join with invite code', 'aria-label': 'Join with invite code', textContent: '→', onclick: joinCommunity }),
+    el('button', { title: 'Discover communities', 'aria-label': 'Discover communities', textContent: '✦', onclick: discover }));
+}
+function drawSidebar() {
+  const ul = $('#clist'); ul.replaceChildren();
+  const dm = S.mode === 'dm';
+  $('#newChannel').textContent = dm ? '+ message' : '+ channel';
+  $('#newChannel').hidden = !dm && !isAdminRole(S.cur?.role);
+  $('#manage').hidden = dm || !S.cur; $('#people').hidden = !S.cur && !(dm && S.chan);
+  if (dm) {
+    $('#cname').textContent = 'Direct messages';
+    for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
+  } else if (S.cur) {
+    $('#cname').textContent = S.cur.name;
+    for (const ch of S.cur.channels) {
+      const voice = ch.kind === 'voice';
+      ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === ch.id || S.voice?.ch === ch.id, className: ch.unread ? 'unread' : '', onclick: () => (voice ? joinVoice(ch) : open(ch)) },
+        (voice ? '🔊 ' : '# ') + ch.name, ch.unread && !isMuted(ch.id) ? el('span', { className: 'pill', textContent: num(ch.mentions || ch.unread) }) : null)));
+      if (voice && ch.voiceUsers?.length) ul.append(el('ul', { className: 'vu' }, ...ch.voiceUsers.map((id) => el('li', { textContent: S.names.get(id) ?? 'someone' }))));
+    }
+  } else $('#cname').textContent = '';
+}
+const dmName = (d) => { const o = d.members.filter((m) => m.id !== S.me.id); for (const m of d.members) S.names.set(m.id, m.username); return o.length ? o.map((m) => m.username).join(', ') : 'just you'; };
+function updateTitle() {
+  const t = S.communities.reduce((a, c) => a + commCounts(c).u, 0) + S.dms.reduce((a, d) => a + (isMuted(d.channelId) ? 0 : d.unread), 0);
+  document.title = (t ? `(${num(t)}) ` : '') + 'Concord';
+}
+async function fetchMembers(id) {
+  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); S.presence.set(m.id, { online: m.online, status: m.status }); } return members; } catch { return []; }
+}
+async function pick(id) {
+  S.cur = S.communities.find((c) => c.id === id); if (!S.cur) return;
+  S.mode = 'community'; S.chan = null; drawNav(); drawSidebar();
+  fetchMembers(id).then(drawSidebar);
+  const first = S.cur.channels.find((c) => c.kind === 'text');
+  if (first) open(first); else clearChat('No text channels');
+}
+function openDm(d) { S.cur = null; S.mode = 'dm'; open({ id: d.channelId, name: dmName(d), kind: 'text' }, (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
+function clearChat(t) { S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); render(); $('#older').hidden = true; }
+
+// ---------- messages ----------
+const cacheKey = (id) => 'cc_cache_' + id;
+function cacheSave() {
+  if (!S.chan) return;
+  try { localStorage.setItem(cacheKey(S.chan.id), JSON.stringify([...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-50))); } catch { /* quota */ }
+}
+async function open(ch, title, dmId) {
+  S.chan = { ...ch, dmId }; S.msgs.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
+  $('#chtitle').textContent = title ?? '# ' + ch.name;
+  $('#composer').hidden = ch.kind === 'voice';
+  $('#chat').classList.remove('open'); $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false');
+  drawSidebar();
+  try { for (const m of JSON.parse(localStorage.getItem(cacheKey(ch.id)) || '[]')) ingest(m); render(); } catch { /* no cache */ }
+  try {
+    const { messages } = await api('GET', `/channels/${ch.id}/messages`);
+    if (S.chan?.id !== ch.id) return;
+    S.msgs.clear(); S.maxRev = 0; S.minSeq = Infinity;
+    messages.forEach(ingest); S.hasOlder = messages.length >= 50; render(); markRead();
+  } catch (e) { if (!e.status) toast('Offline: showing cached messages'); else toast(e.message); }
+  $('#older').hidden = !S.hasOlder;
+}
+function ingest(m) {
+  if (m.channelId !== S.chan?.id) return;
+  const old = S.msgs.get(m.id);
+  if (!old || m.rev >= old.rev) S.msgs.set(m.id, m);
+  S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq);
+}
+const imgCache = new Map();
+function imageUrl(id) {
+  if (!imgCache.has(id)) imgCache.set(id, api('GET', `/files/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing')))).then((b) => URL.createObjectURL(b)));
+  return imgCache.get(id);
+}
+const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+function msgEl(m) {
+  const li = el('li', { 'data-id': m.id });
+  if (m.deleted) { li.append(el('span', { className: 'del', textContent: 'message deleted' })); return li; }
+  if (m.replyTo) li.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
+  const body = el('span', { className: 'body' }); body.append(md(m.content));
+  li.append(el('div', {}, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, body, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  if (m.attachments.length) li.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
+  if (m.reactions.length) li.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, textContent: `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }))));
+  li.append(el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
+  return li;
+}
+function pendingEl(p) {
+  const li = el('li', { className: p.status });
+  li.append(el('span', { className: 'who', textContent: S.me.username }), el('span', { textContent: p.content || '(image)' }));
+  if (p.status === 'failed') li.append(el('span', { className: 'ed', textContent: ` — not sent (${p.error}) ` }), btn('Retry', () => { p.status = 'pending'; render(); trySend(p); }), btn('Discard', () => { S.pending.delete(p.nonce); render(); }));
+  else li.append(el('span', { className: 'ed', textContent: 'sending…' }));
+  return li;
+}
+function render() {
+  const ol = $('#msgs'), stick = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 60;
+  const list = [...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-400);
+  ol.replaceChildren(...list.map(msgEl), ...[...S.pending.values()].filter((p) => p.chan === S.chan?.id).map(pendingEl));
+  if (stick) ol.scrollTop = ol.scrollHeight;
+  cacheSave();
+}
+$('#older').onclick = async () => {
+  const ol = $('#msgs'), before = ol.scrollHeight;
+  try { const { messages } = await api('GET', `/channels/${S.chan.id}/messages?before=${S.minSeq}&limit=50`); messages.forEach(ingest); S.hasOlder = messages.length >= 50; $('#older').hidden = !S.hasOlder; render(); ol.scrollTop = ol.scrollHeight - before; } catch (e) { toast(e.message); }
+};
+let readTimer;
+function markRead() {
+  if (!S.chan) return;
+  const ch = S.chan, list = S.mode === 'dm' ? S.dms.find((d) => d.channelId === ch.id) : S.cur?.channels.find((c) => c.id === ch.id);
+  if (list) { list.unread = 0; list.mentions = 0; drawNav(); drawSidebar(); updateTitle(); }
+  clearTimeout(readTimer); readTimer = setTimeout(() => api('POST', `/channels/${ch.id}/read`, {}).catch(() => {}), 400);
+}
+async function react(m, emoji, add) { try { await api(add ? 'PUT' : 'DELETE', `/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`); } catch (e) { toast(e.message); } }
+const EMOJI = ['👍', '❤️', '😂', '🎉', '🔥', '👀', '🙏', '😮'];
+async function messageActions(m) {
+  const mine = m.authorId === S.me.id, canMod = S.mode === 'community' && isAdminRole(S.cur?.role);
+  const box = el('div', {},
+    el('div', { className: 'emojis' }, ...EMOJI.map((e) => el('button', { type: 'button', 'aria-label': 'React ' + e, textContent: e, onclick: () => { closeDlg(); react(m, e, !m.reactions.find((r) => r.emoji === e)?.users.includes(S.me.id)); } }))),
+    el('div', { className: 'row' },
+      btn('Reply', () => { closeDlg(); setReply(m); }),
+      btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
+      mine && !m.bot ? btn('Edit', async () => { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) api('PATCH', `/messages/${m.id}`, v).catch((e) => toast(e.message)); }) : null,
+      mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
+      !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
+  await ask('Message', [], { content: box });
+}
+function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: m.content.slice(0, 80) }; $('#replytext').textContent = `Replying to ${m.author}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
+function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
+$('#replycancel').onclick = clearReply;
+function drawStaged() { $('#staged').replaceChildren(...S.staged.map((s, i) => el('span', {}, s.name + ' ', btn('✕', () => { S.staged.splice(i, 1); drawStaged(); }, 'link')))); }
+$('#attach').onclick = () => $('#file').click();
+$('#file').onchange = async (ev) => {
+  const f = ev.target.files[0]; ev.target.value = ''; if (!f || !S.chan) return;
+  if (f.size > (S.config.limits?.upload ?? 5e6)) return toast('Image is too large (5 MB max)');
+  try { const a = await api('POST', `/channels/${S.chan.id}/attachments?name=${encodeURIComponent(f.name)}`, f); S.staged.push(a); drawStaged(); } catch (e) { toast(e.message); }
+};
+$('#composer').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const content = $('#text').value.trim();
+  if ((!content && !S.staged.length) || !S.chan) return;
+  const p = { nonce: crypto.randomUUID(), content, replyTo: S.replyTo?.id, attachmentIds: S.staged.map((s) => s.id), status: 'pending', chan: S.chan.id };
+  S.pending.set(p.nonce, p); $('#text').value = ''; clearReply(); S.staged = []; drawStaged(); render();
+  await trySend(p);
+});
+async function trySend(p) {
+  for (let i = 0; i < 5; i++) {
+    try { // safe to retry: the server dedupes by nonce
+      const m = await api('POST', `/channels/${p.chan}/messages`, { content: p.content, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
+      S.pending.delete(p.nonce); if (S.chan?.id === p.chan) ingest(m); render(); return;
+    } catch (e) {
+      if (e.status && e.status < 500 && e.status !== 429) { p.status = 'failed'; p.error = e.message; render(); return; }
+      await sleep(500 * 2 ** i);
+    }
+  }
+  p.status = 'failed'; p.error = 'no connection'; render();
+}
+$('#searchForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  const q = $('#search').value.trim(), id = S.cur?.id ?? S.chan?.dmId; if (q.length < 2 || !id) return;
+  try {
+    const { results } = await api('GET', `/communities/${id}/search?q=${encodeURIComponent(q)}`);
+    const box = el('div', {}, results.length ? null : el('p', { textContent: 'Nothing found.' }), ...results.map((r) => item(el('span', {}, el('b', { textContent: `${r.author} in #${r.channelName ?? 'chat'}: ` }), r.content.slice(0, 160)), btn('Open', () => { closeDlg(); const ch = S.cur?.channels.find((c) => c.id === r.channelId); if (ch) open(ch); }))));
+    await ask(`Results for “${q}”`, [], { content: box });
+  } catch (e) { toast(e.message); }
+});
+$('#menu').onclick = () => { const o = $('#channels').classList.toggle('open'); $('#menu').setAttribute('aria-expanded', String(o)); };
+$('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist button, .tools button')) { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); } });
+
+// ---------- community / DM actions ----------
+async function createCommunity() { const v = await ask('Create a community', [{ name: 'name', label: 'Community name', max: 64 }], { ok: 'Create' }); if (!v) return; try { const c = await api('POST', '/communities', v); S.cur = null; S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
+async function joinCommunity() { const v = await ask('Join a community', [{ name: 'code', label: 'Invite code', max: 64 }], { ok: 'Join' }); if (!v) return; try { const c = await api('POST', `/invites/${encodeURIComponent(v.code.trim())}/join`); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
+async function discover() {
+  try {
+    const d = await api('GET', '/discover');
+    const box = el('div', {}, el('p', { className: 'fine', textContent: d.ranking }), d.communities.length ? null : el('p', { textContent: 'No public communities yet. Owners can opt in from Manage.' }),
+      ...d.communities.map((c) => item(el('span', {}, el('b', { textContent: c.name }), ` · ${c.members} members · ${c.active} active this week`, c.description ? el('div', { className: 'fine', textContent: c.description }) : null),
+        c.joined ? el('span', { textContent: 'Joined' }) : btn('Join', async () => { try { await api('POST', `/communities/${c.id}/join`); closeDlg(); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }, ''))));
+    await ask('Discover communities', [], { content: box });
+  } catch (e) { toast(e.message); }
+}
+$('#newChannel').onclick = async () => {
+  if (S.mode === 'dm') {
+    const v = await ask('New message', [{ name: 'names', label: 'Username (comma-separate several for a group chat)', max: 300 }], { ok: 'Start' }); if (!v) return;
+    try { const d = await api('POST', '/dms', { usernames: v.names.split(',').map((s) => s.trim()).filter(Boolean) }); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { toast(e.message); }
+  } else {
+    const v = await ask('New channel', [{ name: 'name', label: 'Channel name', max: 64 }, { name: 'kind', label: 'Type', type: 'select', options: [['text', 'Text'], ['voice', 'Voice']] }], { ok: 'Create' }); if (!v) return;
+    try { await api('POST', `/communities/${S.cur.id}/channels`, v); } catch (e) { toast(e.message); }
+  }
+};
+async function startDmWith(username) { try { const d = await api('POST', '/dms', { usernames: [username] }); closeDlg(); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { toast(e.message); } }
+
+$('#people').onclick = async () => {
+  const id = S.cur?.id ?? S.chan?.dmId; if (!id) return;
+  const canMod = S.mode === 'community' && isAdminRole(S.cur?.role), isOwner = S.cur?.role === 'owner';
+  const box = el('div');
+  async function fill() {
+    const members = await fetchMembers(id);
+    box.replaceChildren(el('p', { className: 'fine', textContent: `${members.filter((m) => m.online).length} of ${members.length} online` }), ...members.map((m) => {
+      const mine = m.id === S.me.id, lower = ({ member: 1, admin: 2, owner: 3 })[m.role] < ({ member: 1, admin: 2, owner: 3 })[S.cur?.role ?? 'member'];
+      const timed = m.timeoutUntil && m.timeoutUntil > Date.now();
+      return item(el('span', {}, el('span', { className: 'dot' + (m.online ? ' on' : ''), 'aria-label': m.online ? 'online' : 'offline' }), el('b', { textContent: m.username }), m.bot ? ' [bot]' : '', ` · ${m.role}`, timed ? ' · timed out' : '', m.status ? el('div', { className: 'fine', textContent: m.status }) : null),
+        !mine && !m.bot ? btn('Message', () => startDmWith(m.username)) : null,
+        canMod && !mine && lower ? btn(timed ? 'Lift timeout' : 'Timeout 10m', async () => { await api('POST', `/communities/${id}/members/${m.id}/timeout`, { minutes: timed ? 0 : 10 }).catch((e) => toast(e.message)); fill(); }) : null,
+        canMod && !mine && lower ? btn('Kick', async () => { await api('DELETE', `/communities/${id}/members/${m.id}`).catch((e) => toast(e.message)); fill(); }) : null,
+        canMod && !mine && lower ? btn('Ban', async () => { await api('POST', `/communities/${id}/members/${m.id}/ban`, {}).catch((e) => toast(e.message)); fill(); }, 'danger') : null,
+        isOwner && !mine && m.role !== 'owner' && !m.bot ? btn(m.role === 'admin' ? 'Make member' : 'Make admin', async () => { await api('POST', `/communities/${id}/members/${m.id}/role`, { role: m.role === 'admin' ? 'member' : 'admin' }).catch((e) => toast(e.message)); fill(); }) : null);
+    }));
+  }
+  await ask('People', [], { content: box, onOpen: fill });
+};
+$('#manage').onclick = async () => {
+  const c = S.cur; if (!c) return;
+  const admin = isAdminRole(c.role), owner = c.role === 'owner';
+  const box = el('div');
+  async function fill() {
+    box.replaceChildren();
+    if (admin) {
+      box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite code', [], { content: el('div', {}, el('p', { textContent: 'Shown once. Expires in 7 days.' }), el('code', { className: 'blk', textContent: code })) }); } }, ''));
+      const { reports } = await api('GET', `/communities/${c.id}/reports`);
+      box.append(section(`Reports (${reports.length})`), ...(reports.length ? reports.map((r) => item(el('span', {}, el('b', { textContent: 'Reason: ' }), r.reason, el('div', { className: 'fine', textContent: 'Message: ' + r.snapshot.slice(0, 200) })),
+        btn('Delete message', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'delete' }); fill(); }, 'danger'), btn('Dismiss', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'dismiss' }); fill(); }))) : [el('p', { className: 'fine', textContent: 'No open reports.' })]));
+      const { webhooks } = await api('GET', `/communities/${c.id}/webhooks`);
+      box.append(section('Webhooks'), ...webhooks.map((w) => item(el('span', { textContent: `${w.name} → #${c.channels.find((x) => x.id === w.channel_id)?.name ?? '?'}` }), btn('Delete', async () => { await api('DELETE', `/webhooks/${w.id}`); fill(); }, 'danger'))),
+        btn('Create webhook', async () => {
+          closeDlg(); const v = await ask('New webhook', [{ name: 'name', label: 'Name', max: 24 }, { name: 'channelId', label: 'Channel', type: 'select', options: c.channels.filter((x) => x.kind === 'text').map((x) => [x.id, '#' + x.name]) }], { ok: 'Create' }); if (!v) return;
+          try { const w = await api('POST', `/communities/${c.id}/webhooks`, v); await ask('Webhook URL', [], { content: el('div', {}, el('p', { textContent: 'POST JSON {"content": "..."} to this URL. Shown once; treat it like a password.' }), el('code', { className: 'blk', textContent: location.origin + BASE + w.path }))}); } catch (e) { toast(e.message); }
+        }));
+      const { entries } = await api('GET', `/communities/${c.id}/audit`);
+      box.append(section('Moderation log'), ...entries.slice(0, 15).map((e) => el('p', { className: 'fine', textContent: `${new Date(e.created_at).toLocaleString()} · ${S.names.get(e.actor_id) ?? 'someone'} · ${e.action}${e.target ? ' · ' + (S.names.get(e.target) ?? e.target.slice(0, 8)) : ''}` })));
+      box.append(section('Community'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit community', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
+        btn('Export structure (JSON)', async () => { const r = await api('GET', `/communities/${c.id}/export`, undefined, true); download('concord-community.json', await r.text()); }),
+        owner ? btn(c.public ? 'Make private' : 'List in Discover', async () => { await api('PATCH', `/communities/${c.id}`, { public: !c.public }).catch((e) => toast(e.message)); await refresh(); closeDlg(); }) : null));
+    }
+    box.append(section('Leave'), el('div', { className: 'row' }, !owner ? btn('Leave community', async () => { await api('POST', `/communities/${c.id}/leave`).catch((e) => toast(e.message)); closeDlg(); S.cur = null; S.chan = null; refresh(); }, 'danger') : null,
+      owner ? btn('Transfer ownership', async () => { closeDlg(); const ms = (await fetchMembers(c.id)).filter((m) => m.id !== S.me.id && !m.bot); const v = await ask('Transfer ownership', [{ name: 'userId', label: 'New owner', type: 'select', options: ms.map((m) => [m.id, m.username]) }], { ok: 'Transfer' }); if (v) { await api('POST', `/communities/${c.id}/transfer`, v).catch((e) => toast(e.message)); refresh(); } }) : null,
+      owner ? btn('Delete community', async () => { closeDlg(); const v = await ask('Delete community', [{ name: 'confirm', label: `Type "${c.name}" to confirm. This deletes every message and file permanently.`, max: 64 }], { ok: 'Delete forever' }); if (v?.confirm === c.name) { await api('DELETE', `/communities/${c.id}`).catch((e) => toast(e.message)); S.cur = null; S.chan = null; refresh(); } }, 'danger') : null));
+  }
+  await ask('Manage · ' + c.name, [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
+};
+
+// ---------- settings ----------
+const ACCENTS = ['', '#a8400f', '#1d6fb8', '#2a7d4f', '#8a3fa8', '#b8324a', '#6b5b00'];
+$('#settings').onclick = async () => {
+  const box = el('div');
+  const sel = (name, opts, cur) => el('select', { onchange: (e) => { prefs[name] = e.target.value; savePrefs(); } }, ...opts.map(([v, t]) => el('option', { value: v, textContent: t, selected: v === cur })));
+  const lab = (t, input) => el('label', {}, t, input);
+  async function fill() {
+    const [{ sessions }, { blocks }, { bots }, { user }] = await Promise.all([api('GET', '/sessions'), api('GET', '/blocks'), api('GET', '/bots'), api('GET', '/me')]);
+    S.me = user;
+    const quiet = (k) => el('input', { type: 'time', value: prefs[k], onchange: (e) => { prefs[k] = e.target.value; savePrefs(); } });
+    const allChans = [...S.communities.flatMap((c) => c.channels.filter((x) => x.kind === 'text').map((x) => [x.id, `${c.name} › #${x.name}`])), ...S.dms.map((d) => [d.channelId, '✉ ' + dmName(d)])];
+    box.replaceChildren(
+      section('Appearance'),
+      lab('Theme', sel('theme', [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark'], ['contrast', 'High contrast']], prefs.theme)),
+      el('div', {}, el('span', { className: 'fine', textContent: 'Accent colour' }), el('div', { className: 'swatches' }, ...ACCENTS.map((a) => el('button', { type: 'button', 'aria-label': a ? 'Accent ' + a : 'Default accent', 'aria-pressed': prefs.accent === a, style: `background:${a || '#a8400f'}`, onclick: () => { prefs.accent = a; savePrefs(); fill(); } })))),
+      lab('Density', sel('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], prefs.density)),
+      lab('Font', sel('font', [['serif', 'Serif'], ['sans', 'Sans-serif'], ['mono', 'Monospace']], prefs.font)),
+      lab('Motion', sel('motion', [['auto', 'Follow system'], ['reduce', 'Reduce motion']], prefs.motion)),
+      section('Notifications'),
+      lab('Alert me for', sel('notify', [['all', 'Every message'], ['mentions', 'Mentions and direct messages only'], ['none', 'Nothing']], prefs.notify)),
+      el('div', { className: 'row' }, lab('Quiet hours from', quiet('quietFrom')), lab('until', quiet('quietTo'))),
+      btn('Enable desktop notifications', async () => toast(('Notification' in window ? await Notification.requestPermission() : 'unsupported') === 'granted' ? 'Enabled' : 'Not enabled')),
+      el('details', {}, el('summary', { textContent: 'Muted channels' }), ...allChans.map(([id, name]) => el('label', {}, el('input', { type: 'checkbox', checked: prefs.muted.includes(id), onchange: (e) => { prefs.muted = e.target.checked ? [...prefs.muted, id] : prefs.muted.filter((x) => x !== id); savePrefs(); drawNav(); drawSidebar(); updateTitle(); } }), ' ' + name))),
+      section('Account · ' + user.username),
+      el('div', { className: 'row' }, btn('Set status', async () => { closeDlg(); const v = await ask('Status', [{ name: 'status', label: 'What are you up to? (blank to clear)', value: user.status ?? '', max: 80, required: false }], { ok: 'Save' }); if (v) await api('PUT', '/me/status', v).catch((e) => toast(e.message)); }),
+        btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
+        user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
+          : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
+      el('div', { className: 'row' }, btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('concord-export.json', await r.text()); else toast('Export failed'); }),
+        btn('Delete account', async () => { closeDlg(); const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) api('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
+      section('Signed-in devices'),
+      ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
+      section('Blocked users'),
+      ...(blocks.length ? blocks.map((b) => item(el('span', { textContent: b.username }), btn('Unblock', async () => { await api('DELETE', '/blocks/' + b.id); fill(); }))) : [el('p', { className: 'fine', textContent: 'No one blocked.' })]),
+      btn('Block a user…', async () => { closeDlg(); const v = await ask('Block a user', [{ name: 'u', label: 'Username', max: 32 }], { ok: 'Block' }); if (v) { try { const u = await api('GET', '/users/' + encodeURIComponent(v.u)); await api('POST', '/blocks/' + u.id); toast('Blocked ' + u.username); } catch (er) { toast(er.message); } } }),
+      section('Developers'),
+      el('p', { className: 'fine', textContent: 'Bot accounts use the same REST API and WebSocket as people. See docs/API.md in the repository.' }),
+      ...bots.map((b) => item(el('span', { textContent: b.username }), btn('New token', async () => { const t = await api('POST', `/bots/${b.id}/token`); closeDlg(); await ask('Bot token', [], { content: el('div', {}, el('p', { textContent: 'Shown once. The old token stopped working.' }), el('code', { className: 'blk', textContent: t.token })) }); }), btn('Delete', async () => { await api('DELETE', '/bots/' + b.id); fill(); }, 'danger'))),
+      btn('Create bot account', async () => { closeDlg(); const v = await ask('New bot', [{ name: 'name', label: 'Bot username', max: 32 }], { ok: 'Create' }); if (!v) return; try { const b = await api('POST', '/bots', v); await ask('Bot token', [], { content: el('div', {}, el('p', { textContent: `Token for ${b.username}. Shown once. Keep it secret.` }), el('code', { className: 'blk', textContent: b.token })) }); } catch (e) { toast(e.message); } }),
+      section('About'),
+      el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Messages are not end-to-end encrypted.'),
+      el('div', { className: 'row' }, btn('Sign out', () => { api('POST', '/logout').finally(signedOut); }, '')));
+  }
+  await ask('Settings', [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
+};
+
+// ---------- notifications ----------
+const isMuted = (chId) => prefs.muted.includes(chId);
+function inQuietHours() {
+  if (!prefs.quietFrom || !prefs.quietTo) return false;
+  const d = new Date(), cur = d.getHours() * 60 + d.getMinutes(), p = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; }, a = p(prefs.quietFrom), b = p(prefs.quietTo);
+  return a <= b ? cur >= a && cur < b : cur >= a || cur < b;
+}
+function onIncoming(m) {
+  if (m.authorId === S.me.id) return;
+  const here = S.chan?.id === m.channelId && !document.hidden;
+  if (here) { markRead(); return; }
+  let list = S.dms.find((d) => d.channelId === m.channelId), isDm = !!list, ch = null;
+  if (!list) for (const c of S.communities) { ch = c.channels.find((x) => x.id === m.channelId); if (ch) { list = ch; break; } }
+  if (!list) return;
+  const mention = new RegExp(`@(${S.me.username}|everyone)\\b`, 'i').test(m.content);
+  list.unread += 1; if (mention) list.mentions += 1;
+  drawNav(); drawSidebar(); updateTitle();
+  if (isMuted(m.channelId) || prefs.notify === 'none' || inQuietHours() || (prefs.notify === 'mentions' && !mention && !isDm)) return;
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.content.slice(0, 140), tag: m.channelId, silent: true });
+}
+
+// ---------- realtime ----------
+function connect() {
+  const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+  const ws = new WebSocket(proto + location.host + BASE + '/ws'); S.ws = ws;
+  ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: S.token }));
+  ws.onmessage = async (ev) => {
+    const e = JSON.parse(ev.data);
+    switch (e.type) {
+      case 'ready':
+        S.retry = 0; $('#conn').textContent = 'live'; $('#conn').className = 'on';
+        if (S.chan) { const r = await api('GET', `/channels/${S.chan.id}/messages?since=${S.maxRev}`).catch(() => null); r?.messages.forEach(ingest); render(); }
+        await refresh().catch(() => {});
+        break;
+      case 'message.create': case 'message.update': case 'message.delete':
+        if (e.message.channelId === S.chan?.id) { ingest(e.message); render(); }
+        if (e.type === 'message.create') onIncoming(e.message);
+        break;
+      case 'channel.create': case 'channel.delete': case 'dm.create': await refresh(); break;
+      case 'community.removed': if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
+      case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status }); break;
+      case 'voice.state': {
+        for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) ch.voiceUsers = e.users;
+        if (S.voice?.ch === e.channelId) for (const [id, p] of S.voice.peers) if (!e.users.includes(id)) { p.pc.close(); p.audio.remove(); S.voice.peers.delete(id); }
+        drawSidebar(); break;
+      }
+      case 'voice.peers': if (S.voice?.ch === e.channelId) for (const id of e.peers) makePeer(id, true); break;
+      case 'voice.signal': handleSignal(e.from, e.data); break;
+      case 'error': toast(e.error); if (S.voice && !S.voice.joined) leaveVoice(true); break;
+    }
+  };
+  ws.onclose = (ev) => {
+    $('#conn').className = '';
+    if (ev.code === 4401) { signedOut(); return; } // session revoked, expired or suspended
+    $('#conn').textContent = 'reconnecting…'; setTimeout(connect, Math.min(15000, 500 * 2 ** S.retry++));
+  };
+}
+const wsSend = (o) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify(o));
+
+// ---------- voice (WebRTC mesh; media is peer-to-peer, the server only relays signalling) ----------
+async function joinVoice(ch) {
+  if (S.voice?.ch === ch.id) return;
+  await leaveVoice();
+  let stream;
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
+  S.voice = { ch: ch.id, name: ch.name, stream, peers: new Map(), muted: false, joined: false };
+  $('#voicebar').hidden = false; $('#voicelabel').textContent = '🔊 ' + ch.name; $('#vmute').setAttribute('aria-pressed', 'false'); $('#vmute').textContent = 'Mute';
+  wsSend({ type: 'voice.join', channelId: ch.id });
+  S.voice.joined = true; drawSidebar();
+}
+async function leaveVoice(silent) {
+  const v = S.voice; if (!v) return;
+  S.voice = null;
+  if (!silent) wsSend({ type: 'voice.leave' });
+  for (const p of v.peers.values()) { p.pc.close(); p.audio.remove(); }
+  v.stream.getTracks().forEach((t) => t.stop());
+  $('#voicebar').hidden = true; drawSidebar();
+}
+function makePeer(id, initiator) {
+  const v = S.voice; if (!v) return null;
+  if (v.peers.has(id)) return v.peers.get(id);
+  const pc = new RTCPeerConnection({ iceServers: S.config.iceServers });
+  const audio = el('audio', { autoplay: true }); $('#audio').append(audio);
+  const peer = { pc, audio, queue: [], remoteSet: false };
+  v.peers.set(id, peer);
+  v.stream.getTracks().forEach((t) => pc.addTrack(t, v.stream));
+  pc.onicecandidate = (e) => e.candidate && wsSend({ type: 'voice.signal', to: id, data: { candidate: e.candidate } });
+  pc.ontrack = (e) => { audio.srcObject = e.streams[0]; audio.play().catch(() => {}); };
+  if (initiator) pc.createOffer().then((o) => pc.setLocalDescription(o)).then(() => wsSend({ type: 'voice.signal', to: id, data: { sdp: pc.localDescription } })).catch(() => toast('Voice connection failed'));
+  return peer;
+}
+async function handleSignal(from, data) {
+  if (!S.voice) return;
+  const peer = makePeer(from, false); if (!peer) return;
+  const pc = peer.pc;
+  try {
+    if (data.sdp) {
+      await pc.setRemoteDescription(data.sdp); peer.remoteSet = true;
+      for (const c of peer.queue.splice(0)) await pc.addIceCandidate(c);
+      if (data.sdp.type === 'offer') { await pc.setLocalDescription(await pc.createAnswer()); wsSend({ type: 'voice.signal', to: from, data: { sdp: pc.localDescription } }); }
+    } else if (data.candidate) { if (peer.remoteSet) await pc.addIceCandidate(data.candidate); else peer.queue.push(data.candidate); }
+  } catch (err) { console.warn('voice signal error', err?.name, err?.message); }
+}
+$('#vmute').onclick = () => { const v = S.voice; if (!v) return; v.muted = !v.muted; v.stream.getAudioTracks().forEach((t) => { t.enabled = !v.muted; }); $('#vmute').textContent = v.muted ? 'Unmute' : 'Mute'; $('#vmute').setAttribute('aria-pressed', String(v.muted)); };
+$('#vleave').onclick = () => leaveVoice();
+// Diagnostic hook used by the automated end-to-end test to prove real audio flows between browsers.
+window.__concord = { async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp' && r.kind === 'audio') bytes += r.bytesReceived; out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes }); } return out; } };
+
+// ---------- keyboard ----------
+document.addEventListener('keydown', (e) => {
+  const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); $('#search').focus(); }
+  else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const list = S.mode === 'dm' ? S.dms.map((d) => () => openDm(d)) : (S.cur?.channels ?? []).filter((c) => c.kind === 'text').map((c) => () => open(c));
+    const ids = S.mode === 'dm' ? S.dms.map((d) => d.channelId) : (S.cur?.channels ?? []).filter((c) => c.kind === 'text').map((c) => c.id);
+    const i = ids.indexOf(S.chan?.id), n = i + (e.key === 'ArrowDown' ? 1 : -1);
+    if (n >= 0 && n < list.length) { e.preventDefault(); list[n](); }
+  } else if (e.key === '/' && !typing && !$('#dlg').open) { e.preventDefault(); $('#text').focus(); }
+  else if (e.key === 'Escape') { $('#channels').classList.remove('open'); clearReply(); }
+});
+document.addEventListener('visibilitychange', () => { if (!document.hidden && S.chan) markRead(); });
+
+boot();

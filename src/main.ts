@@ -1,8 +1,24 @@
 import { mkdirSync } from 'node:fs';
+import { join } from 'node:path';
 import { createApp } from './server.ts';
 
-const port = Number(process.env.PORT ?? 8080);
-mkdirSync('data', { recursive: true });
-const app = await createApp({ port, dbPath: process.env.DB_PATH ?? 'data/concord.db' });
-console.log(`Concord listening on http://localhost:${app.port}`);
+// All configuration comes from environment variables; nothing secret is read or logged.
+const dataDir = process.env.DATA_DIR ?? 'data';
+mkdirSync(dataDir, { recursive: true });
+let iceServers: unknown[] | undefined;
+if (process.env.ICE_SERVERS) {
+  try { iceServers = JSON.parse(process.env.ICE_SERVERS); } catch { console.error('ICE_SERVERS is not valid JSON; using defaults'); }
+}
+const app = await createApp({
+  port: Number(process.env.PORT ?? 8080),
+  host: process.env.HOST ?? '127.0.0.1',
+  dbPath: process.env.DB_PATH ?? join(dataDir, 'concord.db'),
+  dataDir,
+  backupDir: process.env.BACKUP_DIR ?? join(dataDir, 'backups'),
+  basePath: process.env.BASE_PATH ?? '',
+  trustProxy: process.env.TRUST_PROXY === '1',
+  registration: process.env.REGISTRATION === 'closed' ? 'closed' : 'open',
+  iceServers,
+});
+console.log(`Concord listening on http://${process.env.HOST ?? '127.0.0.1'}:${app.port}${process.env.BASE_PATH ?? ''}`);
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => app.close().then(() => process.exit(0)));

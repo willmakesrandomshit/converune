@@ -1,0 +1,97 @@
+import type { DatabaseSync } from 'node:sqlite';
+
+const SCHEMA = `
+PRAGMA journal_mode = WAL;
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL);
+INSERT OR IGNORE INTO meta (k, v) VALUES ('rev', 0);
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, username TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  pw_hash TEXT NOT NULL, created_at INTEGER NOT NULL,
+  status TEXT, is_bot INTEGER NOT NULL DEFAULT 0, owner_user_id TEXT,
+  is_admin INTEGER NOT NULL DEFAULT 0, suspended INTEGER NOT NULL DEFAULT 0, deleted_at INTEGER,
+  totp_secret TEXT, totp_enabled INTEGER NOT NULL DEFAULT 0, totp_last_step INTEGER NOT NULL DEFAULT 0,
+  recovery_hash TEXT);
+CREATE TABLE IF NOT EXISTS sessions (
+  token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL, expires_at INTEGER, user_agent TEXT);
+CREATE TABLE IF NOT EXISTS communities (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, owner_id TEXT NOT NULL REFERENCES users(id),
+  created_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'community',
+  description TEXT, public INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS members (
+  community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL CHECK (role IN ('owner','admin','member')), joined_at INTEGER NOT NULL,
+  timeout_until INTEGER,
+  PRIMARY KEY (community_id, user_id));
+CREATE TABLE IF NOT EXISTS bans (
+  community_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT NOT NULL,
+  reason TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (community_id, user_id));
+CREATE TABLE IF NOT EXISTS channels (
+  id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  name TEXT NOT NULL, created_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'text');
+CREATE TABLE IF NOT EXISTS invites (
+  code_hash TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  created_by TEXT NOT NULL, expires_at INTEGER, max_uses INTEGER, uses INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS messages (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  author_id TEXT NOT NULL REFERENCES users(id), content TEXT NOT NULL, nonce TEXT,
+  created_at INTEGER NOT NULL, edited_at INTEGER, deleted INTEGER NOT NULL DEFAULT 0,
+  rev INTEGER NOT NULL, reply_to TEXT);
+CREATE UNIQUE INDEX IF NOT EXISTS messages_nonce ON messages(author_id, nonce) WHERE nonce IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_channel_seq ON messages(channel_id, seq);
+CREATE INDEX IF NOT EXISTS messages_channel_rev ON messages(channel_id, rev);
+CREATE INDEX IF NOT EXISTS messages_author ON messages(author_id);
+CREATE TABLE IF NOT EXISTS reactions (
+  message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  emoji TEXT NOT NULL, PRIMARY KEY (message_id, user_id, emoji));
+CREATE TABLE IF NOT EXISTS attachments (
+  id TEXT PRIMARY KEY, uploader_id TEXT NOT NULL REFERENCES users(id), channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  message_id TEXT REFERENCES messages(id) ON DELETE CASCADE, name TEXT NOT NULL, mime TEXT NOT NULL,
+  size INTEGER NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS channel_reads (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  last_seq INTEGER NOT NULL, PRIMARY KEY (user_id, channel_id));
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY, reporter_id TEXT NOT NULL, message_id TEXT NOT NULL, community_id TEXT NOT NULL,
+  author_id TEXT NOT NULL, snapshot TEXT NOT NULL, reason TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open', created_at INTEGER NOT NULL, resolved_by TEXT, resolution TEXT,
+  UNIQUE (reporter_id, message_id));
+CREATE TABLE IF NOT EXISTS webhooks (
+  id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  bot_user_id TEXT NOT NULL, token_hash TEXT NOT NULL, name TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS blocks (
+  blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL, PRIMARY KEY (blocker_id, blocked_id));
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, community_id TEXT, actor_id TEXT, action TEXT NOT NULL,
+  target TEXT, detail TEXT, created_at INTEGER NOT NULL);
+`;
+
+// Columns added after the first release; applied to older databases.
+const COLUMNS: [string, string, string][] = [
+  ['communities', 'kind', "TEXT NOT NULL DEFAULT 'community'"],
+  ['communities', 'description', 'TEXT'],
+  ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],
+  ['channels', 'kind', "TEXT NOT NULL DEFAULT 'text'"],
+  ['members', 'timeout_until', 'INTEGER'],
+  ['messages', 'reply_to', 'TEXT'],
+  ['sessions', 'expires_at', 'INTEGER'],
+  ['users', 'status', 'TEXT'], ['users', 'is_bot', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'owner_user_id', 'TEXT'],
+  ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'suspended', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'deleted_at', 'INTEGER'],
+  ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
+  ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
+];
+
+export function initDb(db: DatabaseSync) {
+  db.exec(SCHEMA);
+  for (const [t, c, def] of COLUMNS) {
+    if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
+  }
+}

@@ -1,41 +1,71 @@
 <!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Concord</title>
-<link rel="stylesheet" href="/app.css">
-</head>
-<body>
-<main id="auth" hidden>
-  <h1>Con<span>cord</span></h1>
-  <p class="tag">Your community. Your rules. No ads, no tracking.</p>
-  <form id="authForm">
-    <label>Username <input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
-    <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
-    <div class="row"><button value="login">Sign in</button><button value="register" class="ghost">Create account</button></div>
-    <p id="authErr" role="alert"></p>
-  </form>
-</main>
-<div id="app" hidden>
-  <nav id="communities" aria-label="Communities"></nav>
-  <aside id="channels" aria-label="Channels">
-    <header id="cname"></header>
-    <ul id="clist"></ul>
-    <div class="tools">
-      <button id="newChannel" class="ghost">+ channel</button>
-      <button id="invite" class="ghost">Invite</button>
-      <button id="settings" class="ghost">Settings</button>
-    </div>
-  </aside>
-  <section id="chat">
-    <header><button id="menu" class="ghost" aria-label="Open channel list" aria-expanded="false">☰</button><span id="chtitle"></span><span id="conn" role="status">offline</span></header>
-    <ol id="msgs" aria-live="polite"></ol>
-    <form id="composer"><input id="text" placeholder="Say something…" maxlength="4000" autocomplete="off" aria-label="Message"><button>Send</button></form>
-  </section>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Concord: open-source community chat (public alpha)</title>
+<meta name="description" content="Concord is an open-source, self-hostable chat platform for communities: text, voice, DMs, moderation tools, data export. No ads, no tracking. Public alpha.">
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/site.css">
+</head><body><div class="wrap">
+<nav class="top"><a class="brand" href="%BASE%/">Con<span>cord</span></a><a href="https://github.com/willmakesrandomshit/concord">Source</a><a href="#honest">Status</a><a href="%BASE%/legal/privacy">Privacy</a><a class="btn" href="%BASE%/app">Open Concord</a></nav>
+<header class="hero">
+<h1>Con<span>cord</span></h1>
+<p class="lede">Open-source community chat that you can leave, export and host yourself.</p>
+<div class="cta"><a class="btn" href="%BASE%/app">Open Concord in your browser</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/concord">View the source</a></div>
+<div class="status"><b>Public alpha.</b> Concord works end to end, but it is young software run by one person on one machine. Expect bugs, restarts and the occasional data reset. Messages are <b>not</b> end-to-end encrypted. See <a href="#honest">exactly what is and isn&rsquo;t built</a>.</div>
+</header>
+
+<section class="shots">
+<figure><img src="%BASE%/assets/img/desktop.png" alt="Concord on desktop: community list, channels, messages with a reply and reactions" width="900" height="560"><figcaption>Desktop: communities, channels, replies, reactions, images.</figcaption></figure>
+<figure><img src="%BASE%/assets/img/mobile.png" alt="Concord on a phone-sized screen with the channel drawer" width="390" height="760"><figcaption>Phone-sized layout with a channel drawer.</figcaption></figure>
+</section>
+
+<h2>What you can do today</h2>
+<div class="grid3">
+<div><h3>Talk</h3><p>Text channels, replies, reactions, Markdown, image uploads, search, unread and mention badges.</p></div>
+<div><h3>Voice</h3><p>Voice channels using peer-to-peer WebRTC audio, up to 8 people per room. Audio only; no video or screen share yet.</p></div>
+<div><h3>Direct</h3><p>1:1 and group DMs, blocking, presence and custom status.</p></div>
+<div><h3>Moderate</h3><p>Roles, kick, ban, timeouts, reports with message snapshots, and an audit log every admin can read.</p></div>
+<div><h3>Build</h3><p>Bot accounts, incoming webhooks, and a documented REST + WebSocket API.</p></div>
+<div><h3>Own your data</h3><p>Download everything you have posted, export a community&rsquo;s structure, delete your account, or run the whole server yourself.</p></div>
 </div>
-<dialog id="dlg"><form method="dialog" id="dlgForm"><h2 id="dlgTitle"></h2><div id="dlgBody"></div><div class="row"><button value="ok" id="dlgOk">OK</button><button value="cancel" class="ghost" formnovalidate>Cancel</button></div></form></dialog>
-<div id="toast" role="status" aria-live="polite"></div>
-<script type="module" src="/app.js"></script>
-</body>
-</html>
+
+<h2>Principles</h2>
+<ul>
+<li><b>No ads, no tracking, no analytics.</b> The server stores what chat needs and nothing else.</li>
+<li><b>No ID or face scans.</b> Accounts are a username and password, with optional authenticator-app 2FA and a recovery code.</li>
+<li><b>Exit is a feature.</b> Export and delete are built in, and the server is open source and runs on one small machine.</li>
+<li><b>Honest claims.</b> This page lists what is missing as prominently as what works.</li>
+</ul>
+
+<h2 id="honest">Honest status</h2>
+<div class="cols">
+<div><h3>Built and tested</h3><ul>
+<li>Accounts, sessions, device list, remote sign-out</li>
+<li>TOTP two-factor and recovery codes</li>
+<li>Communities, channels, invites, roles, bans, timeouts</li>
+<li>Messages: realtime delivery, edit, delete, replies, reactions, search, offline resync</li>
+<li>Image uploads (type-sniffed, size-limited)</li>
+<li>DMs and group chats, blocking</li>
+<li>Voice channels (WebRTC audio mesh)</li>
+<li>Reports, audit log, platform admin and suspension</li>
+<li>Bots, webhooks, discovery, data export, account deletion</li>
+<li>Automatic database backups</li></ul></div>
+<div><h3 class="todo">Not built yet</h3><ul class="todo">
+<li>End-to-end encryption (messages are readable by the server)</li>
+<li>Video and screen sharing</li>
+<li>Voice beyond ~8 people, or behind strict NATs (no TURN relay yet)</li>
+<li>Native mobile and desktop apps</li>
+<li>Email, push notifications when the tab is closed</li>
+<li>Threads, forums, polls, events, custom emoji</li>
+<li>Passkeys, federation, importers for other platforms</li>
+<li>Horizontal scaling (one process, one SQLite file)</li>
+<li>An independent security audit or accessibility audit</li></ul></div>
+</div>
+
+<h2>Self-host it</h2>
+<pre><code>git clone https://github.com/willmakesrandomshit/concord
+cd concord &amp;&amp; npm ci
+PORT=8080 node src/main.ts</code></pre>
+<p>Node 24 or newer, one process, one SQLite file. See the README for Docker, reverse-proxy and backup notes.</p>
+
+<footer>Concord is a public alpha, run on a personal machine with no uptime promise. <a href="%BASE%/legal/terms">Terms</a> · <a href="%BASE%/legal/privacy">Privacy</a> · <a href="%BASE%/legal/guidelines">Guidelines</a> · <a href="https://github.com/willmakesrandomshit/concord">GitHub</a>. &ldquo;Concord&rdquo; is a working name and has not been cleared as a trademark; other products use similar names.</footer>
+</div></body></html>
