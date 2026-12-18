@@ -1,0 +1,44 @@
+// Smoke test against a deployed instance (default: the hosted alpha). Creates two throwaway accounts and deletes them afterwards.
+import { chromium } from 'playwright';
+import assert from 'node:assert/strict';
+const origin = process.env.ORIGIN ?? 'https://wilbot.link';
+const base = origin + (process.env.BASE ?? '/concord');
+const PW = 'smoke-' + crypto.randomUUID();
+const tag = Math.random().toString(36).slice(2, 8);
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
+const out: string[] = [];
+async function userPage(name: string) {
+  const p = await (await browser.newContext()).newPage();
+  await p.goto(base + '/app');
+  await p.fill('input[name=username]', name); await p.fill('input[name=password]', PW);
+  await p.click('button[value=register]');
+  await p.waitForSelector('dialog[open] #rc'); await p.click('dialog[open] button:has-text("I have saved it")');
+  await p.waitForSelector('#conn.on', { timeout: 15000 }); // WebSocket authenticated through the public edge
+  return p;
+}
+async function del(p: import('playwright').Page) {
+  const tok = await p.evaluate(() => localStorage.getItem('cc_token'));
+  const r = await fetch(base + '/api/me', { method: 'DELETE', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: JSON.stringify({ password: PW }) });
+  return r.status;
+}
+let failed = false; let A, B;
+try {
+  const land = await (await fetch(base + '/')).text(); assert.match(land, /Concord/); out.push('landing OK');
+  for (const l of ['terms', 'privacy', 'guidelines']) assert.equal((await fetch(`${base}/legal/${l}`)).status, 200); out.push('legal pages OK');
+  A = await userPage('sa_' + tag); B = await userPage('sb_' + tag); out.push('signup + live websocket via Cloudflare OK');
+  await A.click('button[title="Create community"]'); await A.fill('dialog[open] input[name=name]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Create")');
+  await A.waitForSelector('#cname:has-text("Smoke")');
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
+  const code = (await A.textContent('dialog[open] code.blk'))!.trim(); await A.keyboard.press('Escape');
+  await B.click('button[title="Join with invite code"]'); await B.fill('dialog[open] input[name=code]', code); await B.click('dialog[open] button:has-text("Join")');
+  await B.waitForSelector('#cname:has-text("Smoke")');
+  await A.fill('#text', 'live smoke ' + tag); await A.press('#text', 'Enter');
+  await B.locator('#msgs li', { hasText: 'live smoke ' + tag }).waitFor({ timeout: 10000 }); out.push('realtime message delivery A→B OK');
+  // community cleanup
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Delete community")');
+  await A.fill('dialog[open] input[name=confirm]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Delete forever")');
+  await A.waitForTimeout(800);
+} catch (e) { failed = true; console.error('LIVE SMOKE FAILED:', e); }
+for (const p of [A, B]) if (p) out.push('cleanup account delete → HTTP ' + (await del(p)));
+await browser.close();
+console.log(out.join('\n')); console.log(failed ? 'RESULT: FAIL' : 'RESULT: PASS'); process.exit(failed ? 1 : 0);

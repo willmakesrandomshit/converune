@@ -1,35 +1,39 @@
-# Engineering ledger (last updated 2026-12-18, second pass)
+# Engineering ledger
 
-## Verified working
-Automated: `npm run typecheck` clean; `npm test` 6/6 pass; `npm run e2e` passes (real Chromium, two isolated browser contexts + a 390px phone viewport).
-- Register / login / logout, scrypt hashing, hashed session tokens, case-insensitive unique usernames.
-- Session management: list devices, revoke any session; revoking or logging out closes that session's live WebSockets (tested); heartbeat also drops sockets whose session vanished.
-- Communities, default #general, admin-created channels, expiring/limited hashed invites.
-- Roles owner/admin/member; kick and ban (ban blocks rejoin); role changes (owner only); audit log (admin-readable).
-- Direct messages (1:1, idempotent, from either side) and group chats (up to 10 people). Third parties get 404. DMs/groups have no invites, channels, kick or admin-delete. Recipients learn of new DMs live.
-- Blocking: blocks DM creation in either direction and mutes sending in an existing DM; unblock restores it.
-- Messages: send, edit (author only), delete, SQLite persistence, restart-safe; idempotent sends and `?since=rev` resync (no loss/duplicates; browser-tested with offline then reload).
-- Real-time over WebSocket to members only; kicked users stop receiving immediately.
-- Rate limits; CSP + security headers; message text rendered via textContent (browser-tested with an `<img onerror>` payload).
-- UI: native `<dialog>` modals replace `prompt()`; settings panel (devices, blocklist); mobile drawer for the sidebar; AA-contrast accent in light theme.
+Last updated 2026-12-18. Rule: nothing is listed as working unless it was run and observed. Evidence is named.
 
-## Written but NOT verified
-- `Dockerfile`, `docker-compose.yml`: the Docker daemon was not running, so the image has **never been built or run**.
-- `.github/workflows/ci.yml`: never executed (no remote repository yet).
+## Verified (evidence)
+| Area | Evidence |
+|---|---|
+| Server regressions: 18 tests (accounts, DMs, sessions, replies/reactions/search, unread, presence, uploads, 2FA/recovery, lockout, proxy IP, export/delete, reports/timeouts/admin, bots/webhooks/discovery/import, voice signalling, base-path hosting, restart/resync, rate limits, CSP) | `npm test` 18/18 pass locally; also pass in GitHub Actions on Linux |
+| Type safety | `npm run typecheck` clean (local + CI) |
+| Real-browser flow, two isolated Chromium contexts: landing → signup + one-time recovery code → invite/join → live chat both ways → XSS payload inert → mention → reply → reaction → image upload decoded → search → unread badge → **voice: both peers `connected` and receiving audio bytes** → offline resync without duplicates → report → DM → theme | `npm run e2e` passes locally and in GitHub Actions (Linux). Voice test uses Chromium's fake mic and loopback ICE flags, so it proves signalling + media path, **not** behaviour across real NATs |
+| Docker image builds | GitHub Actions `docker` job (`docker build`) succeeded. **The image has not been run** (no local Docker daemon) |
+| Hosted deployment | LaunchAgent `com.wilbot.concord` on loopback :8790; Cloudflare tunnel rule `/concord`. `e2e/live-smoke.ts` against https://wilbot.link/concord: landing, legal pages, signup, authenticated WebSocket through Cloudflare, realtime delivery between two browsers, cleanup all passed. `verify-server.sh` green afterwards; other wilbot sites still 200 |
+| Performance (loopback, one process) | docs/BENCHMARKS.md: 1,000 sockets / 100,000 deliveries, 0 lost, p99 14.7 ms |
+| Dependency audit | `npm audit --omit=dev --audit-level=high` passes in CI; one runtime dependency (ws) |
 
-## Not built yet
-Voice/video/screen share, threads/forums, reactions/emoji, uploads, search, notifications, presence, friends, scheduled messages, polls/events, workspaces, themes/extensions, discovery, migration tooling, bots/OAuth/webhooks/SDKs, passkeys/2FA, data export/delete, reports/appeals/automod, E2EE, virtualised list, Postgres, desktop app, formal accessibility audit, performance benchmarks.
+## Built (feature list)
+Accounts (scrypt, sessions with device list and revoke, TOTP 2FA, recovery codes, password change, lockouts) · communities/channels (text+voice), invites, roles, kick/ban/timeout, audit log, ownership transfer · messages (edit/delete/reply/reactions/Markdown/search/idempotent send/resync/unread/mentions) · image uploads · DMs and groups, blocks · presence/status · WebRTC audio mesh (≤8) · reports + platform admin/suspension (API only, no admin UI) · bots + webhooks · opt-in discovery · structure export/import · user data export · account deletion · 6-hourly backups · themes/accent/density/font/contrast/motion, keyboard shortcuts, quiet hours, muted channels · landing page and Terms/Privacy/Guidelines.
 
-## Known defects / caveats
-- Group chats cannot be left or renamed; no adding people afterwards.
-- Message list not virtualised; initial load capped at 50; no unread indicators or notifications.
-- Settings dialog: Cancel button wraps onto its own row.
-- In-memory rate limiter resets on restart; client IP is the socket address (not proxy-aware).
-- Dark theme only checked in pass one; light theme in pass two. No formal accessibility audit.
-- Name **Concord** is uncleared with known conflicts (docs/RESEARCH.md). No logo. No licence file.
+## Not verified / known weak spots
+- Voice across real networks (no TURN; symmetric NAT/CGNAT users will fail), more than 2 participants (mesh code written, only the 2-peer path tested), Safari/Firefox (only Chromium tested).
+- Desktop notifications, quiet hours, bot tokens via a real bot client, webhook posting from an external service: implemented; covered only by API tests or not at all in a browser.
+- Accessibility: keyboard use, `<dialog>` focus trapping, ARIA labels and reduced-motion/high-contrast are implemented; **no screen-reader testing and no formal audit**.
+- Message list is capped at 400 DOM rows with "Load older"; not virtualised; not tested with very large histories.
+- Backups are written but **a restore has never been rehearsed**.
+- No admin UI; moderation of the hosted instance is via API/CLI. No automated abuse or illegal-content detection.
+- Mobile layout checked only at 390 px in Chromium emulation.
+- Single node, single SQLite file on a personal Mac: no failover, no off-site backups.
 
-## Decisions
-ADR 0001 (stack), ADR 0002 (licence: recommended, unapproved). Name changed Hearthline -> Concord at owner request.
+## Not built
+E2EE, video/screen share, TURN, native apps, push/email, threads/forums/polls/events, custom emoji, passkeys, federation, importers, SDKs/OAuth, Postgres, scheduled messages, appeals workflow, independent security audit.
 
-## Next actions
-1. Owner: approve licence; decide whether to keep the name. 2. Build the Docker image and prove a clean self-host. 3. Secure uploads, then search, notifications, presence. 4. LiveKit voice spike (needs a media server; not started). 5. Postgres data layer. 6. Passkeys/2FA.
+## Decisions / risks needing the owner
+- **Licence:** AGPL-3.0 added provisionally (ADR 0002). Owner to confirm.
+- **Name:** "Concord" is uncleared and collides with existing products (docs/RESEARCH.md). No logo beyond a placeholder SVG mark.
+- **Hosting:** open public signups on a home machine means the owner is the de-facto operator/moderator (illegal-content reports, takedowns, abuse). Legal pages name no contact other than the GitHub repo. Consider `REGISTRATION=closed` or an invite-only phase if that is too much.
+- The earlier static page at `/concord` in the Next.js release directory is now shadowed by the tunnel rule and can be removed.
+
+## History
+Pass 1 foundation → pass 2 DMs/sessions/dialogs/mobile → pass 3 (this) the public-alpha build, repo, CI, hosting. Commit history in git.
