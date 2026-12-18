@@ -1,71 +1,87 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Concord: open-source community chat (public alpha)</title>
-<meta name="description" content="Concord is an open-source, self-hostable chat platform for communities: text, voice, DMs, moderation tools, data export. No ads, no tracking. Public alpha.">
-<meta property="og:title" content="Concord: open-source community chat"><meta property="og:description" content="Text, voice, DMs and moderation tools. No ads, no tracking, export or self-host anytime. Public alpha."><meta property="og:type" content="website"><meta name="theme-color" content="#a8400f"><link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/site.css">
+<title>Concord: group chat that belongs to the people in it</title>
+<meta name="description" content="Open-source community chat with text, voice and DMs. No ads, no tracking, export or self-host any time. Public alpha.">
+<meta property="og:title" content="Concord: group chat that belongs to the people in it"><meta property="og:description" content="Open-source community chat. No ads, no tracking, no ID scans. Public alpha."><meta property="og:type" content="website"><meta name="theme-color" content="#14101F">
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/site.css">
 </head><body><div class="wrap">
-<nav class="top"><a class="brand" href="%BASE%/">Con<span>cord</span></a><a href="https://github.com/willmakesrandomshit/concord">Source</a><a href="#honest">Status</a><a href="%BASE%/legal/privacy">Privacy</a><a class="btn" href="%BASE%/app">Open Concord</a></nav>
+<nav class="top"><a class="brand" href="%BASE%/"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Concord</a><a href="#today">What works</a><a href="#own">Self-host</a><a href="https://github.com/willmakesrandomshit/concord">Source</a><a class="btn" href="%BASE%/app">Open Concord</a></nav>
+
 <header class="hero">
-<h1>Con<span>cord</span></h1>
-<p class="lede">Open-source community chat that you can leave, export and host yourself.</p>
-<div class="cta"><a class="btn" href="%BASE%/app">Open Concord in your browser</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/concord">View the source</a></div>
-<div class="status"><b>Public alpha.</b> Concord works end to end, but it is young software run by one person on one machine. Expect bugs, restarts and the occasional data reset. Messages are <b>not</b> end-to-end encrypted. See <a href="#honest">exactly what is and isn&rsquo;t built</a>.</div>
+<div>
+<div class="chord" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+<h1>Group chat that belongs to the people in it.</h1>
+<p class="lede">Text, voice and direct messages for your community. No ads, no tracking, no ID scans. Take your data with you, or run the whole thing yourself.</p>
+<div class="cta"><a class="btn" href="%BASE%/app">Start a community</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/concord">Read the source</a></div>
+<p class="fine">Public alpha, run by one person on one machine. Expect rough edges. Channel messages are not end-to-end encrypted yet.</p>
+</div>
+<figure class="frame"><img src="%BASE%/assets/img/desktop.png" alt="Concord in the browser: a community called Lantern Club with channels, a conversation with replies and reactions, and people in a voice channel" width="1200" height="760"></figure>
 </header>
 
-<section class="shots">
-<figure><img src="%BASE%/assets/img/desktop.png" alt="Concord on desktop: community list, channels, messages with a reply and reactions" width="900" height="560"><figcaption>Desktop: communities, channels, replies, reactions, images.</figcaption></figure>
-<figure><img src="%BASE%/assets/img/mobile.png" alt="Concord on a phone-sized screen with the channel drawer" width="390" height="760"><figcaption>Phone-sized layout with a channel drawer.</figcaption></figure>
+<section>
+<div class="split">
+<div><h2>Everything a community needs to talk.</h2><p class="sub">Built and tested end to end, not a roadmap.</p></div>
+<ul class="voices">
+<li><b>Channels that stay readable</b><span>Replies, reactions, Markdown, images, search, and unread and mention badges. Reconnect after a dropped connection and nothing is lost or doubled.</span></li>
+<li><b>Voice, peer to peer</b><span>Join a voice channel and your audio goes straight to the others. Up to eight people per room.</span></li>
+<li><b>Direct messages and groups</b><span>Block anyone, see who is online, set a status.</span></li>
+<li><b>Moderation you can see</b><span>Roles, timeouts, bans, reports and an audit log every admin can read.</span></li>
+<li><b>Bots and webhooks</b><span>A documented REST and WebSocket API for your own tools.</span></li>
+<li><b>Yours to take</b><span>Download everything you posted, export a community, delete your account, or host the server on your own hardware.</span></li>
+</ul>
+</div>
 </section>
 
-<h2>What you can do today</h2>
-<div class="grid3">
-<div><h3>Talk</h3><p>Text channels, replies, reactions, Markdown, image uploads, search, unread and mention badges.</p></div>
-<div><h3>Voice</h3><p>Voice channels using peer-to-peer WebRTC audio, up to 8 people per room. Audio only; no video or screen share yet.</p></div>
-<div><h3>Direct</h3><p>1:1 and group DMs, blocking, presence and custom status.</p></div>
-<div><h3>Moderate</h3><p>Roles, kick, ban, timeouts, reports with message snapshots, and an audit log every admin can read.</p></div>
-<div><h3>Build</h3><p>Bot accounts, incoming webhooks, and a documented REST + WebSocket API.</p></div>
-<div><h3>Own your data</h3><p>Download everything you have posted, export a community&rsquo;s structure, delete your account, or run the whole server yourself.</p></div>
+<section>
+<div class="shots">
+<figure class="frame"><img src="%BASE%/assets/img/settings.png" alt="Settings: theme, accent colour, density and notification options" width="1200" height="760" loading="lazy"></figure>
+<figure class="frame"><img src="%BASE%/assets/img/mobile.png" alt="Concord on a phone-sized screen" width="390" height="760" loading="lazy"></figure>
 </div>
+<p class="fine">Screenshots are the real app showing a sample conversation. Themes, accent colours, density, fonts, high contrast and reduced motion are all in Settings.</p>
+</section>
 
-<h2>Principles</h2>
-<ul>
-<li><b>No ads, no tracking, no analytics.</b> The server stores what chat needs and nothing else.</li>
-<li><b>No ID or face scans.</b> Accounts are a username and password, with optional authenticator-app 2FA and a recovery code.</li>
-<li><b>Exit is a feature.</b> Export and delete are built in, and the server is open source and runs on one small machine.</li>
-<li><b>Honest claims.</b> This page lists what is missing as prominently as what works.</li>
-</ul>
-
-<h2 id="honest">Honest status</h2>
-<div class="cols">
-<div><h3>Built and tested</h3><ul>
-<li>Accounts, sessions, device list, remote sign-out</li>
-<li>TOTP two-factor and recovery codes</li>
+<section id="today">
+<h2>What works, and what doesn&rsquo;t.</h2>
+<p class="sub">A filled dot means we built it and ran it. A hollow dot means it does not exist yet.</p>
+<div class="score">
+<div class="yes"><h3>Built and tested</h3><ul>
+<li>Accounts, device list, sign out anywhere</li>
+<li>Authenticator-app 2FA and a recovery code</li>
 <li>Communities, channels, invites, roles, bans, timeouts</li>
-<li>Messages: realtime delivery, edit, delete, replies, reactions, search, offline resync</li>
-<li>Image uploads (type-sniffed, size-limited)</li>
-<li>DMs and group chats, blocking</li>
-<li>Voice channels (WebRTC audio mesh)</li>
-<li>Reports, audit log, platform admin and suspension</li>
-<li>Bots, webhooks, discovery, data export, account deletion</li>
-<li>Automatic database backups</li></ul></div>
-<div><h3 class="todo">Not built yet</h3><ul class="todo">
-<li>End-to-end encryption (messages are readable by the server)</li>
+<li>Realtime messages, replies, reactions, search, uploads</li>
+<li>Voice channels (audio)</li>
+<li>DMs, group chats, blocking, presence</li>
+<li>Reports, audit log, platform admin</li>
+<li>Bots, webhooks, discovery</li>
+<li>Data export, account deletion, backups</li></ul></div>
+<div class="no"><h3>Not yet</h3><ul>
+<li>End-to-end encryption (in progress for DMs, designed for the rest)</li>
 <li>Video and screen sharing</li>
-<li>Voice beyond ~8 people, or behind strict NATs (no TURN relay yet)</li>
-<li>Native mobile and desktop apps</li>
-<li>Email, push notifications when the tab is closed</li>
-<li>Threads, forums, polls, events, custom emoji</li>
-<li>Passkeys, federation, importers for other platforms</li>
-<li>Horizontal scaling (one process, one SQLite file)</li>
-<li>An independent security audit or accessibility audit</li></ul></div>
+<li>Voice behind strict networks (no relay server)</li>
+<li>Native apps and push notifications</li>
+<li>Threads, polls and events</li>
+<li>Passkeys, federation, importers</li>
+<li>Independent security and accessibility audits</li></ul></div>
 </div>
+</section>
 
-<h2>Self-host it</h2>
+<section>
+<div class="say">
+<p>No advertising.<br><span>Nobody is paid to watch you.</span></p>
+<p>No ID or face scans.<br><span>A username and password is enough.</span></p>
+<p>No lock-in.<br><span>The code is open and your data exports.</span></p>
+</div>
+</section>
+
+<section id="own">
+<div class="split">
+<div><h2>Run it on your own machine.</h2><p class="sub">One process, one SQLite file, one dependency. Node 24 or newer.</p></div>
 <pre><code>git clone https://github.com/willmakesrandomshit/concord
 cd concord &amp;&amp; npm ci
 PORT=8080 node src/main.ts</code></pre>
-<p>Node 24 or newer, one process, one SQLite file. See the README for Docker, reverse-proxy and backup notes.</p>
+</div>
+</section>
 
-<footer>Concord is a public alpha, run on a personal machine with no uptime promise. <a href="%BASE%/legal/terms">Terms</a> · <a href="%BASE%/legal/privacy">Privacy</a> · <a href="%BASE%/legal/guidelines">Guidelines</a> · <a href="https://github.com/willmakesrandomshit/concord">GitHub</a>. &ldquo;Concord&rdquo; is a working name and has not been cleared as a trademark; other products use similar names.</footer>
+<footer>Concord is an alpha with no uptime promise. <a href="%BASE%/legal/terms">Terms</a> · <a href="%BASE%/legal/privacy">Privacy</a> · <a href="%BASE%/legal/guidelines">Guidelines</a> · <a href="https://github.com/willmakesrandomshit/concord">GitHub</a>. &ldquo;Concord&rdquo; is a working name and is not cleared as a trademark.</footer>
 </div></body></html>

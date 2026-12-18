@@ -1,0 +1,40 @@
+// Produces the marketing screenshots: the real app, real server, a sample conversation seeded through the public API.
+import { chromium } from 'playwright';
+import { createApp } from '../src/server.ts';
+import { call, reg } from '../test/helpers.ts';
+const out = process.argv[2] ?? 'public/assets/img';
+const app = await createApp({ rateLimit: false, basePath: '/concord', iceServers: [] });
+const base = `http://localhost:${app.port}`;
+const maya = await reg(base + '/concord', 'maya'), jonas = await reg(base + '/concord', 'jonas'), priya = await reg(base + '/concord', 'priya');
+const api = (m: string, p: string, t: string, b?: unknown) => call(base + '/concord', m, p, t, b);
+const c = (await api('POST', '/communities', maya.token, { name: 'Lantern Club' })).data;
+const code = (await api('POST', `/communities/${c.id}/invites`, maya.token, {})).data.code;
+for (const u of [jonas, priya]) await api('POST', `/invites/${code}/join`, u.token);
+await api('POST', `/communities/${c.id}/channels`, maya.token, { name: 'projects' });
+await api('POST', `/communities/${c.id}/channels`, maya.token, { name: 'lounge', kind: 'voice' });
+const gen = c.channels[0].id;
+const say = async (u: typeof maya, text: string, extra: Record<string, unknown> = {}) => (await api('POST', `/channels/${gen}/messages`, u.token, { content: text, nonce: crypto.randomUUID(), ...extra })).data;
+await say(maya, 'Morning all. Print night is Thursday, I booked the back room again.');
+await say(maya, 'Bring whatever you are working on, even half finished.');
+const q = await say(jonas, 'Can I bring the risograph test sheets? Still fighting with the registration.');
+await say(priya, '@jonas yes please. I will bring the paper samples from last time.', { replyTo: q.id });
+const r = await say(maya, 'Perfect. Doors at 7, we start around 7:30.');
+await api('PUT', `/messages/${r.id}/reactions/${encodeURIComponent('🎉')}`, jonas.token);
+await api('PUT', `/messages/${r.id}/reactions/${encodeURIComponent('🎉')}`, priya.token);
+await api('PUT', `/messages/${r.id}/reactions/${encodeURIComponent('👀')}`, jonas.token);
+await say(jonas, 'Count me in. Also, **new posters** are up in #projects if anyone wants to take a look.');
+await api('POST', `/channels/${gen}/read`, priya.token, {});
+const browser = await chromium.launch();
+async function shot(name: string, scheme: 'dark' | 'light', w: number, h: number, extra?: (p: import('playwright').Page) => Promise<void>) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, deviceScaleFactor: 2 });
+  const p = await ctx.newPage();
+  await p.addInitScript((t) => localStorage.setItem('cc_token', t), priya.token);
+  await p.goto(`${base}/concord/app`); await p.waitForSelector('#conn.on'); await p.waitForSelector('#msgs li');
+  await p.waitForTimeout(500); await extra?.(p); await p.waitForTimeout(300);
+  await p.screenshot({ path: `${out}/${name}.png` }); await ctx.close();
+}
+await shot('desktop', 'dark', 1200, 760);
+await shot('desktop-light', 'light', 1200, 760);
+await shot('settings', 'dark', 1200, 760, async (p) => { await p.click('#settings'); await p.waitForSelector('dialog[open] h2'); });
+await shot('mobile', 'dark', 390, 760);
+await browser.close(); await app.close(); console.log('screenshots written to', out);

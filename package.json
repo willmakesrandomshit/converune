@@ -12,7 +12,8 @@
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc -p .",
     "e2e": "node e2e/two-users.e2e.ts",
-    "bench": "node scripts/bench.ts"
+    "bench": "node scripts/bench.ts",
+    "shots": "node scripts/shots.ts"
   },
   "dependencies": {
     "ws": "^8.23.3"

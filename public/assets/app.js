@@ -164,7 +164,7 @@ function drawNav() {
   nav.append(el('button', { title: 'Direct messages', 'aria-label': 'Direct messages', textContent: '✉', 'aria-current': S.mode === 'dm', onclick: () => { S.mode = 'dm'; S.chan = null; S.cur = null; drawNav(); drawSidebar(); if (S.dms[0]) openDm(S.dms[0]); else clearChat('No conversations yet'); } }, dmU ? el('span', { className: 'badge', textContent: num(dmU) }) : null), el('div', { className: 'sep' }));
   for (const c of S.communities) {
     const { u, m } = commCounts(c);
-    nav.append(el('button', { title: c.name, 'aria-label': c.name + (u ? `, ${u} unread` : ''), textContent: c.name.slice(0, 2).toUpperCase(), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, u ? el('span', { className: 'badge', textContent: num(m || u) }) : null));
+    const cb = el('button', { title: c.name, 'aria-label': c.name + (u ? `, ${u} unread` : ''), textContent: initials(c.name), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, u ? el('span', { className: 'badge', textContent: num(m || u) }) : null); cb.style.setProperty('--vc', voiceOf(c.name)); nav.append(cb);
   }
   nav.append(el('button', { title: 'Create community', 'aria-label': 'Create community', textContent: '+', onclick: createCommunity }),
     el('button', { title: 'Join with invite code', 'aria-label': 'Join with invite code', textContent: '→', onclick: joinCommunity }),
@@ -240,28 +240,37 @@ function imageUrl(id) {
   return imgCache.get(id);
 }
 const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-function msgEl(m) {
-  const li = el('li', { 'data-id': m.id });
-  if (m.deleted) { li.append(el('span', { className: 'del', textContent: 'message deleted' })); return li; }
-  if (m.replyTo) li.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
-  const body = el('span', { className: 'body' }); body.append(md(m.content));
-  li.append(el('div', {}, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, body, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
-  if (m.attachments.length) li.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
-  if (m.reactions.length) li.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, textContent: `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }))));
-  li.append(el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
+// every person gets one of six "voice" colours, stable by username
+function voiceOf(name) { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `var(--v${1 + (h % 6)})`; }
+const initials = (n) => String(n ?? '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
+function avatar(name) { const a = el('span', { className: 'av', textContent: initials(name), 'aria-hidden': 'true' }); a.style.setProperty('--vc', voiceOf(name)); return a; }
+function msgEl(m, cont) {
+  const li = el('li', { 'data-id': m.id, className: cont ? 'cont' : '' });
+  li.style.setProperty('--vc', voiceOf(m.author));
+  if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
+  const col = el('div', { className: 'col' });
+  col.append(el('div', { className: 'head' }, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  if (m.replyTo) col.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
+  const body = el('div', { className: 'body' }); body.append(md(m.content)); col.append(body);
+  if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
+  if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, textContent: `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }))));
+  li.append(avatar(m.author), col, el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
   return li;
 }
 function pendingEl(p) {
   const li = el('li', { className: p.status });
-  li.append(el('span', { className: 'who', textContent: S.me.username }), el('span', { textContent: p.content || '(image)' }));
-  if (p.status === 'failed') li.append(el('span', { className: 'ed', textContent: ` — not sent (${p.error}) ` }), btn('Retry', () => { p.status = 'pending'; render(); trySend(p); }), btn('Discard', () => { S.pending.delete(p.nonce); render(); }));
-  else li.append(el('span', { className: 'ed', textContent: 'sending…' }));
+  li.style.setProperty('--vc', voiceOf(S.me.username));
+  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: S.me.username })), el('div', { textContent: p.content || '(image)' }));
+  if (p.status === 'failed') col.append(el('span', { className: 'ed', textContent: `Not sent: ${p.error}. ` }), btn('Retry', () => { p.status = 'pending'; render(); trySend(p); }), btn('Discard', () => { S.pending.delete(p.nonce); render(); }));
+  else col.append(el('span', { className: 'ed', textContent: 'Sending…' }));
+  li.append(avatar(S.me.username), col);
   return li;
 }
 function render() {
   const ol = $('#msgs'), stick = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 60;
   const list = [...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-400);
-  ol.replaceChildren(...list.map(msgEl), ...[...S.pending.values()].filter((p) => p.chan === S.chan?.id).map(pendingEl));
+  const grouped = (prev, m) => prev && !prev.deleted && !m.deleted && prev.authorId === m.authorId && !m.replyTo && m.createdAt - prev.createdAt < 5 * 60_000;
+  ol.replaceChildren(...list.map((m, i) => msgEl(m, grouped(list[i - 1], m))), ...[...S.pending.values()].filter((p) => p.chan === S.chan?.id).map(pendingEl));
   if (stick) ol.scrollTop = ol.scrollHeight;
   cacheSave();
 }
@@ -405,7 +414,7 @@ $('#manage').onclick = async () => {
 };
 
 // ---------- settings ----------
-const ACCENTS = ['', '#a8400f', '#1d6fb8', '#2a7d4f', '#8a3fa8', '#b8324a', '#6b5b00'];
+const ACCENTS = ['', '#F5B544', '#5FD3B8', '#F0708C', '#8EA2FF', '#C99BFF', '#FF9B6B', '#4A3CD0'];
 $('#settings').onclick = async () => {
   const box = el('div');
   const sel = (name, opts, cur) => el('select', { onchange: (e) => { prefs[name] = e.target.value; savePrefs(); } }, ...opts.map(([v, t]) => el('option', { value: v, textContent: t, selected: v === cur })));
@@ -418,7 +427,7 @@ $('#settings').onclick = async () => {
     box.replaceChildren(
       section('Appearance'),
       lab('Theme', sel('theme', [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark'], ['contrast', 'High contrast']], prefs.theme)),
-      el('div', {}, el('span', { className: 'fine', textContent: 'Accent colour' }), el('div', { className: 'swatches' }, ...ACCENTS.map((a) => el('button', { type: 'button', 'aria-label': a ? 'Accent ' + a : 'Default accent', 'aria-pressed': prefs.accent === a, style: `background:${a || '#a8400f'}`, onclick: () => { prefs.accent = a; savePrefs(); fill(); } })))),
+      el('div', {}, el('span', { className: 'fine', textContent: 'Accent colour' }), el('div', { className: 'swatches' }, ...ACCENTS.map((a) => el('button', { type: 'button', 'aria-label': a ? 'Accent ' + a : 'Default accent', 'aria-pressed': prefs.accent === a, style: `background:${a || '#F5B544'}`, onclick: () => { prefs.accent = a; savePrefs(); fill(); } })))),
       lab('Density', sel('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], prefs.density)),
       lab('Font', sel('font', [['serif', 'Serif'], ['sans', 'Sans-serif'], ['mono', 'Monospace']], prefs.font)),
       lab('Motion', sel('motion', [['auto', 'Follow system'], ['reduce', 'Reduce motion']], prefs.motion)),
