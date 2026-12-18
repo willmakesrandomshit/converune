@@ -70,3 +70,29 @@ test('demo accounts: only demo_ names may be ephemeral, and stale ones are delet
     await app.close();
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('badges: only the operator CLI grants them, users cannot give themselves one, and they show on /me and in member lists', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const dir = mkdtempSync(join(tmpdir(), 'cv-')); const dbPath = join(dir, 't.db');
+  try {
+    const app = await createApp({ dbPath, rateLimit: false }); const base = `http://localhost:${app.port}`;
+    try {
+    const a = (await call(base, 'POST', '/register', null, { username: 'badgey', password: PW })).data.token as string;
+    assert.deepEqual((await call(base, 'GET', '/me', a)).data.user.badges, []);
+    await call(base, 'PATCH', '/me', a, { badges: ['verified'] });
+    assert.deepEqual((await call(base, 'GET', '/me', a)).data.user.badges, [], 'self-granting is ignored');
+    const cli = (...args: string[]) => execFileSync(process.execPath, ['src/cli.ts', ...args], { env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
+    assert.match(cli('grant-badge', 'BADGEY', 'verified'), /verified/); cli('grant-badge', 'badgey', 'og');
+    assert.throws(() => cli('grant-badge', 'badgey', 'staff'), /Command failed/); assert.throws(() => cli('grant-badge', 'nobody', 'og'), /Command failed/);
+    assert.deepEqual((await call(base, 'GET', '/me', a)).data.user.badges.sort(), ['og', 'verified']);
+    const comm = (await call(base, 'POST', '/communities', a, { name: 'Badge Club', encrypted: false })).data; const c = comm.id;
+    const members = (await call(base, 'GET', `/communities/${c}/members`, a)).data.members;
+    assert.deepEqual(members[0].badges.sort(), ['og', 'verified']);
+    const ch = comm.channels[0].id;
+    const sent = await call(base, 'POST', `/channels/${ch}/messages`, a, { content: 'hi', nonce: 'n1' });
+    assert.deepEqual(sent.data.badges.sort(), ['og', 'verified']);
+    cli('revoke-badge', 'badgey', 'verified');
+    assert.deepEqual((await call(base, 'GET', '/me', a)).data.user.badges, ['og']);
+    } finally { await app.close(); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

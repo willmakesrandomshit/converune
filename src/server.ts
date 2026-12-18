@@ -118,15 +118,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     : undefined;
 
   // ---------- data shaping ----------
+  const badgeList = (b?: string | null) => (b ? b.split(',').filter(Boolean) : []);
   function msgOut(m: any) {
     const reactions: { emoji: string; users: string[] }[] = [];
     for (const r of all<{ emoji: string; user_id: string }>('SELECT emoji, user_id FROM reactions WHERE message_id = ? ORDER BY rowid', m.id)) {
       const g = reactions.find((x) => x.emoji === r.emoji); if (g) g.users.push(r.user_id); else reactions.push({ emoji: r.emoji, users: [r.user_id] });
     }
     const rp = m.reply_to ? one<any>('SELECT m.id, m.content, m.deleted, u.username FROM messages m JOIN users u ON u.id = m.author_id WHERE m.id = ?', m.reply_to) : null;
-    const au = one<{ username: string; is_bot: number }>('SELECT username, is_bot FROM users WHERE id = ?', m.author_id);
+    const au = one<{ username: string; is_bot: number; badges: string }>('SELECT username, is_bot, badges FROM users WHERE id = ?', m.author_id);
     return {
-      id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot,
+      id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
       reactions: m.deleted ? [] : reactions,
@@ -153,7 +154,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return { id: c.id, kind: c.kind, e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
-  const me = (u: any) => ({ id: u.id, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot });
+  const me = (u: any) => ({ id: u.id, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges) });
 
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
@@ -628,8 +629,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/members`)) {
       requireRole(r![1], user.id, 'member');
-      return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, m.role, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
-        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, role: x.role, online: online.has(x.id), timeoutUntil: x.timeout_until })) }];
+      return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, m.role, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
+        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), role: x.role, online: online.has(x.id), timeoutUntil: x.timeout_until })) }];
     }
     if ((method === 'DELETE' || method === 'POST') && m(`/communities/${ID}/members/${ID}(/ban)?`)) {
       const [, cid, target, ban] = r!;

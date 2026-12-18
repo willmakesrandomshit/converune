@@ -9,6 +9,13 @@
 </head>
 <body>
 <a class="skip" href="#text">Skip to message box</a>
+<main id="bootfail" hidden role="alert">
+  <h1>Converune could not start</h1>
+  <p id="bootdetail"></p>
+  <p>Try reloading first. If it keeps happening, sign out and reset this browser's saved Converune data. Your account and messages stay on the server; end-to-end encrypted history is restored from your device's saved keys, so only reset if reloading does not help.</p>
+  <div class="row"><button id="bootretry">Reload</button><button id="bootreset" class="ghost">Reset local data and reload</button></div>
+</main>
+<noscript><p class="nojs">Converune needs JavaScript to run. It has no trackers and loads nothing from other sites.</p></noscript>
 <main id="auth" hidden>
   <a class="back" href="%BASE%/">&larr; Converune home</a>
   <div class="logo"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 10 32 33M52 18 32 33M32 33V56"/><circle cx="32" cy="33" r="7.5"/></svg><h1>Converune</h1></div>
@@ -20,7 +27,7 @@
     <div class="row"><button value="login">Sign in</button><button value="register" class="ghost">Create account</button></div>
     <p id="authErr" role="alert"></p>
     <p class="fine"><button type="button" id="forgot" class="link">Forgot password? Use a recovery code</button></p>
-    <p class="fine">By creating an account you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>. Alpha software. Direct messages are end-to-end encrypted; channel messages are not yet.</p>
+    <p class="fine">By creating an account you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>. Alpha software. Messages, images and files are end-to-end encrypted by default using an unaudited implementation.</p>
   </form>
 </main>
 <div id="app" hidden>
@@ -59,6 +66,7 @@
 <dialog id="dlg" aria-labelledby="dlgTitle"><form method="dialog" id="dlgForm"><h2 id="dlgTitle"></h2><div id="dlgBody"></div><div class="row"><button value="ok" id="dlgOk">OK</button><button value="cancel" id="dlgCancel" class="ghost" formnovalidate>Cancel</button></div></form></dialog>
 <div id="toast" role="status" aria-live="polite"></div>
 <div id="audio" hidden></div>
+<script src="%BASE%/assets/watchdog.js"></script>
 <script type="module" src="%BASE%/assets/app.js"></script>
 </body>
 </html>

@@ -24,6 +24,8 @@ function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); a
 applyPrefs();
 // ---------- icons (inline SVG, drawn for this project; no icon font or third-party files) ----------
 const ICONS = {
+  verified: 'M12 2l2.4 2 3.1-.3 1 3 2.7 1.7-1 3 1 3-2.7 1.7-1 3-3.1-.3L12 22l-2.4-2-3.1.3-1-3L2.8 15.6l1-3-1-3 2.7-1.7 1-3 3.1.3z M8.5 12.2l2.4 2.4 4.6-5',
+  og: 'M4 4h8l8 8-8 8-8-8z M8.5 8.5h.01',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4', micoff: 'M4 4l16 16M9 9v3a3 3 0 0 0 5 2M15 10V6a3 3 0 0 0-5.5-1.7M6 11a6 6 0 0 0 9 5M12 17v4',
   headphones: 'M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2zM20 15a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2z', headphonesoff: 'M4 4l16 16M4 15v-3a8 8 0 0 1 12-6.9M20 12v3a2 2 0 0 1-2 2h-1M7 13H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h1z',
   video: 'M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3', videooff: 'M4 4l16 16M3 7h8M14 8v1M16 11l5-3v8l-3-1.8M14 15v2H3V9',
@@ -36,6 +38,8 @@ const ICONS = {
 function icon(name) { const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'ic'); svg.setAttribute('aria-hidden', 'true'); path.setAttribute('d', ICONS[name]); svg.append(path); return svg; }
 function setIcon(btn, name, label) { btn.replaceChildren(icon(name)); if (label) { btn.title = label; btn.setAttribute('aria-label', label); } }
 
+const BADGES = { verified: 'Verified: confirmed by the Converune team', og: 'OG: one of the first people on Converune' };
+function badgeEls(list) { return (list ?? []).filter((b) => BADGES[b]).map((b) => { const s = el('span', { className: 'badge2 ' + b, title: BADGES[b], role: 'img' }, icon(b)); s.setAttribute('aria-label', BADGES[b]); return s; }); }
 // ---------- state ----------
 const S = {
   token: localStorage.getItem('cc_token'), me: null, config: { iceServers: [] },
@@ -207,13 +211,16 @@ const gidOf = (ch) => ch.dmId ?? ch.cid;
 function e2eeSend(ch, payload, attachmentIds = []) { return ch.cid ? S.e2ee.sendCommunity(ch.cid, ch.id, payload, attachmentIds) : S.e2ee.send(ch.dmId, ch.id, payload, attachmentIds); }
 async function sendEvent(payload) { const msg = await e2eeSend(S.chan, payload); ingest(msg); return msg; }
 
+const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out')), ms))]);
 async function boot() {
-  if (!S.token) { $('#auth').hidden = false; return; }
-  try { [S.me, S.config] = await Promise.all([api('GET', '/me').then((r) => r.user), api('GET', '/config')]); } catch { return; }
+  if (!S.token) { $('#auth').hidden = false; window.__converuneReady = true; return; }
+  try { [S.me, S.config] = await Promise.all([api('GET', '/me').then((r) => r.user), api('GET', '/config')]); }
+  catch (e) { if (S.token) { window.__converuneFail?.('Could not reach the server: ' + (e.message || e)); } return; }
   S.names.set(S.me.id, S.me.username);
-  await initE2ee();
+  await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = true; $('#app').hidden = false;
-  await refresh(); connect();
+  try { await refresh(); connect(); window.__converuneReady = true; }
+  catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
 // ---------- navigation ----------
@@ -309,7 +316,7 @@ function drawMembers() {
     const pres = S.presence.get(m.id)?.status ?? m.status;
     const b = el('button', { className: 'member' + (on(m) ? ' online' : ''), 'data-uid': m.id, title: m.id === S.me.id ? 'You' : 'Message ' + m.username, 'aria-label': m.username + (on(m) ? ', online' : ', offline') + (m.role !== 'member' ? ', ' + m.role : ''), onclick: () => { if (m.id !== S.me.id && !m.bot) startDmWith(m.username); } },
       el('span', { className: 'pav' }, avatar(m.username), el('i', { className: 'pdot' })),
-      el('span', { className: 'mtext' }, el('b', { textContent: m.username }), pres ? el('small', { textContent: pres }) : null),
+      el('span', { className: 'mtext' }, el('b', {}, m.username, ...badgeEls(m.badges)), pres ? el('small', { textContent: pres }) : null),
       m.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : m.role !== 'member' ? el('span', { className: 'rtag ' + m.role, textContent: m.role }) : null);
     b.style.setProperty('--vc', voiceOf(m.username)); return b;
   };
@@ -396,7 +403,7 @@ function msgEl(m, cont) {
   li.style.setProperty('--vc', voiceOf(m.author));
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
-  col.append(el('div', { className: 'head' }, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  col.append(el('div', { className: 'head' }, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.replyTo) col.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
   const body = el('div', { className: 'body' }); body.append(md(m.content)); col.append(body);
   if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id, a.key, a.mime).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
