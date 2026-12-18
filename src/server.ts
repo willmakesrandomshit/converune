@@ -1065,6 +1065,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     try {
       let p = url.pathname;
       if (legacy && (p === legacy || p.startsWith(legacy + '/'))) {
+        const rest = p.slice(legacy.length), target = base + rest + url.search;
+        // people opening the old address in a browser get an explanation; APIs, assets and non-GET requests are redirected
+        if (req.method === 'GET' && !rest.startsWith('/api/') && !rest.startsWith('/assets/') && rest !== '/ws' && (req.headers.accept ?? '').includes('text/html')) {
+          const page = (await readFile(join(publicDir, 'site', 'moved.html'), 'utf8').catch(() => '')).replaceAll('%TARGET%', target.replace(/[&<>"']/g, '')).replaceAll('%BASE%', base);
+          if (page) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SEC }); return void res.end(page); }
+        }
         res.writeHead(req.method === 'GET' || req.method === 'HEAD' ? 301 : 308, { location: base + p.slice(legacy.length) + url.search, 'cache-control': 'no-store' });
         return void res.end();
       }

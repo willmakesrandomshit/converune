@@ -23,6 +23,10 @@ test('legacy /concord prefix redirects to /converune, preserving path and query,
   const app = await createApp({ basePath: '/converune', legacyBasePath: '/concord', rateLimit: false });
   try {
     const o = `http://localhost:${app.port}`;
+    const page = await fetch(`${o}/concord/app?x=1`, { headers: { accept: 'text/html' }, redirect: 'manual' });
+    const html = await page.text();
+    assert.equal(page.status, 200); assert.match(html, /Concord is now Converune/); assert.ok(html.includes('href="/converune/app?x=1"') && !html.includes('%'), 'links to the new address');
+    assert.equal((await fetch(`${o}/concord/assets/app.css`, { redirect: 'manual' })).status, 301);
     const get = await fetch(`${o}/concord/app?x=1`, { redirect: 'manual' });
     assert.equal(get.status, 301); assert.equal(get.headers.get('location'), '/converune/app?x=1');
     const post = await fetch(`${o}/concord/api/login`, { method: 'POST', redirect: 'manual' });
