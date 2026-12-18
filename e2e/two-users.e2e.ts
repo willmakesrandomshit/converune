@@ -87,7 +87,7 @@ try {
   await A.waitForSelector('#staged:has-text("pixel.png")');
   await A.fill('#text', 'a picture'); await A.press('#text', 'Enter');
   await B.locator('#msgs .atts img[src^="blob:"]').waitFor();
-  assert.ok(await B.locator('#msgs .atts img').evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth > 0), 'image actually decoded');
+  await B.waitForFunction(() => { const i = document.querySelector('#msgs .atts img') as HTMLImageElement | null; return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 8000 }).catch(() => assert.fail('image actually decoded'));
 
   // search
   await A.fill('#search', 'welcome'); await A.press('#search', 'Enter');
