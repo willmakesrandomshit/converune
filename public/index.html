@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hearthline</title>
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<main id="auth" hidden>
+  <h1>Hearth<span>line</span></h1>
+  <p class="tag">Your community. Your hearth. No ads, no tracking.</p>
+  <form id="authForm">
+    <label>Username <input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+    <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="10"></label>
+    <div class="row"><button value="login">Sign in</button><button value="register" class="ghost">Create account</button></div>
+    <p id="authErr" role="alert"></p>
+  </form>
+</main>
+<div id="app" hidden>
+  <nav id="communities" aria-label="Communities"></nav>
+  <aside id="channels" aria-label="Channels">
+    <header id="cname"></header>
+    <ul id="clist"></ul>
+    <div class="tools">
+      <button id="newChannel" class="ghost">+ channel</button>
+      <button id="invite" class="ghost">Invite</button>
+      <button id="logout" class="ghost">Sign out</button>
+    </div>
+  </aside>
+  <section id="chat">
+    <header><span id="chtitle"></span><span id="conn" role="status">offline</span></header>
+    <ol id="msgs" aria-live="polite"></ol>
+    <form id="composer"><input id="text" placeholder="Say something…" maxlength="4000" autocomplete="off" aria-label="Message"><button>Send</button></form>
+  </section>
+</div>
+<script type="module" src="/app.js"></script>
+</body>
+</html>

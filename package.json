@@ -1,0 +1,17 @@
+{
+  "name": "hearthline",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Open, self-hostable community chat (working name; trademark not yet cleared).",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/main.ts",
+    "test": "node --test \"test/*.test.ts\""
+  },
+  "dependencies": {
+    "ws": "^8.23.3"
+  }
+}
