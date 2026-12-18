@@ -144,6 +144,18 @@ try {
   await B.click('button[title="Direct messages"]');
   await msg(B, 'private hello').waitFor({ timeout: 8000 }).catch(async (e) => { await A.screenshot({ path: '/tmp/cshots/fail-A.png' }); await B.screenshot({ path: '/tmp/cshots/fail-B.png' }); console.log('B DM view:', await B.locator('#app').innerText(), '\nA view:', await A.locator('#app').innerText()); throw e; });
 
+  // the server only ever sees ciphertext for the DM: fetch the raw API response with B's own token
+  const raw = await B.evaluate(async () => {
+    const base = document.querySelector('meta[name=base]')?.getAttribute('content') ?? '';
+    const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };
+    const dms = (await (await fetch(base + '/api/dms', { headers: h })).json()).dms;
+    return await (await fetch(base + '/api/channels/' + dms[0].channelId + '/messages', { headers: h })).text();
+  });
+  assert.ok(raw.includes('ciphertext') && !raw.includes('private hello'), 'DM API response carries ciphertext, not plaintext');
+  // reply in the encrypted DM from B and read it on A
+  await B.fill('#text', 'encrypted reply'); await B.press('#text', 'Enter');
+  await msg(A, 'encrypted reply').waitFor({ timeout: 8000 });
+
   // settings: theme persists
   await A.click('#settings'); await A.waitForSelector('dialog[open] h2:has-text("Settings")');
   await A.selectOption('dialog[open] select >> nth=0', 'dark');
@@ -160,7 +172,7 @@ try {
     await A.click('#menu'); await A.waitForTimeout(400); await A.screenshot({ path: `${shots}/mobile-drawer.png` });
   }
   assert.equal(errors.length, 0, 'no page errors: ' + errors.join(' | '));
-  console.log('E2E OK: landing, signup+recovery code, invite/join, live chat, XSS-safe, mentions, reply, reaction, image, search, unread, VOICE audio flow, offline resync, report, DM, theme');
+  console.log('E2E OK: landing, signup+recovery code, invite/join, live chat, XSS-safe, mentions, reply, reaction, image, search, unread, VOICE audio flow, offline resync, report, encrypted DM (ciphertext-only on the server), theme');
 } catch (e) { failed = true; console.error('E2E FAILED:', e); }
 await browser.close(); await app.close();
 process.exit(failed ? 1 : 0);

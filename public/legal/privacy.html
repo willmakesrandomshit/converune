@@ -9,8 +9,10 @@
 <li><b>Sessions:</b> a hash of each sign-in token, creation and expiry time, and the browser&rsquo;s User-Agent string (so you can recognise your devices). No IP addresses are written to the database.</li>
 <li><b>Content:</b> messages, reactions, replies, uploaded images, community and channel settings, membership, blocks, reports you file, and moderation audit entries.</li>
 </ul>
-<h2>What is <i>not</i> end-to-end encrypted</h2>
-<p><b>Messages, direct messages and images are not end-to-end encrypted.</b> They are stored unencrypted on the server&rsquo;s disk, and the operator could technically read them. Traffic between your browser and Cloudflare, and from Cloudflare to the server, is protected by TLS in transit, but Cloudflare, which fronts this site, can process that traffic. Do not send anything you would not want an operator or a hosting provider to be able to see.</p>
+<h2>What is and is not end-to-end encrypted</h2>
+<p><b>Direct messages and group chats (text only) are end-to-end encrypted</b> using MLS (RFC 9420) through an <b>unaudited</b> open-source library (<code>ts-mls</code>). Your browser holds the keys; the server stores only ciphertext and cannot read the text. The server and anyone who can see its data still see who is in a conversation, when messages are sent, and their approximate size. Keys live in your browser&rsquo;s storage: clearing it, or signing in on another device, means you cannot read earlier direct messages there. Compare the safety code in the People dialog to check nobody has been swapped into a conversation.</p>
+<p><b>Community channel messages and images are not end-to-end encrypted.</b> They are stored unencrypted on the server&rsquo;s disk, and the operator could technically read them. Treat channels as semi-public. If you report an encrypted message, your browser sends the operator the text you choose to include; the operator cannot verify it.</p>
+
 <h2>Who can see what</h2>
 <ul><li>Community messages: members of that community, its admins, and the operator.</li>
 <li>Direct messages and group chats: the participants and the operator.</li>

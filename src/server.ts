@@ -124,7 +124,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const au = one<{ username: string; is_bot: number }>('SELECT username, is_bot FROM users WHERE id = ?', m.author_id);
     return {
       id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot,
-      content: m.deleted ? '' : m.content, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
+      content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
       reactions: m.deleted ? [] : reactions,
       attachments: m.deleted ? [] : all('SELECT id, name, mime, size FROM attachments WHERE message_id = ?', m.id),
@@ -146,7 +146,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function dmShape(c: any, uid: string) {
     const ch = one<{ id: string }>('SELECT id FROM channels WHERE community_id = ?', c.id)!;
     const cs = channelsOf(c.id, uid)[0];
-    return { id: c.id, kind: c.kind, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
+    const row = one<any>('SELECT owner_id, e2ee, mls_ready FROM communities WHERE id = ?', c.id);
+    return { id: c.id, kind: c.kind, e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
   const me = (u: any) => ({ id: u.id, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot });
@@ -161,11 +162,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE uploader_id = ?', uid)) rmFile(a.id);
     run('DELETE FROM attachments WHERE uploader_id = ?', uid);
     for (const m of all<any>('SELECT id, channel_id FROM messages WHERE author_id = ? AND deleted = 0', uid)) {
-      run("UPDATE messages SET deleted = 1, content = '', rev = ? WHERE id = ?", nextRev(), m.id);
+      run("UPDATE messages SET deleted = 1, content = '', ciphertext = CASE WHEN ciphertext IS NULL THEN NULL ELSE X'' END, rev = ? WHERE id = ?", nextRev(), m.id);
       const ch = one<{ community_id: string }>('SELECT community_id FROM channels WHERE id = ?', m.channel_id);
       if (ch) broadcast(ch.community_id, { type: 'message.delete', message: msgById(m.id) });
     }
     run('DELETE FROM reactions WHERE user_id = ?', uid);
+    run('DELETE FROM devices WHERE user_id = ?', uid); // cascades to key packages and pending welcomes
     for (const c of sockets) if (c.userId === uid) voiceLeave(c);
     run('DELETE FROM sessions WHERE user_id = ?', uid);
     run('DELETE FROM members WHERE user_id = ?', uid);
@@ -192,6 +194,23 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const other = one<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', ch.community_id, user.id);
       if (other && blocked(user.id, other.user_id)) throw new HttpError(403, 'cannot message this user');
     }
+    const comm = one<{ kind: string; e2ee: number; mls_ready: number }>('SELECT kind, e2ee, mls_ready FROM communities WHERE id = ?', ch.community_id)!;
+    if (comm.kind !== 'community') {
+      // Direct messages and group chats are end-to-end encrypted: the server stores and relays opaque ciphertext only.
+      if (!comm.e2ee) throw new HttpError(400, 'this conversation predates end-to-end encryption and is read-only');
+      if (!comm.mls_ready) throw new HttpError(409, 'encryption is still being set up for this conversation');
+      const ct = typeof b.ciphertext === 'string' ? b.ciphertext : '';
+      if (!ct || ct.length > 140_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(ct)) throw new HttpError(400, 'invalid ciphertext');
+      if (b.content || b.replyTo || (Array.isArray(b.attachmentIds) && b.attachmentIds.length)) throw new HttpError(400, 'encrypted conversations carry their content inside the ciphertext');
+      const nonce = typeof b.nonce === 'string' ? b.nonce.slice(0, 64) : null;
+      if (nonce) { const dup = one<any>('SELECT * FROM messages WHERE author_id = ? AND nonce = ?', user.id, nonce); if (dup) return [200, msgOut(dup)] as const; }
+      const id = randomUUID();
+      run("INSERT INTO messages (id, channel_id, author_id, content, ciphertext, nonce, created_at, rev) VALUES (?,?,?,'',?,?,?,?)", id, ch.id, user.id, Buffer.from(ct, 'base64'), nonce, now(), nextRev());
+      const msg = msgById(id);
+      broadcast(ch.community_id, { type: 'message.create', message: msg });
+      return [201, msg] as const;
+    }
+    if (b.ciphertext !== undefined) throw new HttpError(400, 'ciphertext is only accepted in end-to-end encrypted conversations');
     const attIds: string[] = Array.isArray(b.attachmentIds) ? b.attachmentIds.slice(0, 4).map(String) : [];
     const content = typeof b.content === 'string' ? b.content.trim() : '';
     if ((!content && !attIds.length) || content.length > 4000) throw new HttpError(400, 'invalid content');
@@ -667,19 +686,88 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (ids.some((i) => blocked(user.id, i))) throw new HttpError(403, 'cannot message this user');
       const kind = ids.length === 1 ? 'dm' : 'group';
       if (kind === 'dm') {
-        const ex = one<any>(`SELECT c.id, c.kind FROM communities c WHERE c.kind = 'dm'
+        const ex = one<any>(`SELECT c.id, c.kind FROM communities c WHERE c.kind = 'dm' AND c.e2ee = 1
           AND EXISTS (SELECT 1 FROM members WHERE community_id = c.id AND user_id = ?) AND EXISTS (SELECT 1 FROM members WHERE community_id = c.id AND user_id = ?)`, user.id, ids[0]);
         if (ex) return [200, dmShape(ex, user.id)];
       }
       const cid = randomUUID(), t = now();
       tx(() => {
-        run('INSERT INTO communities (id, name, owner_id, created_at, kind) VALUES (?,?,?,?,?)', cid, kind, user.id, t, kind);
+        run('INSERT INTO communities (id, name, owner_id, created_at, kind, e2ee) VALUES (?,?,?,?,?,1)', cid, kind, user.id, t, kind);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', cid, user.id, kind === 'group' ? 'owner' : 'member', t);
         for (const i of ids) run("INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,'member',?)", cid, i, t);
         run("INSERT INTO channels (id, community_id, name, created_at, kind) VALUES (?,?,?,?,'text')", randomUUID(), cid, 'chat', t);
       });
       for (const i of ids) notifyUser(i, { type: 'dm.create', dm: dmShape({ id: cid, kind }, i) });
       return [201, dmShape({ id: cid, kind }, user.id)];
+    }
+
+    // ---- end-to-end encryption delivery service (opaque blobs only) ----
+    if (method === 'PUT' && m(`/e2ee/devices/${ID}/keypackages`)) {
+      lim(`kp:${user.id}`, 30, 3600_000);
+      const dev = one<any>('SELECT * FROM devices WHERE id = ?', r![1]);
+      if (dev && dev.user_id !== user.id) throw new HttpError(403, 'not your device');
+      const list = (await jbody(req)).keyPackages;
+      if (!Array.isArray(list) || !list.length || list.length > 50 || list.some((x: unknown) => typeof x !== 'string' || x.length > 30_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(x))) throw new HttpError(400, 'invalid key packages');
+      if (!dev) {
+        if (one<{ n: number }>('SELECT COUNT(*) AS n FROM devices WHERE user_id = ?', user.id)!.n >= 10) throw new HttpError(409, 'too many devices');
+        run('INSERT INTO devices (id, user_id, created_at) VALUES (?,?,?)', r![1], user.id, now());
+      }
+      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', r![1])!.n + list.length > 200) throw new HttpError(409, 'enough key packages already stored');
+      tx(() => { for (const x of list) run('INSERT INTO key_packages (device_id, user_id, data) VALUES (?,?,?)', r![1], user.id, Buffer.from(x, 'base64')); });
+      return [200, { ok: true }];
+    }
+    if (method === 'GET' && m(`/e2ee/devices/${ID}/keypackages`)) {
+      const dev = one<any>('SELECT * FROM devices WHERE id = ?', r![1]);
+      if (dev && dev.user_id !== user.id) throw new HttpError(403, 'not your device');
+      return [200, { registered: !!dev, unused: dev ? one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', dev.id)!.n : 0 }];
+    }
+    if (method === 'GET' && m('/e2ee/users/([A-Za-z0-9_]{3,32})/keypackages')) {
+      lim(`kpfetch:${user.id}`, 40, 3600_000);
+      const tu = one<any>('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
+      if (!tu || blocked(user.id, tu.id)) throw new HttpError(404, 'user not found');
+      const packages: { deviceId: string; keyPackage: string }[] = [];
+      tx(() => {
+        for (const d of all<{ id: string }>('SELECT id FROM devices WHERE user_id = ?', tu.id)) {
+          const kp = one<{ id: number; data: Uint8Array }>('SELECT id, data FROM key_packages WHERE device_id = ? AND used = 0 ORDER BY id LIMIT 1', d.id);
+          if (!kp) continue;
+          run('UPDATE key_packages SET used = 1 WHERE id = ?', kp.id);
+          packages.push({ deviceId: d.id, keyPackage: Buffer.from(kp.data).toString('base64') });
+        }
+      });
+      return [200, { userId: tu.id, packages }];
+    }
+    if (method === 'POST' && m(`/dms/${ID}/mls`)) {
+      const c = one<any>("SELECT * FROM communities WHERE id = ? AND kind != 'community'", r![1]);
+      if (!c || !one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ?', c.id, user.id)) throw new HttpError(404, 'not found');
+      if (!c.e2ee || c.owner_id !== user.id) throw new HttpError(403, 'only the creator can set up encryption');
+      if (c.mls_ready) throw new HttpError(409, 'encryption is already set up');
+      const b = await jbody(req);
+      if (typeof b.welcome !== 'string' || b.welcome.length > 400_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.welcome) || !Array.isArray(b.devices) || !b.devices.length || b.devices.length > 100) throw new HttpError(400, 'invalid welcome');
+      const covered = new Set<string>();
+      const devs = [...new Set<string>(b.devices.map(String))].map((id) => {
+        const d = one<any>('SELECT * FROM devices WHERE id = ?', id);
+        if (!d || d.user_id === user.id || !one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ?', c.id, d.user_id)) throw new HttpError(400, 'welcome addresses a device that is not a member');
+        covered.add(d.user_id); return d.id as string;
+      });
+      for (const mm of all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', c.id, user.id)) if (!covered.has(mm.user_id)) throw new HttpError(400, 'every member needs at least one device in the group');
+      const data = Buffer.from(b.welcome, 'base64');
+      tx(() => { for (const d of devs) run('INSERT INTO welcomes (community_id, device_id, data, created_at) VALUES (?,?,?,?)', c.id, d, data, now()); run('UPDATE communities SET mls_ready = 1 WHERE id = ?', c.id); });
+      for (const uid of covered) notifyUser(uid, { type: 'dm.create', dm: dmShape(c, uid) });
+      return [200, { ok: true }];
+    }
+    if (method === 'GET' && path === '/e2ee/welcomes') {
+      const did = url.searchParams.get('deviceId') ?? '';
+      const dev = one<any>('SELECT * FROM devices WHERE id = ?', did);
+      if (!dev || dev.user_id !== user.id) throw new HttpError(404, 'unknown device');
+      return [200, { welcomes: all<any>('SELECT id, community_id, data FROM welcomes WHERE device_id = ? ORDER BY id LIMIT 50', did).map((w) => ({
+        id: w.id, communityId: w.community_id, welcome: Buffer.from(w.data).toString('base64'),
+        members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ?', w.community_id) })) }];
+    }
+    if (method === 'DELETE' && m('/e2ee/welcomes/(\\d+)')) {
+      const w = one<any>('SELECT w.id, d.user_id FROM welcomes w JOIN devices d ON d.id = w.device_id WHERE w.id = ?', Number(r![1]));
+      if (!w || w.user_id !== user.id) throw new HttpError(404, 'not found');
+      run('DELETE FROM welcomes WHERE id = ?', w.id);
+      return [200, { ok: true }];
     }
 
     // ---- messages ----
@@ -707,6 +795,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && m(`/channels/${ID}/attachments`)) {
       const ch = channelFor(r![1], user.id);
       if (ch.kind === 'voice') throw new HttpError(400, 'cannot upload to a voice channel');
+      if (commKind(ch.community_id) !== 'community') throw new HttpError(400, 'images in encrypted conversations are not supported yet');
       lim(`up:${user.id}`, 20, 60_000);
       const buf = await readBody(req, MAX_UPLOAD);
       const mime = sniffImage(buf);
@@ -733,6 +822,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ch = channelFor(msg.channel_id, user.id);
       if (msg.deleted) throw new HttpError(404, 'not found');
       if (method === 'PATCH') {
+        if (msg.ciphertext != null) throw new HttpError(400, 'edit encrypted messages by sending an encrypted edit');
         if (msg.author_id !== user.id) throw new HttpError(403, 'only the author can edit');
         const content = str((await jbody(req)).content, 1, 4000, 'content');
         run('UPDATE messages SET content = ?, edited_at = ?, rev = ? WHERE id = ?', content, now(), nextRev(), msg.id);
@@ -745,7 +835,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE message_id = ?', msg.id)) rmFile(a.id);
         run('DELETE FROM attachments WHERE message_id = ?', msg.id);
         run('DELETE FROM reactions WHERE message_id = ?', msg.id);
-        run("UPDATE messages SET deleted = 1, content = '', rev = ? WHERE id = ?", nextRev(), msg.id);
+        run("UPDATE messages SET deleted = 1, content = '', ciphertext = CASE WHEN ciphertext IS NULL THEN NULL ELSE X'' END, rev = ? WHERE id = ?", nextRev(), msg.id);
       }
       const out = msgById(msg.id);
       broadcast(ch.community_id, { type: method === 'PATCH' ? 'message.update' : 'message.delete', message: out });
@@ -755,6 +845,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const msg = one<any>('SELECT * FROM messages WHERE id = ?', r![1]);
       if (!msg || msg.deleted) throw new HttpError(404, 'not found');
       const ch = channelFor(msg.channel_id, user.id);
+      if (msg.ciphertext != null) throw new HttpError(400, 'react to encrypted messages with an encrypted reaction');
       lim(`react:${user.id}`, 60, 60_000);
       let emoji: string; try { emoji = decodeURIComponent(r![2]); } catch { throw new HttpError(400, 'invalid emoji'); }
       if (!/^[^\s\p{C}]{1,16}$/u.test(emoji) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(emoji)) throw new HttpError(400, 'invalid emoji');
@@ -773,9 +864,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ch = channelFor(msg.channel_id, user.id);
       lim(`report:${user.id}`, 20, 3600_000);
       if (msg.author_id === user.id) throw new HttpError(400, 'you cannot report your own message');
-      const reason = str((await jbody(req)).reason, 3, 500, 'reason');
+      const rb = await jbody(req);
+      const reason = str(rb.reason, 3, 500, 'reason');
       const id = randomUUID();
-      try { run('INSERT INTO reports (id, reporter_id, message_id, community_id, author_id, snapshot, reason, created_at) VALUES (?,?,?,?,?,?,?,?)', id, user.id, msg.id, ch.community_id, msg.author_id, msg.content, reason, now()); }
+      // Encrypted messages cannot be read by the server: the snapshot is whatever the reporter's client chose to disclose.
+      const snapshot = msg.ciphertext != null ? '[unverified, supplied by the reporter] ' + str(rb.snapshot, 1, 4000, 'snapshot') : msg.content;
+      try { run('INSERT INTO reports (id, reporter_id, message_id, community_id, author_id, snapshot, reason, created_at) VALUES (?,?,?,?,?,?,?,?)', id, user.id, msg.id, ch.community_id, msg.author_id, snapshot, reason, now()); }
       catch { throw new HttpError(409, 'you already reported this message'); }
       return [201, { id }];
     }
@@ -789,7 +883,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         const msg = one<any>('SELECT * FROM messages WHERE id = ?', rep.message_id);
         if (msg && !msg.deleted) {
           run('DELETE FROM attachments WHERE message_id = ?', msg.id);
-          run("UPDATE messages SET deleted = 1, content = '', rev = ? WHERE id = ?", nextRev(), msg.id);
+          run("UPDATE messages SET deleted = 1, content = '', ciphertext = CASE WHEN ciphertext IS NULL THEN NULL ELSE X'' END, rev = ? WHERE id = ?", nextRev(), msg.id);
           broadcast(rep.community_id, { type: 'message.delete', message: msgById(msg.id) });
         }
       }

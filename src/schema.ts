@@ -87,10 +87,20 @@ const COLUMNS: [string, string, string][] = [
   ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'suspended', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'deleted_at', 'INTEGER'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
+  ['communities', 'e2ee', 'INTEGER NOT NULL DEFAULT 0'], ['communities', 'mls_ready', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'ciphertext', 'BLOB'],
 ];
+
+// End-to-end encryption delivery service: the server stores only opaque blobs (key packages, welcomes, ciphertext).
+const E2EE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS key_packages (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, user_id TEXT NOT NULL, data BLOB NOT NULL, used INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS kp_dev ON key_packages(device_id, used);
+CREATE TABLE IF NOT EXISTS welcomes (id INTEGER PRIMARY KEY AUTOINCREMENT, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, data BLOB NOT NULL, created_at INTEGER NOT NULL);
+`;
 
 export function initDb(db: DatabaseSync) {
   db.exec(SCHEMA);
+  db.exec(E2EE_SCHEMA);
   for (const [t, c, def] of COLUMNS) {
     if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }

@@ -28,7 +28,7 @@ const S = {
   token: localStorage.getItem('cc_token'), me: null, config: { iceServers: [] },
   communities: [], dms: [], mode: 'community', cur: null, chan: null,
   msgs: new Map(), maxRev: 0, minSeq: Infinity, hasOlder: false, pending: new Map(), staged: [], replyTo: null,
-  names: new Map(), presence: new Map(), ws: null, retry: 0,
+  names: new Map(), presence: new Map(), ws: null, retry: 0, raw: new Map(), e2ee: null, e2eeError: null, settingUp: new Set(),
 };
 const isAdminRole = (r) => r === 'owner' || r === 'admin';
 
@@ -136,10 +136,56 @@ $('#forgot').onclick = async () => {
   try { const d = await api('POST', '/recover', v); S.token = d.token; localStorage.setItem('cc_token', d.token); await showRecovery(d.recoveryCode); boot(); } catch (e) { $('#authErr').textContent = e.message; }
 };
 
+// ---------- end-to-end encrypted DMs (MLS; see docs/adr/0003-e2ee.md) ----------
+function idbStore(name) {
+  const open = new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const tx = async (mode, fn) => { const db = await open; return new Promise((res, rej) => { const t = db.transaction('kv', mode); const out = fn(t.objectStore('kv')); t.oncomplete = () => res(out.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
+  return { get: (k) => tx('readonly', (st) => st.get(k)), set: (k, v) => tx('readwrite', (st) => st.put(v, k)), del: (k) => tx('readwrite', (st) => st.delete(k)) };
+}
+async function initE2ee() {
+  try {
+    const { E2EE } = await import(BASE + '/assets/e2ee.js');
+    S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store: idbStore('concord-e2ee-' + S.me.id), userId: S.me.id });
+    await S.e2ee.init();
+  } catch (e) { S.e2ee = null; S.e2eeError = e.message; console.warn('end-to-end encryption unavailable', e); }
+}
+async function syncE2ee() {
+  if (!S.e2ee) return;
+  try { await S.e2ee.syncWelcomes(); } catch (e) { toast(e.message); }
+  for (const d of S.dms) {
+    if (!d.e2ee || !d.owner || d.ready || S.settingUp.has(d.id)) continue;
+    S.settingUp.add(d.id);
+    try { await S.e2ee.setupGroup(d); d.ready = true; } catch (e) { toast(e.message); } finally { S.settingUp.delete(d.id); }
+  }
+}
+async function composerState(ch) {
+  const enc = !!ch.e2ee;
+  $('#attach').hidden = enc; $('#text').placeholder = enc ? 'Message (end-to-end encrypted)' : 'Message (Markdown supported)';
+  let ok = true, why = '';
+  if (enc) {
+    if (!S.e2ee) { ok = false; why = 'Encryption is unavailable in this browser: ' + (S.e2eeError ?? 'unknown error'); }
+    else if (!ch.ready) { ok = false; why = ch.owner ? 'Setting up encryption…' : 'Waiting for the other person to finish setting up encryption…'; }
+    else if (!(await S.e2ee.hasGroup(ch.dmId))) { ok = false; why = "This conversation can't be read on this device."; }
+  }
+  $('#text').disabled = !ok; $('#send').disabled = !ok; if (!ok) $('#text').placeholder = why;
+}
+let rebuildGen = 0, rebuildQueued = false;
+function scheduleRebuild() { if (rebuildQueued) return; rebuildQueued = true; queueMicrotask(() => { rebuildQueued = false; rebuild(); }); }
+async function rebuild() {
+  const ch = S.chan; if (!ch?.e2ee || !S.e2ee) return;
+  const gen = ++rebuildGen;
+  if (!(await S.e2ee.hasGroup(ch.dmId))) { S.msgs.clear(); render(); return; }
+  const view = await S.e2ee.view(ch.dmId, [...S.raw.values()]);
+  if (gen !== rebuildGen || S.chan?.id !== ch.id) return;
+  S.msgs = new Map(view.map((m) => [m.id, m])); render();
+}
+async function sendEvent(payload) { const msg = await S.e2ee.send(S.chan.dmId, S.chan.id, payload); ingest(msg); return msg; }
+
 async function boot() {
   if (!S.token) { $('#auth').hidden = false; return; }
   try { [S.me, S.config] = await Promise.all([api('GET', '/me').then((r) => r.user), api('GET', '/config')]); } catch { return; }
   S.names.set(S.me.id, S.me.username);
+  await initE2ee();
   $('#auth').hidden = true; $('#app').hidden = false;
   await refresh(); connect();
 }
@@ -149,6 +195,8 @@ const num = (n) => (n > 99 ? '99+' : String(n));
 async function refresh() {
   const [c, d] = await Promise.all([api('GET', '/communities'), api('GET', '/dms')]);
   S.communities = c.communities; S.dms = d.dms;
+  await syncE2ee();
+  if (S.chan?.e2ee) { const cur = S.dms.find((x) => x.id === S.chan.dmId); if (cur) { Object.assign(S.chan, { ready: cur.ready, owner: cur.owner }); composerState(S.chan); rebuild(); } }
   if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
   drawNav(); drawSidebar(); updateTitle();
   if (!S.chan) {
@@ -178,7 +226,7 @@ function drawSidebar() {
   $('#manage').hidden = dm || !S.cur; $('#people').hidden = !S.cur && !(dm && S.chan);
   if (dm) {
     $('#cname').textContent = 'Direct messages';
-    for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
+    for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
     $('#cname').textContent = S.cur.name;
     for (const ch of S.cur.channels) {
@@ -204,32 +252,36 @@ async function pick(id) {
   const first = S.cur.channels.find((c) => c.kind === 'text');
   if (first) open(first); else clearChat('No text channels');
 }
-function openDm(d) { S.cur = null; S.mode = 'dm'; open({ id: d.channelId, name: dmName(d), kind: 'text' }, (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
+function openDm(d) { S.cur = null; S.mode = 'dm'; open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
 function clearChat(t) { S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); render(); $('#older').hidden = true; }
 
 // ---------- messages ----------
 const cacheKey = (id) => 'cc_cache_' + id;
 function cacheSave() {
-  if (!S.chan) return;
+  if (!S.chan || S.chan.e2ee) return; // decrypted text is never written to localStorage
   try { localStorage.setItem(cacheKey(S.chan.id), JSON.stringify([...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-50))); } catch { /* quota */ }
 }
 async function open(ch, title, dmId) {
-  S.chan = { ...ch, dmId }; S.msgs.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
+  S.chan = { ...ch, dmId }; S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
   $('#chtitle').textContent = title ?? '# ' + ch.name;
   $('#composer').hidden = ch.kind === 'voice';
+  composerState(S.chan);
   $('#chat').classList.remove('open'); $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false');
   drawSidebar();
-  try { for (const m of JSON.parse(localStorage.getItem(cacheKey(ch.id)) || '[]')) ingest(m); render(); } catch { /* no cache */ }
+  if (!ch.e2ee) try { for (const m of JSON.parse(localStorage.getItem(cacheKey(ch.id)) || '[]')) ingest(m); render(); } catch { /* no cache */ }
   try {
     const { messages } = await api('GET', `/channels/${ch.id}/messages`);
     if (S.chan?.id !== ch.id) return;
-    S.msgs.clear(); S.maxRev = 0; S.minSeq = Infinity;
-    messages.forEach(ingest); S.hasOlder = messages.length >= 50; render(); markRead();
+    S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity;
+    messages.forEach(ingest); S.hasOlder = messages.length >= 50;
+    if (ch.e2ee) await rebuild(); else render();
+    markRead();
   } catch (e) { if (!e.status) toast('Offline: showing cached messages'); else toast(e.message); }
   $('#older').hidden = !S.hasOlder;
 }
 function ingest(m) {
   if (m.channelId !== S.chan?.id) return;
+  if (S.chan.e2ee) { const o = S.raw.get(m.id); if (!o || m.rev >= o.rev) S.raw.set(m.id, m); S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq); scheduleRebuild(); return; }
   const old = S.msgs.get(m.id);
   if (!old || m.rev >= old.rev) S.msgs.set(m.id, m);
   S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq);
@@ -285,7 +337,7 @@ function markRead() {
   if (list) { list.unread = 0; list.mentions = 0; drawNav(); drawSidebar(); updateTitle(); }
   clearTimeout(readTimer); readTimer = setTimeout(() => api('POST', `/channels/${ch.id}/read`, {}).catch(() => {}), 400);
 }
-async function react(m, emoji, add) { try { await api(add ? 'PUT' : 'DELETE', `/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`); } catch (e) { toast(e.message); } }
+async function react(m, emoji, add) { try { if (S.chan?.e2ee) await sendEvent({ t: 'react', target: m.id, emoji, on: add }); else await api(add ? 'PUT' : 'DELETE', `/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`); } catch (e) { toast(e.message); } }
 const EMOJI = ['👍', '❤️', '😂', '🎉', '🔥', '👀', '🙏', '😮'];
 async function messageActions(m) {
   const mine = m.authorId === S.me.id, canMod = S.mode === 'community' && isAdminRole(S.cur?.role);
@@ -294,9 +346,9 @@ async function messageActions(m) {
     el('div', { className: 'row' },
       btn('Reply', () => { closeDlg(); setReply(m); }),
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
-      mine && !m.bot ? btn('Edit', async () => { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) api('PATCH', `/messages/${m.id}`, v).catch((e) => toast(e.message)); }) : null,
+      mine && !m.bot ? btn('Edit', async () => { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) (S.chan?.e2ee ? sendEvent({ t: 'edit', target: m.id, text: v.content }) : api('PATCH', `/messages/${m.id}`, v)).catch((e) => toast(e.message)); }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
-      !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
+      !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
   await ask('Message', [], { content: box });
 }
 function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: m.content.slice(0, 80) }; $('#replytext').textContent = `Replying to ${m.author}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
@@ -313,11 +365,16 @@ $('#composer').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const content = $('#text').value.trim();
   if ((!content && !S.staged.length) || !S.chan) return;
-  const p = { nonce: crypto.randomUUID(), content, replyTo: S.replyTo?.id, attachmentIds: S.staged.map((s) => s.id), status: 'pending', chan: S.chan.id };
+  const p = { nonce: crypto.randomUUID(), content, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId };
   S.pending.set(p.nonce, p); $('#text').value = ''; clearReply(); S.staged = []; drawStaged(); render();
   await trySend(p);
 });
 async function trySend(p) {
+  if (p.e2ee) {
+    try { const m = await S.e2ee.send(p.dmId, p.chan, { t: 'm', text: p.content, reply: p.reply }); S.pending.delete(p.nonce); if (S.chan?.id === p.chan) ingest(m); render(); }
+    catch (e) { p.status = 'failed'; p.error = e.message; render(); }
+    return;
+  }
   for (let i = 0; i < 5; i++) {
     try { // safe to retry: the server dedupes by nonce
       const m = await api('POST', `/channels/${p.chan}/messages`, { content: p.content, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
@@ -332,6 +389,11 @@ async function trySend(p) {
 $('#searchForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const q = $('#search').value.trim(), id = S.cur?.id ?? S.chan?.dmId; if (q.length < 2 || !id) return;
+  if (S.chan?.e2ee) { // the server cannot read encrypted chats, so search runs on this device only
+    const hits = [...S.msgs.values()].filter((m) => !m.deleted && !m.lost && m.content.toLowerCase().includes(q.toLowerCase()));
+    await ask(`Results for “${q}”`, [], { content: el('div', {}, el('p', { className: 'fine', textContent: 'Encrypted chats are searched on this device only, across the messages it has loaded.' }), hits.length ? null : el('p', { textContent: 'Nothing found.' }), ...hits.map((r) => item(el('span', {}, el('b', { textContent: r.author + ': ' }), r.content.slice(0, 160)))))});
+    return;
+  }
   try {
     const { results } = await api('GET', `/communities/${id}/search?q=${encodeURIComponent(q)}`);
     const box = el('div', {}, results.length ? null : el('p', { textContent: 'Nothing found.' }), ...results.map((r) => item(el('span', {}, el('b', { textContent: `${r.author} in #${r.channelName ?? 'chat'}: ` }), r.content.slice(0, 160)), btn('Open', () => { closeDlg(); const ch = S.cur?.channels.find((c) => c.id === r.channelId); if (ch) open(ch); }))));
@@ -367,7 +429,8 @@ async function startDmWith(username) { try { const d = await api('POST', '/dms',
 $('#people').onclick = async () => {
   const id = S.cur?.id ?? S.chan?.dmId; if (!id) return;
   const canMod = S.mode === 'community' && isAdminRole(S.cur?.role), isOwner = S.cur?.role === 'owner';
-  const box = el('div');
+  const box = el('div'), verBox = el('div');
+  if (S.mode === 'dm' && S.chan?.e2ee && S.e2ee) S.e2ee.fingerprint(S.chan.dmId).then((fp) => verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Everyone in this conversation should see the same code. Compare it in person or over a call you trust; if it differs, someone is not who they appear to be.' }), el('code', { className: 'blk', textContent: fp }))).catch(() => verBox.append(el('p', { className: 'fine', textContent: 'No encryption code is available on this device.' })));
   async function fill() {
     const members = await fetchMembers(id);
     box.replaceChildren(el('p', { className: 'fine', textContent: `${members.filter((m) => m.online).length} of ${members.length} online` }), ...members.map((m) => {
@@ -381,7 +444,7 @@ $('#people').onclick = async () => {
         isOwner && !mine && m.role !== 'owner' && !m.bot ? btn(m.role === 'admin' ? 'Make member' : 'Make admin', async () => { await api('POST', `/communities/${id}/members/${m.id}/role`, { role: m.role === 'admin' ? 'member' : 'admin' }).catch((e) => toast(e.message)); fill(); }) : null);
     }));
   }
-  await ask('People', [], { content: box, onOpen: fill });
+  await ask('People', [], { content: el('div', {}, verBox, box), onOpen: fill });
 };
 $('#manage').onclick = async () => {
   const c = S.cur; if (!c) return;
@@ -441,7 +504,7 @@ $('#settings').onclick = async () => {
         btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
         user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
           : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
-      el('div', { className: 'row' }, btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('concord-export.json', await r.text()); else toast('Export failed'); }),
+      el('div', { className: 'row' }, btn('Erase encrypted data on this device', async () => { closeDlg(); const v = await ask('Erase encrypted data', [], { ok: 'Erase', content: el('p', { textContent: 'This removes the keys and decrypted messages stored in this browser. You will not be able to read your existing direct messages on this device again.' }) }); if (v) { indexedDB.deleteDatabase('concord-e2ee-' + S.me.id); toast('Erased. Reloading…'); setTimeout(() => location.reload(), 800); } }, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('concord-export.json', await r.text()); else toast('Export failed'); }),
         btn('Delete account', async () => { closeDlg(); const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) api('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
       section('Signed-in devices'),
       ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
@@ -461,7 +524,7 @@ $('#settings').onclick = async () => {
         }),
         btn('Suspend / unsuspend user', async () => { closeDlg(); const v = await ask('Suspend or unsuspend', [{ name: 'u', label: 'Username', max: 32 }, { name: 'act', label: 'Action', type: 'select', options: [['suspend', 'Suspend (signs them out everywhere)'], ['unsuspend', 'Unsuspend']] }], { ok: 'Apply' }); if (v) api('POST', `/admin/users/${encodeURIComponent(v.u)}/suspend`, { suspended: v.act === 'suspend' }).then(() => toast('Done'), (e) => toast(e.message)); }))] : []),
       section('About'),
-      el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Messages are not end-to-end encrypted.'),
+      el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Direct messages are end-to-end encrypted (unaudited library); channel messages are not.'),
       el('div', { className: 'row' }, btn('Sign out', () => { api('POST', '/logout').finally(signedOut); }, '')));
   }
   await ask('Settings', [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
@@ -485,7 +548,7 @@ function onIncoming(m) {
   list.unread += 1; if (mention) list.mentions += 1;
   drawNav(); drawSidebar(); updateTitle();
   if (isMuted(m.channelId) || prefs.notify === 'none' || inQuietHours() || (prefs.notify === 'mentions' && !mention && !isDm)) return;
-  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.content.slice(0, 140), tag: m.channelId, silent: true });
+  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? 'New encrypted message' : m.content.slice(0, 140), tag: m.channelId, silent: true });
 }
 
 // ---------- realtime ----------

@@ -27,11 +27,11 @@ Accounts (scrypt, sessions with device list and revoke, TOTP 2FA, recovery codes
 - Single node, single SQLite file on a personal Mac: no failover, no off-site backups.
 
 ## Not built
-E2EE, video/screen share, TURN, native apps, push/email, threads/forums/polls/events, custom emoji, passkeys, federation, importers, SDKs/OAuth, Postgres, scheduled messages, appeals workflow, independent security audit.
+E2EE for channels and images, video/screen share, TURN, native apps, push/email, threads/forums/polls/events, custom emoji, passkeys, federation, importers, SDKs/OAuth, Postgres, scheduled messages, appeals workflow, independent security audit.
 
 ## Decisions / risks needing the owner
 - **Licence:** AGPL-3.0 added provisionally (ADR 0002). Owner to confirm.
-- **E2EE:** designed (ADR 0003, MLS) and feasibility-spiked, **not implemented**. The live app is not end-to-end encrypted.
+- **E2EE:** implemented for DMs and group chats only (ADR 0003, MLS via unaudited `ts-mls`): tested with a real MLS client against the server, a SQLite byte-scan showing no plaintext, tampering and non-member cases, and two real Chromium browsers. Not built: encrypted channels, images, adding devices/members later, key backup. No independent audit. Existing plaintext DMs from before this change are read-only/unsupported.
 - **Name:** "Concord" is uncleared and collides with existing products (docs/RESEARCH.md). No logo beyond a placeholder SVG mark.
 - **Hosting:** open public signups on a home machine means the owner is the de-facto operator/moderator (illegal-content reports, takedowns, abuse). Legal pages name no contact other than the GitHub repo. Consider `REGISTRATION=closed` or an invite-only phase if that is too much.
 - The earlier static page at `/concord` in the Next.js release directory is now shadowed by the tunnel rule and can be removed.
