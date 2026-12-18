@@ -1,0 +1,68 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/server.ts';
+import { defaultDbPath } from '../src/lib.ts';
+import { call, PW } from './helpers.ts';
+
+test('defaultDbPath uses converune.db, but keeps an existing concord.db so upgrades never lose data', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-'));
+  try {
+    assert.equal(defaultDbPath(dir), join(dir, 'converune.db'));
+    writeFileSync(join(dir, 'concord.db'), '');
+    assert.equal(defaultDbPath(dir), join(dir, 'concord.db'));
+    writeFileSync(join(dir, 'converune.db'), '');
+    assert.equal(defaultDbPath(dir), join(dir, 'converune.db'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('legacy /concord prefix redirects to /converune, preserving path and query, without following', async () => {
+  const app = await createApp({ basePath: '/converune', legacyBasePath: '/concord', rateLimit: false });
+  try {
+    const o = `http://localhost:${app.port}`;
+    const get = await fetch(`${o}/concord/app?x=1`, { redirect: 'manual' });
+    assert.equal(get.status, 301); assert.equal(get.headers.get('location'), '/converune/app?x=1');
+    const post = await fetch(`${o}/concord/api/login`, { method: 'POST', redirect: 'manual' });
+    assert.equal(post.status, 308); assert.equal(post.headers.get('location'), '/converune/api/login');
+    assert.equal((await fetch(`${o}/converune/`)).status, 200);
+  } finally { await app.close(); }
+});
+
+test('website pages are served under the base path with nav, footer and no leftover placeholders or old name', async () => {
+  const app = await createApp({ basePath: '/converune', rateLimit: false });
+  try {
+    const o = `http://localhost:${app.port}/converune`;
+    for (const p of ['', '/compare', '/docs', '/security', '/roadmap', '/changelog', '/contribute', '/download', '/brand']) {
+      const r = await fetch(o + p); assert.equal(r.status, 200, p);
+      const t = await r.text();
+      assert.ok(!t.includes('%BASE%') && !t.includes('%NAV%') && !t.includes('%FOOT%'), 'unreplaced placeholder on ' + p);
+      assert.ok(t.includes('/converune/'), p); assert.ok(!/concord/i.test(t.replace(/\/concord\b/g, '').replace(/LEGACY_BASE_PATH[^<]*/g, '')) || p === '/docs' || p === '/changelog', 'old name on ' + p);
+      assert.ok(!/ style="/.test(t), 'inline style blocked by CSP on ' + p);
+    }
+    assert.equal((await fetch(o + '/nope')).status, 404);
+    assert.equal((await fetch(o + '/_nav')).status, 404, 'partials are not pages');
+    const m = await (await fetch(o + '/manifest.webmanifest')).json() as any; assert.equal(m.start_url, '/converune/app');
+    assert.match(await (await fetch(o + '/robots.txt')).text(), /Sitemap: https:\/\/wilbot\.link\/converune\/sitemap\.xml/);
+    assert.equal((await fetch(o + '/assets/brand/mark.svg')).status, 200);
+  } finally { await app.close(); }
+});
+
+test('demo accounts: only demo_ names may be ephemeral, and stale ones are deleted on the next start', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-')); const dbPath = join(dir, 't.db');
+  try {
+    let app = await createApp({ dbPath, rateLimit: false }); let base = `http://localhost:${app.port}`;
+    assert.equal((await call(base, 'POST', '/register', null, { username: 'demo_x1', password: PW })).status, 400, 'demo_ names require ephemeral');
+    assert.equal((await call(base, 'POST', '/register', null, { username: 'regular', password: PW, ephemeral: true })).status, 400, 'ephemeral requires a demo_ name');
+    assert.equal((await call(base, 'POST', '/register', null, { username: 'regular', password: PW })).status, 201);
+    assert.equal((await call(base, 'POST', '/register', null, { username: 'demo_x1', password: PW, ephemeral: true })).status, 201);
+    await app.close();
+    const db = new DatabaseSync(dbPath); db.prepare('UPDATE users SET created_at = 1 WHERE ephemeral = 1').run(); db.close();
+    app = await createApp({ dbPath, rateLimit: false }); base = `http://localhost:${app.port}`;
+    assert.equal((await call(base, 'POST', '/login', null, { username: 'demo_x1', password: PW })).status, 401, 'stale demo account swept');
+    assert.equal((await call(base, 'POST', '/login', null, { username: 'regular', password: PW })).status, 200, 'real account untouched');
+    await app.close();
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});

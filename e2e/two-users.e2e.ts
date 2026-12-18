@@ -11,8 +11,8 @@ import { join } from 'node:path';
 
 const PW = 'correct-horse-battery';
 const shots = process.env.SHOTS_DIR;
-const app = await createApp({ rateLimit: false, basePath: '/concord', iceServers: [] });
-const url = `http://localhost:${app.port}/concord/app`;
+const app = await createApp({ rateLimit: false, basePath: '/converune', iceServers: [] });
+const url = `http://localhost:${app.port}/converune/app`;
 const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
 
 async function signUp(page: Page, name: string) {
@@ -44,9 +44,9 @@ try {
   for (const [n, p] of [['A', A], ['B', B]] as const) { p.on('console', (m) => /voice/.test(m.text()) && console.log(n, m.type(), m.text())); p.on('response', (r) => r.status() === 404 && console.log(n, '404', r.url())); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403/.test(m.text()) && errors.push(m.text())); }
 
   // landing page is served and links into the app
-  await A.goto(`http://localhost:${app.port}/concord/`);
-  assert.match(await A.title(), /Concord/);
-  assert.equal(await A.locator('a.btn:has-text("Open Concord")').first().getAttribute('href'), '/concord/app');
+  await A.goto(`http://localhost:${app.port}/converune/`);
+  assert.match(await A.title(), /Converune/);
+  assert.equal(await A.locator('a.btn:has-text("Open Converune")').first().getAttribute('href'), '/converune/app');
 
   await signUp(A, 'alice'); await signUp(B, 'bob');
 
@@ -82,7 +82,7 @@ try {
   await msg(A, 'welcome').locator('.reacts button:has-text("🎉 1")').waitFor();
 
   // image upload renders (fetched with auth into a blob: URL)
-  const dir = mkdtempSync(join(tmpdir(), 'concord-e2e-')); const png = join(dir, 'pixel.png'); writeFileSync(png, PNG);
+  const dir = mkdtempSync(join(tmpdir(), 'converune-e2e-')); const png = join(dir, 'pixel.png'); writeFileSync(png, PNG);
   await A.setInputFiles('#file', png);
   await A.waitForSelector('#staged:has-text("pixel.png")');
   await A.fill('#text', 'a picture'); await A.press('#text', 'Enter');
@@ -109,11 +109,11 @@ try {
   await B.click('#clist button:has-text("Lounge")'); await B.waitForSelector('#voicebar:not([hidden])');
   async function audioFlows(p: Page) {
     for (let i = 0; i < 60; i++) {
-      const st = await p.evaluate(() => (window as any).__concord.voiceStats());
+      const st = await p.evaluate(() => (window as any).__converune.voiceStats());
       if (st.some((x: any) => x.state === 'connected' && x.bytes > 1000)) return st;
       await p.waitForTimeout(500);
     }
-    throw new Error('no audio flowing: ' + JSON.stringify(await p.evaluate(() => (window as any).__concord.voiceStats())));
+    throw new Error('no audio flowing: ' + JSON.stringify(await p.evaluate(() => (window as any).__converune.voiceStats())));
   }
   console.log('voice stats (alice):', JSON.stringify(await audioFlows(A)));
   console.log('voice stats (bob):', JSON.stringify(await audioFlows(B)));

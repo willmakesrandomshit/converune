@@ -87,7 +87,7 @@ const COLUMNS: [string, string, string][] = [
   ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'suspended', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'deleted_at', 'INTEGER'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
-  ['communities', 'e2ee', 'INTEGER NOT NULL DEFAULT 0'], ['communities', 'mls_ready', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'ciphertext', 'BLOB'], ['communities', 'mls_epoch', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'epoch', 'INTEGER'],
+  ['communities', 'e2ee', 'INTEGER NOT NULL DEFAULT 0'], ['communities', 'mls_ready', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'ciphertext', 'BLOB'], ['communities', 'mls_epoch', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'epoch', 'INTEGER'], ['users', 'ephemeral', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 // End-to-end encryption delivery service: the server stores only opaque blobs (key packages, welcomes, ciphertext).

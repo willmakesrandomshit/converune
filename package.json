@@ -1,5 +1,5 @@
 {
-  "name": "concord",
+  "name": "converune",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -14,7 +14,9 @@
     "e2e": "node e2e/two-users.e2e.ts",
     "bench": "node scripts/bench.ts",
     "shots": "node scripts/shots.ts",
-    "build:e2ee": "esbuild client/e2ee.js --bundle --format=esm --minify --target=es2022 --legal-comments=none --outfile=public/assets/e2ee.js"
+    "build:e2ee": "esbuild client/e2ee.js --bundle --format=esm --minify --target=es2022 --legal-comments=none --outfile=public/assets/e2ee.js",
+    "brand": "node scripts/brand.ts",
+    "pages": "python3 scripts/pages.py"
   },
   "dependencies": {
     "ws": "^8.23.3"

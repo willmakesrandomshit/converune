@@ -1,4 +1,4 @@
-// Concord end-to-end encryption client (DMs and group chats).
+// Converune end-to-end encryption client (DMs and group chats).
 // Protocol: MLS (RFC 9420) via the `ts-mls` library. This file contains NO cryptographic primitives of its own:
 // it only drives the library, stores state, and applies the identity checks described in docs/adr/0003-e2ee.md.
 // The same file runs in the browser (bundled by esbuild) and in the Node tests.
@@ -93,7 +93,7 @@ export class E2EE {
     const proposals = [], devices = [];
     for (const o of others) {
       const { packages } = await this.api('GET', `/e2ee/users/${encodeURIComponent(o.username)}/keypackages`);
-      if (!packages.length) throw new Error(`${o.username} has not set up encryption yet. They need to open Concord once while signed in.`);
+      if (!packages.length) throw new Error(`${o.username} has not set up encryption yet. They need to open Converune once while signed in.`);
       for (const p of packages) {
         const msg = decode(mlsMessageDecoder, base64ToBytes(p.keyPackage));
         if (!msg || msg.wireformat !== wireformats.mls_key_package) throw new Error('malformed key package');
@@ -251,7 +251,7 @@ export class E2EE {
             if (td.decode(msg.keyPackage.leafNode.credential.identity) !== `${p.id}.${k.deviceId}`) continue;
             proposals.push(await processKeyPackage({ context: this.ctx, state: st, keyPackage: msg.keyPackage })); devices.push(k.deviceId); ok++;
           }
-          if (ok) addedUsers.push(p.id); // people who have never opened Concord have no key packages yet; they stay waiting
+          if (ok) addedUsers.push(p.id); // people who have never opened Converune have no key packages yet; they stay waiting
         }
         if (!addedUsers.length && !removedUsers.length) return false;
         const r = await createCommit({ context: this.ctx, state: st, extraProposals: proposals, ratchetTreeExtension: true });

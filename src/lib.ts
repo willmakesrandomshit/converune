@@ -1,5 +1,7 @@
 import { randomBytes, scrypt, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 
 export class HttpError extends Error {
   status: number;
@@ -11,6 +13,12 @@ export const sha = (s: string) => createHash('sha256').update(s).digest('hex');
 export const now = () => Date.now();
 
 const DUMMY = 'scrypt$AAAAAAAAAAAAAAAAAAAAAA==$' + Buffer.alloc(64).toString('base64');
+/** Default database file: keep using the pre-rename `concord.db` if that is what an existing install has. */
+export function defaultDbPath(dir: string): string {
+  const next = join(dir, 'converune.db'), legacy = join(dir, 'concord.db');
+  return !existsSync(next) && existsSync(legacy) ? legacy : next;
+}
+
 export function hashPassword(pw: string): Promise<string> {
   const salt = randomBytes(16);
   return new Promise((res, rej) => scrypt(pw, salt, 64, (e, k) =>

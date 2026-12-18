@@ -2,7 +2,7 @@
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
 const origin = process.env.ORIGIN ?? 'https://wilbot.link';
-const base = origin + (process.env.BASE ?? '/concord');
+const base = origin + (process.env.BASE ?? '/converune');
 const PW = 'smoke-' + crypto.randomUUID();
 const tag = Math.random().toString(36).slice(2, 8);
 const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
@@ -23,7 +23,7 @@ async function del(p: import('playwright').Page) {
 }
 let failed = false; let A, B;
 try {
-  const land = await (await fetch(base + '/')).text(); assert.match(land, /Concord/); out.push('landing OK');
+  const land = await (await fetch(base + '/')).text(); assert.match(land, /Converune/); out.push('landing OK');
   for (const l of ['terms', 'privacy', 'guidelines']) assert.equal((await fetch(`${base}/legal/${l}`)).status, 200); out.push('legal pages OK');
   A = await userPage('sa_' + tag); B = await userPage('sb_' + tag); out.push('signup + live websocket via Cloudflare OK');
   await A.click('button[title="Create community"]'); await A.fill('dialog[open] input[name=name]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Create")');

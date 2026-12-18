@@ -1,7 +1,7 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { readFile, writeFile, rm } from 'node:fs/promises';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -12,7 +12,7 @@ import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSec
 import { initDb } from './schema.ts';
 
 const RANK: Record<string, number> = { member: 1, admin: 2, owner: 3 };
-const RESERVED = new Set(['admin', 'administrator', 'root', 'system', 'support', 'moderator', 'mod', 'concord', 'staff', 'official', 'security', 'abuse', 'everyone', 'here', 'null', 'undefined']);
+const RESERVED = new Set(['admin', 'administrator', 'root', 'system', 'support', 'moderator', 'mod', 'converune', 'concord', 'staff', 'official', 'security', 'abuse', 'everyone', 'here', 'null', 'undefined']);
 const ID = '([\\w-]+)';
 const VOICE_CAP = 8;
 const MAX_UPLOAD = 5 * 1024 * 1024;
@@ -21,7 +21,7 @@ const SESSION_TTL = 30 * 24 * 3600_000;
 
 export interface AppOptions {
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string;
-  basePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
+  basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
   registerPerHour?: number; iceServers?: unknown[];
 }
 export interface App { server: Server; port: number; close(): Promise<void> }
@@ -33,13 +33,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const db = new DatabaseSync(opts.dbPath ?? ':memory:');
   initDb(db);
   const base = (opts.basePath ?? '').replace(/\/+$/, '');
+  const legacy = (opts.legacyBasePath ?? '').replace(/\/+$/, ''); // pre-rename URL prefix, redirected to the new one
   const trustProxy = !!opts.trustProxy;
   const limited = opts.rateLimit !== false;
   const registration = opts.registration ?? 'open';
   const regPerHour = opts.registerPerHour ?? 5;
   const publicDir = opts.publicDir ?? join(import.meta.dirname, '..', 'public');
   const ownTmp = !opts.dataDir;
-  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'concord-data-'));
+  const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'converune-data-'));
   const uploadDir = join(dataDir, 'uploads');
   mkdirSync(uploadDir, { recursive: true });
   const iceServers = opts.iceServers ?? [{ urls: 'stun:stun.cloudflare.com:3478' }];
@@ -285,18 +286,19 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const auth = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined;
     lim(`api:${ip}`, 600, 60_000);
 
-    if (method === 'GET' && path === '/config') return [200, { name: 'Concord', registration, iceServers, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP }];
+    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP }];
 
     if (method === 'POST' && path === '/register') {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
       lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 100, 3600_000);
       const b = await jbody(req);
       const username = validName(b.username);
-      if (RESERVED.has(username.toLowerCase()) || /^(deleted_|wh_)/i.test(username)) throw new HttpError(400, 'that username is reserved');
+      const demo = b.ephemeral === true; // throwaway accounts for the website's live encryption demo; swept automatically
+      if (RESERVED.has(username.toLowerCase()) || /^(deleted_|wh_)/i.test(username) || (/^demo_/i.test(username) !== demo)) throw new HttpError(400, 'that username is reserved');
       const pw = str(b.password, 10, 200, 'password (min 10 characters)');
       if (one('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'username taken');
       const id = randomUUID(), recoveryCode = newRecoveryCode();
-      run('INSERT INTO users (id, username, pw_hash, created_at, recovery_hash) VALUES (?,?,?,?,?)', id, username, await hashPassword(pw), now(), sha(recoveryCode.replace(/-/g, '')));
+      run('INSERT INTO users (id, username, pw_hash, created_at, recovery_hash, ephemeral) VALUES (?,?,?,?,?,?)', id, username, await hashPassword(pw), now(), sha(recoveryCode.replace(/-/g, '')), demo ? 1 : 0);
       return [201, { token: newSession(id, req.headers['user-agent']), user: { id, username }, recoveryCode }];
     }
     if (method === 'POST' && path === '/login') {
@@ -371,7 +373,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const u = fullUser(); if (u.totp_enabled) throw new HttpError(400, 'already enabled');
       const secret = newTotpSecret();
       run('UPDATE users SET totp_secret = ? WHERE id = ?', secret, user.id);
-      return [200, { secret, uri: `otpauth://totp/Concord:${encodeURIComponent(u.username)}?secret=${secret}&issuer=Concord` }];
+      return [200, { secret, uri: `otpauth://totp/Converune:${encodeURIComponent(u.username)}?secret=${secret}&issuer=Converune` }];
     }
     if (method === 'POST' && path === '/me/totp/enable') {
       lim(`totp:${user.id}`, 10, 600_000);
@@ -402,14 +404,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && path === '/me/export') {
       lim(`export:${user.id}`, 5, 3600_000);
       const data = {
-        format: 'concord-user-export-v1', exportedAt: new Date().toISOString(), profile: me(fullUser()),
+        format: 'converune-user-export-v1', exportedAt: new Date().toISOString(), profile: me(fullUser()),
         memberships: all('SELECT c.name, c.kind, m.role, m.joined_at FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ?', user.id),
         messages: all('SELECT m.id, c.name AS channel, m.content, m.created_at, m.edited_at, m.deleted FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.author_id = ? ORDER BY m.seq LIMIT 50000', user.id),
         blocks: all('SELECT u.username FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', user.id),
         sessions: all('SELECT created_at, expires_at, user_agent FROM sessions WHERE user_id = ?', user.id),
         reportsFiled: all('SELECT message_id, reason, status, created_at FROM reports WHERE reporter_id = ?', user.id),
       };
-      return { raw: true, status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="concord-export.json"', 'cache-control': 'no-store' }, body: JSON.stringify(data, null, 2) };
+      return { raw: true, status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="converune-export.json"', 'cache-control': 'no-store' }, body: JSON.stringify(data, null, 2) };
     }
     if (method === 'DELETE' && path === '/me') {
       lim(`del:${user.id}`, 5, 3600_000);
@@ -489,7 +491,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && path === '/communities/import') {
       lim(`mk:${user.id}`, 10, 3600_000);
       const b = await jbody(req);
-      if (b.format !== 'concord-structure-v1') throw new HttpError(400, 'unsupported format');
+      if (b.format !== 'converune-structure-v1' && b.format !== 'concord-structure-v1') throw new HttpError(400, 'unsupported format');
       const name = str(b.name, 1, 64, 'name');
       const chans = (Array.isArray(b.channels) ? b.channels : []).slice(0, 50).map((c: any) => ({ name: str(c?.name, 1, 64, 'channel name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-'), kind: c?.kind === 'voice' ? 'voice' : 'text' }));
       if (!chans.length) chans.push({ name: 'general', kind: 'text' });
@@ -569,8 +571,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m(`/communities/${ID}/export`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
       const c = one<any>('SELECT name, description FROM communities WHERE id = ?', r![1])!;
-      const data = { format: 'concord-structure-v1', name: c.name, description: c.description, channels: all('SELECT name, kind FROM channels WHERE community_id = ? ORDER BY created_at, rowid', r![1]) };
-      return { raw: true, status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="concord-community.json"', 'cache-control': 'no-store' }, body: JSON.stringify(data, null, 2) };
+      const data = { format: 'converune-structure-v1', name: c.name, description: c.description, channels: all('SELECT name, kind FROM channels WHERE community_id = ? ORDER BY created_at, rowid', r![1]) };
+      return { raw: true, status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="converune-community.json"', 'cache-control': 'no-store' }, body: JSON.stringify(data, null, 2) };
     }
     if (method === 'POST' && m(`/communities/${ID}/channels`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
@@ -1026,7 +1028,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }
 
   // ---------- static ----------
-  const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8' };
+  const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.webmanifest': 'application/manifest+json' };
   const SEC: Record<string, string> = {
     'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'microphone=(self), camera=(), geolocation=()',
@@ -1036,6 +1038,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (p === '' || p === '/') rel = 'index.html';
     else if (p === '/app' || p === '/app/') rel = 'app.html';
     else if (/^\/legal\/[a-z-]+$/.test(p)) rel = `legal/${p.slice(7)}.html`;
+    else if (/^\/[a-z-]+$/.test(p) && !p.startsWith('/_') && existsSync(join(publicDir, 'site', `${p.slice(1)}.html`))) rel = `site/${p.slice(1)}.html`;
+    else if (p === '/favicon.ico') rel = 'assets/brand/icon-48.png';
+    else if (p === '/robots.txt' || p === '/sitemap.xml' || p === '/manifest.webmanifest') rel = `site/${p.slice(1)}`;
     else if (p.startsWith('/assets/')) rel = normalize(p.slice(1)).replace(/^(\.\.[/\\])+/, '');
     else if (p === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); return void res.end('ok'); }
     else throw new HttpError(404, 'not found');
@@ -1043,7 +1048,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!file.startsWith(resolve(publicDir) + '/')) throw new HttpError(404, 'not found');
     let data: Buffer | null = await readFile(file).catch(() => null);
     if (!data) throw new HttpError(404, 'not found');
-    if (rel.endsWith('.html')) data = Buffer.from(data.toString('utf8').replaceAll('%BASE%', base));
+    if (rel.endsWith('.html') || rel.endsWith('.xml') || rel.endsWith('.txt') || rel.endsWith('.webmanifest')) {
+      let html = data.toString('utf8');
+      for (const [tag, f] of [['%NAV%', '_nav.html'], ['%FOOT%', '_foot.html']] as const) if (html.includes(tag)) html = html.replaceAll(tag, await readFile(join(publicDir, 'site', f), 'utf8').catch(() => ''));
+      data = Buffer.from(html.replaceAll('%BASE%', base));
+    }
     const etag = '"' + sha(data.toString('latin1')).slice(0, 16) + '"';
     const headers = { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', etag, ...SEC };
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return void res.end(); }
@@ -1055,6 +1064,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const ip = clientIp(req, trustProxy);
     try {
       let p = url.pathname;
+      if (legacy && (p === legacy || p.startsWith(legacy + '/'))) {
+        res.writeHead(req.method === 'GET' || req.method === 'HEAD' ? 301 : 308, { location: base + p.slice(legacy.length) + url.search, 'cache-control': 'no-store' });
+        return void res.end();
+      }
       if (base) { if (p !== base && !p.startsWith(base + '/')) throw new HttpError(404, 'not found'); p = p.slice(base.length); }
       if (p === '/api' || p.startsWith('/api/')) {
         url.pathname = p.slice(4);
@@ -1135,21 +1148,27 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!opts.backupDir) return;
     try {
       mkdirSync(opts.backupDir, { recursive: true });
-      const f = join(opts.backupDir, `concord-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+      const f = join(opts.backupDir, `converune-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
       db.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`);
-      const files = readdirSync(opts.backupDir).filter((x) => x.startsWith('concord-') && x.endsWith('.db')).sort();
+      const files = readdirSync(opts.backupDir).filter((x) => (x.startsWith('converune-') || x.startsWith('concord-')) && x.endsWith('.db')).sort();
       for (const old of files.slice(0, Math.max(0, files.length - 14))) rmSync(join(opts.backupDir, old), { force: true });
     } catch (e) { console.error('backup failed', e); }
   }
   backup();
   const backupTimer = opts.backupDir ? setInterval(backup, 6 * 3600_000) : null;
+  // throwaway demo accounts (website live demo) never outlive 30 minutes, even if the visitor closes the tab
+  const sweepDemo = () => {
+    try { for (const u of all<{ id: string }>('SELECT id FROM users WHERE ephemeral = 1 AND deleted_at IS NULL AND created_at < ?', now() - 30 * 60_000)) tx(() => removeUserData(u.id)); }
+    catch (e) { console.error('demo sweep failed', e); }
+  };
+  sweepDemo(); const sweepTimer = setInterval(sweepDemo, 5 * 60_000);
 
   await new Promise<void>((done) => server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', done));
   const port = (server.address() as { port: number }).port;
   return {
     server, port,
     close: () => new Promise<void>((done) => {
-      clearInterval(hb); if (backupTimer) clearInterval(backupTimer);
+      clearInterval(hb); clearInterval(sweepTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       wss.close(() => server.close(() => { db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),

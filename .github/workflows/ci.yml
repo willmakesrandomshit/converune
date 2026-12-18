@@ -15,7 +15,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: docker build -t concord .
+      - run: docker build -t converune .
   e2e:
     runs-on: ubuntu-latest
     steps:
