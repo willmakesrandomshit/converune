@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"No IPC is exposed to the web page. Rust only pushes key events into it.","local":true,"permissions":[]}}

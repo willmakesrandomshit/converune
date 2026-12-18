@@ -136,6 +136,10 @@ try {
   await A.keyboard.down('Backquote'); await A.waitForFunction(() => (window as any).__converune.micEnabled() === true);
   await A.keyboard.up('Backquote'); await A.waitForFunction(() => (window as any).__converune.micEnabled() === false, null, { timeout: 5000 });
   console.log('push-to-talk: mic opens only while the key is held');
+  // the desktop app pushes a global hotkey into the page as a 'converune-ptt' event; it must drive the same path
+  await A.evaluate(() => dispatchEvent(new CustomEvent('converune-ptt', { detail: true }))); await A.waitForFunction(() => (window as any).__converune.micEnabled() === true);
+  await A.evaluate(() => dispatchEvent(new CustomEvent('converune-ptt', { detail: false }))); await A.waitForFunction(() => (window as any).__converune.micEnabled() === false, null, { timeout: 5000 });
+  console.log('desktop global push-to-talk event drives the mic');
   // device picker: switch microphone mid-call; audio must keep flowing to bob afterwards
   await A.click('#settings'); await A.waitForSelector('select[aria-label="Microphone"]');
   await A.selectOption('select[aria-label="Input mode"]', 'vad');

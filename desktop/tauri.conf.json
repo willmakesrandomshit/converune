@@ -1,0 +1,20 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Converune",
+  "version": "0.1.0",
+  "identifier": "org.converune.desktop",
+  "build": {},
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [],
+    "security": { "csp": null }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "icon": ["icons/icon.png"],
+    "category": "SocialNetworking",
+    "shortDescription": "Converune desktop",
+    "macOS": { "minimumSystemVersion": "11.0" }
+  }
+}

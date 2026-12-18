@@ -1,0 +1,21 @@
+[package]
+name = "converune-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "Converune desktop shell: a Rust program around the Converune web client, adding global push-to-talk and a tray icon."
+license = "AGPL-3.0-or-later"
+publish = false
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-global-shortcut = "2"
+serde_json = "1"
+
+[profile.release]
+lto = true
+codegen-units = 1
+opt-level = "s"
+strip = true

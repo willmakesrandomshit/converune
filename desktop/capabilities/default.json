@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "No IPC is exposed to the web page. Rust only pushes key events into it.",
+  "windows": [],
+  "permissions": []
+}

@@ -621,7 +621,7 @@ function voiceSettings(sel, lab) {
   const vol = el('input', { type: 'range', min: 0, max: 100, value: prefs.volume, 'aria-label': 'Output volume', oninput: (e) => { prefs.volume = +e.target.value; savePrefs(); applySpeaker(); } });
   return [el('h3', { textContent: 'Voice & video' }), lab('Microphone', mic), lab('Camera', cam), ...(HTMLMediaElement.prototype.setSinkId ? [lab('Speaker', spk)] : []), lab('Output volume', vol),
     el('div', { className: 'testrow' }, test, bar), el('p', { className: 'fine', textContent: 'Device names appear after you allow microphone access (run the test once).' }),
-    lab('Input mode', mode), keyRow, chk('echo', 'Echo cancellation'), chk('noise', 'Noise suppression'), chk('agc', 'Automatic gain control')];
+    lab('Input mode', mode), keyRow, window.__converuneDesktop ? el('p', { className: 'fine', textContent: 'Desktop app: the global push-to-talk hotkey ' + window.__converuneDesktop.pttHotkey + ' works even when Converune is in the background.' }) : null, chk('echo', 'Echo cancellation'), chk('noise', 'Noise suppression'), chk('agc', 'Automatic gain control')];
 }
 const keyName = (c) => ({ Backquote: '` (backtick)', Space: 'Space', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', ShiftRight: 'Right Shift', AltRight: 'Right Alt', CapsLock: 'Caps Lock' })[c] ?? String(c).replace(/^Key|^Digit/, '');
 const ACCENTS = ['', '#2D5BFF', '#7CF2FF', '#3DDC97', '#FF6B8B', '#B58CFF', '#FFB347', '#FF8F5E'];
@@ -820,6 +820,8 @@ function pttSet(down) {
   if (down) { v.pttDown = true; applyMic(); } else v.pttTimer = setTimeout(() => { v.pttDown = false; applyMic(); }, prefs.pttRelease);
 }
 const typing = (t) => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+// the desktop app (Rust) pushes a global hotkey into the page as a one-way event; it works while the window is unfocused
+addEventListener('converune-ptt', (e) => pttSet(e.detail === true));
 addEventListener('keydown', (e) => { if (!prefs.ptt || !S.voice || e.code !== prefs.pttKey || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return; if (typing(e.target) && e.key.length === 1) return; e.preventDefault(); pttSet(true); });
 addEventListener('keyup', (e) => { if (e.code === prefs.pttKey) pttSet(false); });
 addEventListener('blur', () => pttSet(false)); // browsers only deliver keys to the focused page, so letting go elsewhere must also release
