@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+Disallow: %BASE%/api/
+Sitemap: https://wilbot.link%BASE%/sitemap.xml

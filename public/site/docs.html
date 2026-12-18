@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%">
+<title>Documentation · Converune</title><meta name="description" content="Self-hosting, configuration, backups and the developer API for Converune."><meta name="theme-color" content="#0A0F22">
+<meta property="og:title" content="Documentation · Converune"><meta property="og:description" content="Self-hosting, configuration, backups and the developer API for Converune."><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
+<link rel="stylesheet" href="%BASE%/assets/site.css">
+</head><body><a class="skip" href="#main">Skip to content</a>
+<div class="wrap">%NAV%<main id="main" class="page">
+
+<h1>Documentation</h1>
+<div class="toc"><a href="#self-host">Self-host</a><a href="#config">Configuration</a><a href="#docker">Docker</a><a href="#admin">Admin and backups</a><a href="#api">Developer API</a><a href="#dev">Develop</a></div>
+<h2 id="self-host">Self-host</h2>
+<p>You need Node.js 24 or newer. There is one runtime dependency and no database server.</p>
+<pre><code>git clone https://github.com/willmakesrandomshit/converune
+cd converune
+npm ci --omit=dev
+PORT=8080 DATA_DIR=./data node src/main.ts</code></pre>
+<p>Put it behind a TLS-terminating reverse proxy or tunnel and set <code>TRUST_PROXY=1</code> so rate limits see real client addresses. Voice needs HTTPS.</p>
+<h2 id="config">Configuration</h2>
+<div class="tablewrap"><table><thead><tr><th>Variable</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>PORT</code>, <code>HOST</code></td><td>Listen address. Default loopback.</td></tr>
+<tr><td><code>DATA_DIR</code></td><td>Where the SQLite database, uploads and automatic backups live.</td></tr>
+<tr><td><code>BASE_PATH</code></td><td>Serve under a prefix such as <code>/converune</code>.</td></tr>
+<tr><td><code>LEGACY_BASE_PATH</code></td><td>Redirect an old prefix (for example <code>/concord</code>) to <code>BASE_PATH</code>.</td></tr>
+<tr><td><code>TRUST_PROXY</code></td><td>Set to <code>1</code> behind one reverse proxy.</td></tr>
+<tr><td><code>REGISTRATION</code></td><td><code>closed</code> disables new sign-ups.</td></tr>
+</tbody></table></div>
+<h2 id="docker">Docker</h2>
+<pre><code>docker compose up -d</code></pre>
+<p>The repository includes a <code>Dockerfile</code> and <code>docker-compose.yml</code>. The image is built in CI; it has not been run on every platform.</p>
+<h2 id="admin">Admin and backups</h2>
+<pre><code>DATA_DIR=./data node src/cli.ts make-admin &lt;username&gt;</code></pre>
+<p>The database is backed up automatically every six hours (last 14 kept) into <code>DATA_DIR/backups</code>. Copy them off the machine yourself. A restore has not been rehearsed, so test yours.</p>
+<h2 id="api">Developer API</h2>
+<p>A JSON REST API with a WebSocket for live events. Every endpoint, with examples, is in <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/API.md">docs/API.md</a>. Bots and webhooks work only in communities that opted out of encryption, because a bot cannot read messages the server cannot read. There is no public bot SDK yet.</p>
+<h2 id="dev">Develop</h2>
+<pre><code>npm ci
+npm run typecheck
+npm test
+node e2e/two-users.e2e.ts   # two real browsers
+npm run build:e2ee          # rebuild the browser encryption bundle</code></pre>
+<p>See <a href="%BASE%/contribute">Contribute</a>.</p>
+</main></div>
+%FOOT%
+</body></html>

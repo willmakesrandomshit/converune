@@ -9,7 +9,7 @@ Last updated 2026-12-18. Rule: nothing is listed as working unless it was run an
 | Type safety | `npm run typecheck` clean (local + CI) |
 | Real-browser flow, two isolated Chromium contexts: landing → signup + one-time recovery code → invite/join → live chat both ways → XSS payload inert → mention → reply → reaction → image upload decoded → search → unread badge → **voice: both peers `connected` and receiving audio bytes** → offline resync without duplicates → report → DM → theme | `npm run e2e` passes locally and in GitHub Actions (Linux). Voice test uses Chromium's fake mic and loopback ICE flags, so it proves signalling + media path, **not** behaviour across real NATs |
 | Docker image builds | GitHub Actions `docker` job (`docker build`) succeeded. **The image has not been run** (no local Docker daemon) |
-| Hosted deployment | LaunchAgent `com.wilbot.concord` on loopback :8790; Cloudflare tunnel rule `/concord`. `e2e/live-smoke.ts` against https://wilbot.link/concord: landing, legal pages, signup, authenticated WebSocket through Cloudflare, realtime delivery between two browsers, cleanup all passed. `verify-server.sh` green afterwards; other wilbot sites still 200 |
+| Hosted deployment | LaunchAgent `com.wilbot.converune` on loopback :8790; Cloudflare tunnel rule `/converune`. `e2e/live-smoke.ts` against https://wilbot.link/converune: landing, legal pages, signup, authenticated WebSocket through Cloudflare, realtime delivery between two browsers, cleanup all passed. `verify-server.sh` green afterwards; other wilbot sites still 200 |
 | Performance (loopback, one process) | docs/BENCHMARKS.md: 1,000 sockets / 100,000 deliveries, 0 lost, p99 14.7 ms |
 | Dependency audit | `npm audit --omit=dev --audit-level=high` passes in CI; one runtime dependency (ws) |
 
@@ -32,9 +32,14 @@ E2EE for channels and images, video/screen share, TURN, native apps, push/email,
 ## Decisions / risks needing the owner
 - **Licence:** AGPL-3.0 added provisionally (ADR 0002). Owner to confirm.
 - **E2EE:** implemented for DMs, group chats, community channels (default for new communities) and images (ADR 0003, MLS via unaudited `ts-mls`; images AES-256-GCM via WebCrypto). Tested with a real MLS client against the server, SQLite byte scans, tampering, non-member, kick/leave/rejoin, concurrent-epoch and two real Chromium browsers. Not built: adding devices to an existing account's groups, key backup, encrypted search/bots/webhooks, adding members to existing DMs. Late joiners cannot read history from before they joined. No independent audit. Pre-existing plaintext DMs are read-only.
-- **Name:** "Concord" is uncleared and collides with existing products (docs/RESEARCH.md). No logo beyond a placeholder SVG mark.
+- **Name:** "Converune" (renamed from Concord on 2026-12-18 because Concord collided with existing products, docs/RESEARCH.md). One web search for the exact term found no product or company using it. That is **not** a trademark clearance; no trademark register was searched. Owner to decide whether to clear it before wider promotion.
+- **Brand:** original mark, icon, palette, social images and design system added (docs/DESIGN.md). The wordmark is system-font text, not custom lettering. No contrast audit with tools has been run.
 - **Hosting:** open public signups on a home machine means the owner is the de-facto operator/moderator (illegal-content reports, takedowns, abuse). Legal pages name no contact other than the GitHub repo. Consider `REGISTRATION=closed` or an invite-only phase if that is too much.
-- The earlier static page at `/concord` in the Next.js release directory is now shadowed by the tunnel rule and can be removed.
+- The earlier static page at `/converune` in the Next.js release directory is now shadowed by the tunnel rule and can be removed.
+
+## Rename to Converune (2026-12-18)
+Done and verified on the renamed tree: typecheck clean, 32 unit/integration tests pass (28 earlier plus 4 new: legacy `/concord` redirect, `converune.db`/`concord.db` fallback, website pages, demo-account sweep), two-browser E2E passes (including encrypted DM and community). The website's live demo was run in Chromium against a real server: two throwaway accounts, real MLS encryption, ciphertext shown next to plaintext, accounts deleted. Screenshots are regenerated from the running app with real encrypted messages decrypted by a real browser.
+Compatibility by design: the old database file is auto-detected; the browser key store keeps its legacy IndexedDB name so existing encrypted-message keys survive; structure exports in either format import.
 
 ## History
 Pass 1 foundation → pass 2 DMs/sessions/dialogs/mobile → pass 3 (this) the public-alpha build, repo, CI, hosting. Commit history in git.

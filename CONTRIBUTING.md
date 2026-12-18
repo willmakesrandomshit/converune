@@ -1,6 +1,6 @@
-# Contributing to Concord
+# Contributing to Converune
 
-Concord is an early public alpha. Bug reports, small fixes and security reports are all welcome.
+Converune is an early public alpha. Bug reports, small fixes and security reports are all welcome.
 
 ## Ground rules
 - **No fake features.** Don't add UI that isn't backed by working server code, and don't claim a test passes unless you ran it.

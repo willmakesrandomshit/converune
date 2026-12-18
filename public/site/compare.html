@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%">
+<title>Converune compared with Discord · Converune</title><meta name="description" content="An honest comparison: what Converune does better, what Discord does better, and what is not built yet."><meta name="theme-color" content="#0A0F22">
+<meta property="og:title" content="Converune compared with Discord · Converune"><meta property="og:description" content="An honest comparison: what Converune does better, what Discord does better, and what is not built yet."><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
+<link rel="stylesheet" href="%BASE%/assets/site.css">
+</head><body><a class="skip" href="#main">Skip to content</a>
+<div class="wrap">%NAV%<main id="main" class="page">
+
+<h1>Converune and Discord, side by side.</h1>
+<p>Discord is a mature product used by hundreds of millions of people. Converune is a one-person public alpha. This page says where each one is ahead. Discord details come from Discord's own announcements as of December 2026; check them before relying on them.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>Area</th><th>Converune</th><th>Discord</th></tr></thead><tbody>
+<tr><th>Text messages</th><td class="y">End-to-end encrypted by default in communities, DMs and groups</td><td class="n">Not end-to-end encrypted. Discord has said it does not plan to change this for text.</td></tr>
+<tr><th>Voice and video calls</th><td class="p">Voice only, peer-to-peer in a mesh, up to 8 people. WebRTC transport encryption only; the calls are not yet end-to-end encrypted by our own protocol.</td><td class="y">Voice and video are end-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
+<tr><th>Video and screen sharing</th><td class="n">Not built</td><td class="y">Built and mature</td></tr>
+<tr><th>Server-side search</th><td class="p">Works in unencrypted communities only. Encrypted communities cannot be searched by the server, and an on-device index is not built.</td><td class="y">Full search</td></tr>
+<tr><th>Bots and integrations</th><td class="p">Bot tokens and webhooks work in unencrypted communities. No bot library ecosystem yet.</td><td class="y">Large ecosystem</td></tr>
+<tr><th>Apps</th><td class="n">Browser only. Installable as a web app. No native desktop or mobile apps yet.</td><td class="y">Desktop, mobile, console</td></tr>
+<tr><th>Source code</th><td class="y">AGPL-3.0, all of it</td><td class="n">Closed source</td></tr>
+<tr><th>Self-hosting</th><td class="y">One Node process and one SQLite file</td><td class="n">Not possible</td></tr>
+<tr><th>Data export and deletion</th><td class="y">Self-serve export and real account deletion</td><td class="p">Data package on request</td></tr>
+<tr><th>Ads, tracking, ID checks</th><td class="y">None. No ID or face scans.</td><td class="p">Varies by region and feature</td></tr>
+<tr><th>Scale and reliability</th><td class="n">One Mac mini. No uptime promise.</td><td class="y">Global infrastructure</td></tr>
+<tr><th>Community size</th><td class="n">Just starting</td><td class="y">Where your friends already are</td></tr>
+</tbody></table></div>
+<h2>The honest summary</h2>
+<p>If you need video, screen sharing, a huge bot ecosystem, mobile apps or your friends are already there, use Discord today. If you want private text, a codebase you can read and a server you can run, Converune is an alpha worth trying. We do not claim performance wins over Discord: no head-to-head benchmark has been run, and until one is, none is claimed. Our own load numbers are in the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/BENCHMARKS.md">benchmarks document</a> with their limits.</p>
+<p>Sources: <a href="https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted">Discord on call encryption</a> · <a href="https://www.techrepublic.com/article/news-discord-dave-end-to-end-encryption/">TechRepublic on text chats</a></p>
+</main></div>
+%FOOT%
+</body></html>

@@ -1,89 +1,74 @@
 <!doctype html>
 <html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Concord: group chat that belongs to the people in it</title>
-<meta name="description" content="Open-source community chat with text, voice and DMs. No ads, no tracking, export or self-host any time. Public alpha.">
-<meta property="og:title" content="Concord: group chat that belongs to the people in it"><meta property="og:description" content="Open-source community chat. No ads, no tracking, no ID scans. Public alpha."><meta property="og:type" content="website"><meta name="theme-color" content="#14101F">
-<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/site.css">
-</head><body><div class="wrap">
-<nav class="top"><a class="brand" href="%BASE%/"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Concord</a><a href="#today">What works</a><a href="#own">Self-host</a><a href="https://github.com/willmakesrandomshit/concord">Source</a><a class="btn" href="%BASE%/app">Open Concord</a></nav>
-
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%">
+<title>Converune: connection without compromise</title>
+<meta name="description" content="Converune is open-source community chat with text, voice, DMs and groups, end-to-end encrypted by default. Self-host it or use the public alpha.">
+<meta name="theme-color" content="#0A0F22">
+<meta property="og:title" content="Converune: connection without compromise"><meta property="og:description" content="Open-source community chat, end-to-end encrypted by default. No ads, no tracking, your data is yours."><meta property="og:type" content="website"><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
+<link rel="stylesheet" href="%BASE%/assets/site.css">
+</head><body>
+<a class="skip" href="#main">Skip to content</a>
 <header class="hero">
-<div>
-<div class="chord" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
-<h1>Group chat that belongs to the people in it.</h1>
-<p class="lede">Text, voice and direct messages for your community. No ads, no tracking, no ID scans. New communities, direct messages and images are end-to-end encrypted by default. Take your data with you, or run the whole thing yourself.</p>
-<div class="cta"><a class="btn" href="%BASE%/app">Start a community</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/concord">Read the source</a></div>
+<svg class="converge" viewBox="0 0 1440 760" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+<path d="M690 -20 C 900 160, 1040 250, 1090 340" stroke="#FFB347"/><path d="M820 -20 C 1000 120, 1060 260, 1090 340" stroke="#6FA0FF"/><path d="M1460 80 C 1300 120, 1140 240, 1090 340" stroke="#FF8F5E"/><path d="M1460 400 C 1300 400, 1150 370, 1090 340" stroke="#B58CFF"/><path d="M1300 780 C 1230 640, 1140 440, 1090 340" stroke="#FF6B8B"/><path d="M1000 780 C 1030 620, 1070 470, 1090 340" stroke="#3DDC97"/><path d="M1460 640 C 1300 560, 1160 440, 1090 340" stroke="#7CF2FF"/>
+<circle cx="1090" cy="340" r="13"/></svg>
+<div class="wrap">%NAV%
+<div class="hero-body">
+<h1>Connection without compromise.</h1>
+<p class="lede">Open-source community chat. Text, voice, DMs and groups, end-to-end encrypted by default. No ads. No tracking. Your data is yours.</p>
+<div class="cta"><a class="btn" href="%BASE%/app">Open Converune</a><a class="btn ghost" href="%BASE%/docs#self-host">Self-host it</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/converune">Read the source</a></div>
 <p class="fine">Public alpha, run by one person on one machine. Expect rough edges. Encryption uses the MLS protocol through an open-source library that has not been independently audited.</p>
 </div>
-<figure class="frame"><img src="%BASE%/assets/img/desktop.png" alt="Concord in the browser: a community called Lantern Club with channels, a conversation with replies and reactions, and people in a voice channel" width="1200" height="760"></figure>
-</header>
+<div class="shot"><img src="%BASE%/assets/img/desktop.png" width="1200" height="760" alt="Converune in the browser: an encrypted community with channels, a conversation with replies and reactions, and people in a voice channel"></div>
+</div></header>
 
-<section>
-<div class="split">
-<div><h2>Everything a community needs to talk.</h2><p class="sub">Built and tested end to end, not a roadmap.</p></div>
-<ul class="voices">
-<li><b>Channels that stay readable</b><span>Replies, reactions, Markdown, images, search, and unread and mention badges. Reconnect after a dropped connection and nothing is lost or doubled.</span></li>
-<li><b>Voice, peer to peer</b><span>Join a voice channel and your audio goes straight to the others. Up to eight people per room.</span></li>
-<li><b>Direct messages and groups</b><span>Block anyone, see who is online, set a status.</span></li>
-<li><b>Moderation you can see</b><span>Roles, timeouts, bans, reports and an audit log every admin can read.</span></li>
-<li><b>Bots and webhooks</b><span>A documented REST and WebSocket API for your own tools.</span></li>
-<li><b>Yours to take</b><span>Download everything you posted, export a community, delete your account, or host the server on your own hardware.</span></li>
-</ul>
+<main id="main">
+<section class="first"><div class="wrap cols">
+<div><h2>Check the encryption yourself.</h2>
+<p>This runs the real thing: it creates two temporary accounts on this server, encrypts your message in your browser, and shows you exactly what the server stored.</p>
+<p class="live-note">The demo uses this live service and the same code as the app. Both accounts are deleted when it finishes.</p></div>
+<div class="demo">
+<h3>Send a message the server cannot read</h3>
+<form id="demoForm"><label class="sr" for="demoText">Message</label><input id="demoText" maxlength="140" value="Meet at the lighthouse at nine." autocomplete="off"><button class="btn" type="submit">Encrypt and send</button></form>
+<ol class="steps" id="demoSteps" aria-live="polite"></ol>
+<div class="cipher" id="demoOut" hidden>
+<div><h3>What the server stored</h3><pre id="demoCipher"></pre><p class="live-note" id="demoServerRow"></p></div>
+<div class="read"><h3>What the other account reads</h3><pre id="demoPlain"></pre></div>
+</div></div></div></section>
+
+<section><div class="wrap cols">
+<div><h2>What works today.</h2><p>Filled dots have been run and tested. Hollow dots are not built yet.</p><p><a href="%BASE%/roadmap">Public roadmap</a> and <a href="%BASE%/changelog">changelog</a></p></div>
+<div>
+<ul class="score">
+<li><span class="dot"></span><span>Real-time text chat in communities and channels<small>Replies, reactions, edits, images, unread counts, roles, bans, timeouts</small></span></li>
+<li><span class="dot"></span><span>End-to-end encryption by default<small>Communities, DMs, group chats and images. MLS (RFC 9420), unaudited library. The server still sees metadata.</small></span></li>
+<li><span class="dot"></span><span>Voice channels<small>Peer-to-peer audio, up to 8 people, no relay server yet so strict networks may fail</small></span></li>
+<li><span class="dot"></span><span>Accounts you control<small>Authenticator-app 2FA, recovery code, session list, full data export, real account deletion</small></span></li>
+<li><span class="dot"></span><span>Moderation<small>Reports, audit log, platform admin, blocking</small></span></li>
+<li><span class="dot"></span><span>Bots, webhooks and public discovery<small>Only in communities that choose not to encrypt, because the server must read messages</small></span></li>
+<li><span class="dot hollow"></span><span>Video and screen sharing</span></li>
+<li><span class="dot hollow"></span><span>Threads, forums, custom emoji and stickers</span></li>
+<li><span class="dot hollow"></span><span>Desktop and mobile apps, push notifications</span></li>
+<li><span class="dot hollow"></span><span>Independent security audit</span></li>
+</ul></div></div></section>
+
+<section><div class="wrap">
+<h2>Why leave Discord for this.</h2>
+<div class="cols mt">
+<div><h3>Your messages are yours</h3><p>Text in Converune communities is encrypted before it leaves your device. Discord encrypts voice and video calls end to end but says text is not. The demo above is the proof, not a promise.</p></div>
+<div><h3>You can leave and take everything</h3><p>Export your data, export a community's structure, delete your account for real, or run the whole server yourself under the AGPL. Nothing sits behind a subscription.</p></div>
 </div>
-</section>
+<p class="mt2"><a class="btn ghost" href="%BASE%/compare">Read the full comparison, including where Discord wins</a></p>
+</div></section>
 
-<section>
-<div class="shots">
-<figure class="frame"><img src="%BASE%/assets/img/settings.png" alt="Settings: theme, accent colour, density and notification options" width="1200" height="760" loading="lazy"></figure>
-<figure class="frame"><img src="%BASE%/assets/img/mobile.png" alt="Concord on a phone-sized screen" width="390" height="760" loading="lazy"></figure>
-</div>
-<p class="fine">Screenshots are the real app showing a sample conversation. Themes, accent colours, density, fonts, high contrast and reduced motion are all in Settings.</p>
-</section>
-
-<section id="today">
-<h2>What works, and what doesn&rsquo;t.</h2>
-<p class="sub">A filled dot means we built it and ran it. A hollow dot means it does not exist yet.</p>
-<div class="score">
-<div class="yes"><h3>Built and tested</h3><ul>
-<li>Accounts, device list, sign out anywhere</li>
-<li>Authenticator-app 2FA and a recovery code</li>
-<li>Communities, channels, invites, roles, bans, timeouts</li>
-<li>Realtime messages, replies, reactions, search, uploads</li>
-<li>End-to-end encrypted communities, DMs, group chats and images (MLS, unaudited library)</li>
-<li>Voice channels (audio, peer to peer)</li>
-<li>DMs, group chats, blocking, presence</li>
-<li>Reports, audit log, platform admin</li>
-<li>Bots, webhooks, discovery</li>
-<li>Data export, account deletion, backups</li></ul></div>
-<div class="no"><h3>Not yet</h3><ul>
-<li>An independent audit of the encryption library and our use of it</li>
-<li>Encrypted search, bots and webhooks (they need the server to read messages, so they only work in communities that opt out of encryption)</li>
-<li>Video and screen sharing</li>
-<li>Voice behind strict networks (no relay server)</li>
-<li>Native apps and push notifications</li>
-<li>Threads, polls and events</li>
-<li>Passkeys, federation, importers</li>
-<li>Independent security and accessibility audits</li></ul></div>
-</div>
-</section>
-
-<section>
-<div class="say">
-<p>No advertising.<br><span>Nobody is paid to watch you.</span></p>
-<p>No ID or face scans.<br><span>A username and password is enough.</span></p>
-<p>No lock-in.<br><span>The code is open and your data exports.</span></p>
-</div>
-</section>
-
-<section id="own">
-<div class="split">
-<div><h2>Run it on your own machine.</h2><p class="sub">One process, one SQLite file, one dependency. Node 24 or newer.</p></div>
-<pre><code>git clone https://github.com/willmakesrandomshit/concord
-cd concord &amp;&amp; npm ci
-PORT=8080 node src/main.ts</code></pre>
-</div>
-</section>
-
-<footer>Concord is an alpha with no uptime promise. <a href="%BASE%/legal/terms">Terms</a> · <a href="%BASE%/legal/privacy">Privacy</a> · <a href="%BASE%/legal/guidelines">Guidelines</a> · <a href="https://github.com/willmakesrandomshit/concord">GitHub</a>. &ldquo;Concord&rdquo; is a working name and is not cleared as a trademark.</footer>
-</div></body></html>
+<section><div class="wrap cols">
+<div><h2>Run it yourself.</h2><p>One Node process and one SQLite file. No Redis, no Postgres. One runtime dependency.</p><p><a href="%BASE%/docs#self-host">Self-hosting guide</a></p></div>
+<div><pre><code>git clone https://github.com/willmakesrandomshit/converune
+cd converune &amp;&amp; npm ci --omit=dev
+PORT=8080 DATA_DIR=./data node src/main.ts</code></pre>
+<p class="live-note">Needs Node 24 or newer. A Docker image and Compose file are in the repository. The hosted alpha runs this exact code.</p></div></div></section>
+</main>
+%FOOT%
+<script type="module" src="%BASE%/assets/demo.js"></script>
+</body></html>

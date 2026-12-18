@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%">
+<title>Privacy and security · Converune</title><meta name="description" content="Exactly what Converune encrypts, what it cannot hide, and what has and has not been verified."><meta name="theme-color" content="#0A0F22">
+<meta property="og:title" content="Privacy and security · Converune"><meta property="og:description" content="Exactly what Converune encrypts, what it cannot hide, and what has and has not been verified."><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
+<link rel="stylesheet" href="%BASE%/assets/site.css">
+</head><body><a class="skip" href="#main">Skip to content</a>
+<div class="wrap">%NAV%<main id="main" class="page">
+
+<h1>Privacy and security, with the limits stated.</h1>
+<p>We would rather tell you what does not work than sell you a promise. Everything here matches the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/adr/0003-e2ee.md">encryption design record</a> and the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/THREAT_MODEL.md">threat model</a>.</p>
+<h2>What is end-to-end encrypted</h2>
+<ul><li>Messages, edits, reactions and images in encrypted communities (the default), DMs and group chats.</li>
+<li>Uses MLS (RFC 9420) via the open-source <code>ts-mls</code> library. We did not invent any cryptography.</li>
+<li>Images are encrypted in your browser with AES-256-GCM; the key travels inside the encrypted message.</li>
+<li>Safety codes let two people compare keys out of band.</li></ul>
+<h2>What the server can still see</h2>
+<ul><li>Who is in which community, DM or group, and when messages are sent and how large they are.</li>
+<li>Usernames, account creation time and, for voice, which accounts are connected.</li>
+<li>Voice audio is peer-to-peer and encrypted in transit by WebRTC, but not end-to-end encrypted by an MLS-derived key. Peers can see each other's network addresses.</li></ul>
+<h2>Known limits</h2>
+<ul><li><strong>Not audited.</strong> No independent security review of the MLS library or of Converune exists yet.</li>
+<li>New members read only messages sent after they join, and another member must be online to add them.</li>
+<li>No multi-device sync and no key backup. Lose your browser's stored keys and you lose old messages.</li>
+<li>Trust on first use: nothing proves a key belongs to a person unless you compare safety codes.</li>
+<li>A community that turns encryption off lets the server read its messages, and says so on screen.</li></ul>
+<h2>Accounts and abuse</h2>
+<ul><li>Passwords hashed with scrypt; optional authenticator-app two-factor; recovery code; session list with remote sign-out.</li>
+<li>Rate limiting on sign-up, sign-in and writes; strict content security policy with no inline scripts.</li>
+<li>Reporting, community moderation tools and an audit log. No ID or face scans.</li>
+<li>Export your data, and delete your account for real.</li></ul>
+<h2>Report a vulnerability</h2>
+<p>Use GitHub's private vulnerability reporting on the <a href="https://github.com/willmakesrandomshit/converune/security">repository's Security tab</a>. See <a href="https://github.com/willmakesrandomshit/converune/blob/main/SECURITY.md">SECURITY.md</a> for scope and timelines.</p>
+</main></div>
+%FOOT%
+</body></html>

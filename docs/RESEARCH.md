@@ -24,4 +24,8 @@ Sources are tech-press and blog summaries found via web search: directional, not
 Voice/video SFU bandwidth and object storage dominate. A £0 budget means self-hosted LiveKit on user hardware or free tiers; hosted voice at scale will need funding. *No cost figures are claimed here until benchmarked.*
 
 ## Naming
-**Renamed from "Hearthline" to "Concord" on 2026-12-18 at the owner's request. Not cleared, and the risk is high.** A quick web search found several existing products using "Concord" in this exact space, including a Discord-style community chat app on the App Store / Product Hunt, a Discourse "Discord alternative" theme, and a Discord TUI client crate. Registered marks were not checked. Stoat/Revolt was forced to rename over a trademark dispute (see above), so this is a real risk. Before any public launch: UKIPO / USPTO / EUIPO search (classes 9, 38, 42), domains, GitHub org, and a decision whether to keep the name or pick a more distinctive one.
+History: "Hearthline" → "Concord" → **"Converune"** (2026-12-18, at the owner's direction).
+
+**"Concord" was dropped for a real reason:** a quick web search found several existing products using that name in this exact space, including a Discord-style community chat app on the App Store / Product Hunt, a Discourse "Discord alternative" theme, and a Discord TUI client crate. Stoat/Revolt was forced to rename over a trademark dispute (see above), so collisions here are a real risk.
+
+**"Converune" has had only a light check:** a single web search for the exact term (2026-12-18) returned no product, company or project using it. That is not a clearance. No trademark register (UKIPO, USPTO, EUIPO; classes 9, 38, 42), domain or GitHub-organisation search has been run, and the name is a coinage close to "converge", which trademark examiners may treat as descriptive. Before any wider public launch: run those searches and decide whether to keep the name.

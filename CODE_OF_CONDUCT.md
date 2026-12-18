@@ -1,6 +1,6 @@
 # Code of Conduct
 
-We want Concord's project spaces (issues, pull requests, discussions) to be useful and safe for everyone.
+We want Converune's project spaces (issues, pull requests, discussions) to be useful and safe for everyone.
 
 **Do:** be respectful, assume good faith, give specific and kind feedback, and disagree about ideas rather than people.
 

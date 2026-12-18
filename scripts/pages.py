@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""Generates public/site/*.html from the content below. Run: python3 scripts/pages.py"""
+import os
+HEAD = """<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%">
+<title>{title} · Converune</title><meta name="description" content="{desc}"><meta name="theme-color" content="#0A0F22">
+<meta property="og:title" content="{title} · Converune"><meta property="og:description" content="{desc}"><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
+<link rel="stylesheet" href="%BASE%/assets/site.css">
+</head><body><a class="skip" href="#main">Skip to content</a>
+<div class="wrap">%NAV%<main id="main" class="page">
+"""
+TAIL = "</main></div>\n%FOOT%\n</body></html>\n"
+pages = {}
+
+pages['compare'] = ("Converune compared with Discord", "An honest comparison: what Converune does better, what Discord does better, and what is not built yet.", """
+<h1>Converune and Discord, side by side.</h1>
+<p>Discord is a mature product used by hundreds of millions of people. Converune is a one-person public alpha. This page says where each one is ahead. Discord details come from Discord's own announcements as of December 2026; check them before relying on them.</p>
+<div class="tablewrap"><table>
+<thead><tr><th>Area</th><th>Converune</th><th>Discord</th></tr></thead><tbody>
+<tr><th>Text messages</th><td class="y">End-to-end encrypted by default in communities, DMs and groups</td><td class="n">Not end-to-end encrypted. Discord has said it does not plan to change this for text.</td></tr>
+<tr><th>Voice and video calls</th><td class="p">Voice only, peer-to-peer in a mesh, up to 8 people. WebRTC transport encryption only; the calls are not yet end-to-end encrypted by our own protocol.</td><td class="y">Voice and video are end-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
+<tr><th>Video and screen sharing</th><td class="n">Not built</td><td class="y">Built and mature</td></tr>
+<tr><th>Server-side search</th><td class="p">Works in unencrypted communities only. Encrypted communities cannot be searched by the server, and an on-device index is not built.</td><td class="y">Full search</td></tr>
+<tr><th>Bots and integrations</th><td class="p">Bot tokens and webhooks work in unencrypted communities. No bot library ecosystem yet.</td><td class="y">Large ecosystem</td></tr>
+<tr><th>Apps</th><td class="n">Browser only. Installable as a web app. No native desktop or mobile apps yet.</td><td class="y">Desktop, mobile, console</td></tr>
+<tr><th>Source code</th><td class="y">AGPL-3.0, all of it</td><td class="n">Closed source</td></tr>
+<tr><th>Self-hosting</th><td class="y">One Node process and one SQLite file</td><td class="n">Not possible</td></tr>
+<tr><th>Data export and deletion</th><td class="y">Self-serve export and real account deletion</td><td class="p">Data package on request</td></tr>
+<tr><th>Ads, tracking, ID checks</th><td class="y">None. No ID or face scans.</td><td class="p">Varies by region and feature</td></tr>
+<tr><th>Scale and reliability</th><td class="n">One Mac mini. No uptime promise.</td><td class="y">Global infrastructure</td></tr>
+<tr><th>Community size</th><td class="n">Just starting</td><td class="y">Where your friends already are</td></tr>
+</tbody></table></div>
+<h2>The honest summary</h2>
+<p>If you need video, screen sharing, a huge bot ecosystem, mobile apps or your friends are already there, use Discord today. If you want private text, a codebase you can read and a server you can run, Converune is an alpha worth trying. We do not claim performance wins over Discord: no head-to-head benchmark has been run, and until one is, none is claimed. Our own load numbers are in the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/BENCHMARKS.md">benchmarks document</a> with their limits.</p>
+<p>Sources: <a href="https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted">Discord on call encryption</a> · <a href="https://www.techrepublic.com/article/news-discord-dave-end-to-end-encryption/">TechRepublic on text chats</a></p>
+""")
+
+pages['security'] = ("Privacy and security", "Exactly what Converune encrypts, what it cannot hide, and what has and has not been verified.", """
+<h1>Privacy and security, with the limits stated.</h1>
+<p>We would rather tell you what does not work than sell you a promise. Everything here matches the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/adr/0003-e2ee.md">encryption design record</a> and the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/THREAT_MODEL.md">threat model</a>.</p>
+<h2>What is end-to-end encrypted</h2>
+<ul><li>Messages, edits, reactions and images in encrypted communities (the default), DMs and group chats.</li>
+<li>Uses MLS (RFC 9420) via the open-source <code>ts-mls</code> library. We did not invent any cryptography.</li>
+<li>Images are encrypted in your browser with AES-256-GCM; the key travels inside the encrypted message.</li>
+<li>Safety codes let two people compare keys out of band.</li></ul>
+<h2>What the server can still see</h2>
+<ul><li>Who is in which community, DM or group, and when messages are sent and how large they are.</li>
+<li>Usernames, account creation time and, for voice, which accounts are connected.</li>
+<li>Voice audio is peer-to-peer and encrypted in transit by WebRTC, but not end-to-end encrypted by an MLS-derived key. Peers can see each other's network addresses.</li></ul>
+<h2>Known limits</h2>
+<ul><li><strong>Not audited.</strong> No independent security review of the MLS library or of Converune exists yet.</li>
+<li>New members read only messages sent after they join, and another member must be online to add them.</li>
+<li>No multi-device sync and no key backup. Lose your browser's stored keys and you lose old messages.</li>
+<li>Trust on first use: nothing proves a key belongs to a person unless you compare safety codes.</li>
+<li>A community that turns encryption off lets the server read its messages, and says so on screen.</li></ul>
+<h2>Accounts and abuse</h2>
+<ul><li>Passwords hashed with scrypt; optional authenticator-app two-factor; recovery code; session list with remote sign-out.</li>
+<li>Rate limiting on sign-up, sign-in and writes; strict content security policy with no inline scripts.</li>
+<li>Reporting, community moderation tools and an audit log. No ID or face scans.</li>
+<li>Export your data, and delete your account for real.</li></ul>
+<h2>Report a vulnerability</h2>
+<p>Use GitHub's private vulnerability reporting on the <a href="https://github.com/willmakesrandomshit/converune/security">repository's Security tab</a>. See <a href="https://github.com/willmakesrandomshit/converune/blob/main/SECURITY.md">SECURITY.md</a> for scope and timelines.</p>
+""")
+
+pages['docs'] = ("Documentation", "Self-hosting, configuration, backups and the developer API for Converune.", """
+<h1>Documentation</h1>
+<div class="toc"><a href="#self-host">Self-host</a><a href="#config">Configuration</a><a href="#docker">Docker</a><a href="#admin">Admin and backups</a><a href="#api">Developer API</a><a href="#dev">Develop</a></div>
+<h2 id="self-host">Self-host</h2>
+<p>You need Node.js 24 or newer. There is one runtime dependency and no database server.</p>
+<pre><code>git clone https://github.com/willmakesrandomshit/converune
+cd converune
+npm ci --omit=dev
+PORT=8080 DATA_DIR=./data node src/main.ts</code></pre>
+<p>Put it behind a TLS-terminating reverse proxy or tunnel and set <code>TRUST_PROXY=1</code> so rate limits see real client addresses. Voice needs HTTPS.</p>
+<h2 id="config">Configuration</h2>
+<div class="tablewrap"><table><thead><tr><th>Variable</th><th>Meaning</th></tr></thead><tbody>
+<tr><td><code>PORT</code>, <code>HOST</code></td><td>Listen address. Default loopback.</td></tr>
+<tr><td><code>DATA_DIR</code></td><td>Where the SQLite database, uploads and automatic backups live.</td></tr>
+<tr><td><code>BASE_PATH</code></td><td>Serve under a prefix such as <code>/converune</code>.</td></tr>
+<tr><td><code>LEGACY_BASE_PATH</code></td><td>Redirect an old prefix (for example <code>/concord</code>) to <code>BASE_PATH</code>.</td></tr>
+<tr><td><code>TRUST_PROXY</code></td><td>Set to <code>1</code> behind one reverse proxy.</td></tr>
+<tr><td><code>REGISTRATION</code></td><td><code>closed</code> disables new sign-ups.</td></tr>
+</tbody></table></div>
+<h2 id="docker">Docker</h2>
+<pre><code>docker compose up -d</code></pre>
+<p>The repository includes a <code>Dockerfile</code> and <code>docker-compose.yml</code>. The image is built in CI; it has not been run on every platform.</p>
+<h2 id="admin">Admin and backups</h2>
+<pre><code>DATA_DIR=./data node src/cli.ts make-admin &lt;username&gt;</code></pre>
+<p>The database is backed up automatically every six hours (last 14 kept) into <code>DATA_DIR/backups</code>. Copy them off the machine yourself. A restore has not been rehearsed, so test yours.</p>
+<h2 id="api">Developer API</h2>
+<p>A JSON REST API with a WebSocket for live events. Every endpoint, with examples, is in <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/API.md">docs/API.md</a>. Bots and webhooks work only in communities that opted out of encryption, because a bot cannot read messages the server cannot read. There is no public bot SDK yet.</p>
+<h2 id="dev">Develop</h2>
+<pre><code>npm ci
+npm run typecheck
+npm test
+node e2e/two-users.e2e.ts   # two real browsers
+npm run build:e2ee          # rebuild the browser encryption bundle</code></pre>
+<p>See <a href="%BASE%/contribute">Contribute</a>.</p>
+""")
+
+pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordered, and what it will not build.", """
+<h1>Roadmap</h1>
+<p>One person is building this. Nothing here is a date. Items move when they are done and verified, and the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/LEDGER.md">engineering ledger</a> records what has been tested.</p>
+<h2>Next</h2><ul>
+<li>Video and screen sharing</li><li>TURN relay support so voice works behind strict networks</li>
+<li>Threads and forums</li><li>Custom emoji and stickers</li>
+<li>Adding devices and members to existing encrypted conversations; encrypted key backup</li>
+<li>Accessibility audit with real assistive technology</li>
+<li>Head-to-head benchmarks against other chat servers, published with method and limits</li></ul>
+<h2>Later</h2><ul>
+<li>Desktop and mobile apps, push notifications</li><li>On-device search for encrypted communities</li>
+<li>Importers that use only official, user-authorised exports (never account tokens or scraping)</li>
+<li>A WilBot integration as an optional bot, and tooling to help port Discord bots</li>
+<li>Optional Postgres backend; federation research; independent security audit</li></ul>
+<h2>Will not build</h2><ul><li>Ads, tracking, selling data, ID or face-scan age checks.</li></ul>
+""")
+
+pages['changelog'] = ("Changelog", "Every notable change to Converune.", """
+<h1>Changelog</h1>
+<div class="release"><h3>Rename to Converune</h3><time>2026-12-18</time><p>The project is now Converune. New logo, app icon, colours and website. The old <code>/concord</code> address redirects to <code>/converune</code>, existing accounts and data carry over, and your encrypted-message keys stay in your browser unchanged.</p></div>
+<div class="release"><h3>End-to-end encrypted communities and images</h3><time>2026-12-18</time><p>Channels in communities are encrypted by default, along with images. Members join and leave encrypted groups automatically.</p></div>
+<div class="release"><h3>End-to-end encrypted DMs and group chats</h3><time>2026-12-18</time><p>MLS (RFC 9420) conversations with safety codes.</p></div>
+<div class="release"><h3>Public alpha</h3><time>2026-12-18</time><p>Accounts with two-factor, communities, roles, replies, reactions, uploads, search, voice channels, moderation, bots and webhooks, data export and deletion, admin panel.</p></div>
+""")
+
+pages['contribute'] = ("Contribute", "How to help build Converune: code, testing, design, documentation and security review.", """
+<h1>Help build it.</h1>
+<p>This is a small project, so every contribution is visible. The most useful things right now:</p>
+<ul><li><strong>Break it.</strong> Use the alpha, then open an issue with steps to reproduce.</li>
+<li><strong>Review the encryption.</strong> The design is in a short record. Independent eyes matter more than anything else here.</li>
+<li><strong>Test on your network.</strong> Voice across different NATs and browsers is the least tested part.</li>
+<li><strong>Accessibility.</strong> Screen reader and keyboard reports from real users.</li>
+<li><strong>Code.</strong> Pick anything under <a href="%BASE%/roadmap">Next</a>, and open an issue first so we do not overlap.</li></ul>
+<p>Read <a href="https://github.com/willmakesrandomshit/converune/blob/main/CONTRIBUTING.md">CONTRIBUTING.md</a> and the <a href="https://github.com/willmakesrandomshit/converune/blob/main/CODE_OF_CONDUCT.md">code of conduct</a>. The project is licensed AGPL-3.0; the licence choice is provisional and explained in <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/adr/0002-licence.md">ADR 0002</a>. Contributions are accepted under the same licence.</p>
+<p><a class="btn" href="https://github.com/willmakesrandomshit/converune/issues">Open an issue</a></p>
+""")
+
+pages['download'] = ("Download", "Converune runs in your browser and can be installed as a web app. Native apps are not built yet.", """
+<h1>Download</h1>
+<p>There are no native apps yet, and we will not pretend otherwise. Converune runs in any modern browser and can be installed as a web app:</p>
+<ul><li><strong>Chrome, Edge:</strong> open <a href="%BASE%/app">the app</a> and choose Install in the address bar.</li>
+<li><strong>Safari on iPhone or iPad:</strong> Share, then Add to Home Screen.</li></ul>
+<p>Want to run the server instead? See <a href="%BASE%/docs#self-host">self-hosting</a>. Desktop and mobile apps are on the <a href="%BASE%/roadmap">roadmap</a>.</p>
+""")
+
+pages['brand'] = ("Brand and design system", "The Converune logo, colours, type and design principles.", """
+<h1>Brand and design system</h1>
+<p>The mark is three strokes converging on one bright point: separate voices meeting in one place. It is original, drawn for this project, and free to use for describing or linking to Converune.</p>
+<h2>Logo</h2>
+<div class="logos">
+<figure><img src="%BASE%/assets/brand/mark.svg" alt="Converune mark" width="84" height="84"><figcaption>mark.svg</figcaption></figure>
+<figure class="darkbg"><img src="%BASE%/assets/brand/mark-light.svg" alt="Converune mark for dark backgrounds" width="84" height="84"><figcaption>mark-light.svg</figcaption></figure>
+<figure><img src="%BASE%/assets/brand/wordmark.svg" alt="Converune wordmark" width="220" height="43"><figcaption>wordmark.svg</figcaption></figure>
+<figure class="darkbg"><img src="%BASE%/assets/brand/wordmark-light.svg" alt="Converune wordmark for dark backgrounds" width="220" height="43"><figcaption>wordmark-light.svg</figcaption></figure>
+<figure><img src="%BASE%/assets/brand/icon-512.png" alt="Converune app icon" width="84" height="84"><figcaption>icon-512.png</figcaption></figure>
+</div>
+<p>The wordmark is lowercase, heavy and tightly tracked. On this site it is live text in the system font, so the SVG file depends on the viewer's installed fonts. Custom lettering is future work.</p>
+<h2>Colour</h2>
+<div class="swatches">
+<div class="sw c2D5BFF"><b>Converune blue</b>#2D5BFF</div><div class="sw c0A0F22"><b>Midnight</b>#0A0F22</div><div class="sw c7CF2FF dk"><b>Signal</b>#7CF2FF</div><div class="sw cF4F6FD dk"><b>Paper</b>#F4F6FD</div>
+<div class="sw cFFB347 dk"><b>Amber voice</b>#FFB347</div><div class="sw c3DDC97 dk"><b>Green voice</b>#3DDC97</div><div class="sw cFF6B8B dk"><b>Rose voice</b>#FF6B8B</div><div class="sw cB58CFF dk"><b>Violet voice</b>#B58CFF</div>
+</div>
+<p>Blue carries actions; signal marks the meeting point; the voice colours tell people apart in a conversation. Light, dark and high-contrast themes ship in the app.</p>
+<h2>Principles</h2>
+<ul><li>Content first: conversation is the interface, not chrome around it.</li><li>Colour carries meaning, never decoration alone.</li><li>One memorable thing per screen, and quiet everything else.</li><li>Keyboard, screen-reader and reduced-motion support are requirements, not extras.</li><li>Words say what happens, in plain language.</li></ul>
+<p>Full tokens and rules: <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/DESIGN.md">docs/DESIGN.md</a>. Social image and avatar: <a href="%BASE%/assets/brand/og.png">og.png</a>, <a href="%BASE%/assets/brand/avatar.png">avatar.png</a>.</p>
+""")
+
+os.makedirs('public/site', exist_ok=True)
+for name, (title, desc, body) in pages.items():
+    open(f'public/site/{name}.html', 'w').write(HEAD.format(title=title, desc=desc) + body + TAIL)
+print('wrote', ', '.join(pages))

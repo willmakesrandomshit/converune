@@ -49,7 +49,7 @@ test('e2ee DM: real MLS group, server stores only ciphertext, plaintext is refus
 });
 
 test('e2ee: SQLite file contains no plaintext (db, wal and shm scanned)', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'concord-e2ee-'));
+  const dir = mkdtempSync(join(tmpdir(), 'converune-e2ee-'));
   const { app, base } = await setup({ dbPath: join(dir, 'c.db') });
   const alice = await reg(base, 'alice'), bob = await reg(base, 'bob');
   const A = await e2eeClient(base, alice), B = await e2eeClient(base, bob);
@@ -138,7 +138,7 @@ test('e2ee: key package identity must match the account it was served for', asyn
 });
 
 test('e2ee: setup rules, idempotent sends, blocking, account deletion wipes ciphertext', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'concord-e2ee-'));
+  const dir = mkdtempSync(join(tmpdir(), 'converune-e2ee-'));
   const { app, base } = await setup({ dbPath: join(dir, 'c.db') });
   const alice = await reg(base, 'alice'), bob = await reg(base, 'bob');
   const A = await e2eeClient(base, alice), B = await e2eeClient(base, bob);

@@ -1,6 +1,6 @@
-# Concord API (alpha: may change without notice)
+# Converune API (alpha: may change without notice)
 
-Base: `<origin><basePath>/api` (hosted alpha: `https://wilbot.link/concord/api`). JSON in and out. Authenticate with `Authorization: Bearer <token>`. Tokens come from `POST /login`, `POST /register`, `POST /recover`, or a bot token (Settings → Developers). Errors are `{"error": "..."}` with a meaningful HTTP status; `429` means rate-limited. This list is derived from `src/server.ts`; that file is the source of truth.
+Base: `<origin><basePath>/api` (hosted alpha: `https://wilbot.link/converune/api`). JSON in and out. Authenticate with `Authorization: Bearer <token>`. Tokens come from `POST /login`, `POST /register`, `POST /recover`, or a bot token (Settings → Developers). Errors are `{"error": "..."}` with a meaningful HTTP status; `429` means rate-limited. This list is derived from `src/server.ts`; that file is the source of truth.
 
 ## Account
 | Method & path | Notes |

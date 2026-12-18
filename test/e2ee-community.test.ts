@@ -30,7 +30,7 @@ async function joinVia(base: string, owner: any, oc: any, c: any, who: any, wc: 
 const view = async (cl: any, u: any, base: string, c: any, ch: string) => { await cl.c.syncCommunity(c.id); return cl.c.view(c.id, await msgs(base, u, ch), { community: true }); };
 
 test('encrypted community: join, multi-channel chat, edits/reactions/replies, server sees only ciphertext', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'concord-ec-'));
+  const dir = mkdtempSync(join(tmpdir(), 'converune-ec-'));
   const { app, base } = await setup({ dbPath: join(dir, 'c.db') });
   const alice = await reg(base, 'alice'), bob = await reg(base, 'bob');
   const A = await e2eeClient(base, alice), B = await e2eeClient(base, bob);
@@ -137,7 +137,7 @@ test('encrypted community: concurrent senders recover from stale epochs; commit 
 });
 
 test('encrypted images: client-side AES-GCM, server holds an opaque blob, members decrypt, outsiders cannot fetch', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'concord-img-'));
+  const dir = mkdtempSync(join(tmpdir(), 'converune-img-'));
   const { app, base } = await setup({ dbPath: join(dir, 'c.db') });
   const alice = await reg(base, 'alice'), bob = await reg(base, 'bob'), eve = await reg(base, 'eve');
   const A = await e2eeClient(base, alice), B = await e2eeClient(base, bob);

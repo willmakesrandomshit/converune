@@ -133,7 +133,7 @@ test('account security: recovery code, TOTP 2FA with replay protection, password
 
     // 2FA
     const setup2 = (await call(base, 'POST', '/me/totp/setup', a.token)).data;
-    assert.match(setup2.uri, /^otpauth:\/\/totp\/Concord:alice\?secret=/);
+    assert.match(setup2.uri, /^otpauth:\/\/totp\/Converune:alice\?secret=/);
     assert.equal((await call(base, 'POST', '/me/totp/enable', a.token, { code: '000000' })).status, 400);
     const step = Math.floor(Date.now() / 30000);
     assert.equal((await call(base, 'POST', '/me/totp/enable', a.token, { code: totpAt(setup2.secret, step) })).status, 200);
@@ -201,7 +201,7 @@ test('data export and account deletion', async () => {
 
     const exp = await call(base, 'GET', '/me/export', b.token);
     assert.equal(exp.status, 200);
-    assert.equal(exp.data.format, 'concord-user-export-v1');
+    assert.equal(exp.data.format, 'converune-user-export-v1');
     assert.equal(exp.data.messages[0].content, 'bob was here');
     assert.equal(JSON.stringify(exp.data).includes('pw_hash'), false);
 
@@ -312,7 +312,7 @@ test('bots, webhooks, discovery, structure export/import, channel kinds', async 
     await call(base, 'POST', `/communities/${c.id}/channels`, a.token, { name: 'Voice Lounge', kind: 'voice' });
     assert.equal((await call(base, 'GET', `/communities/${c.id}/export`, b.token)).status, 403);
     const exp = (await call(base, 'GET', `/communities/${c.id}/export`, a.token)).data;
-    assert.equal(exp.format, 'concord-structure-v1'); assert.deepEqual(exp.channels.map((x: any) => x.kind), ['text', 'voice']);
+    assert.equal(exp.format, 'converune-structure-v1'); assert.deepEqual(exp.channels.map((x: any) => x.kind), ['text', 'voice']);
     const imp = await call(base, 'POST', '/communities/import', d.token, exp);
     assert.equal(imp.status, 201); assert.equal(imp.data.channels.length, 2); assert.equal(imp.data.channels[1].name, 'voice-lounge');
     assert.equal((await call(base, 'POST', '/communities/import', d.token, { format: 'discord-dump' })).status, 400);
@@ -365,21 +365,21 @@ test('voice signalling: membership enforced, signals relayed only inside a room,
   } finally { await app.close(); }
 });
 
-test('base path hosting (/concord) serves app, API and websocket under the prefix only', async () => {
-  const { app, base } = await setup({ basePath: '/concord' });
+test('base path hosting (/converune) serves app, API and websocket under the prefix only', async () => {
+  const { app, base } = await setup({ basePath: '/converune' });
   try {
-    const home = await fetch(`${base}/concord/`);
+    const home = await fetch(`${base}/converune/`);
     assert.equal(home.status, 200);
     assert.equal((await fetch(`${base}/api/config`)).status, 404, 'nothing is served outside the prefix');
-    const cfg = await fetch(`${base}/concord/api/config`);
+    const cfg = await fetch(`${base}/converune/api/config`);
     assert.equal(cfg.status, 200);
     assert.equal(cfg.headers.get('cache-control'), 'no-store');
-    const r = await fetch(`${base}/concord/api/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'prefixed', password: PW }) });
+    const r = await fetch(`${base}/converune/api/register`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username: 'prefixed', password: PW }) });
     const { token } = await r.json() as any;
-    const ws = listen(app.port, token, '/concord/ws');
+    const ws = listen(app.port, token, '/converune/ws');
     await ws.waitFor((x) => x.type === 'ready');
     ws.ws.close();
-    assert.equal((await fetch(`${base}/concord/assets/../../package.json`)).status, 404);
-    assert.equal((await fetch(`${base}/concord/legal/terms`)).status, 200);
+    assert.equal((await fetch(`${base}/converune/assets/../../package.json`)).status, 404);
+    assert.equal((await fetch(`${base}/converune/legal/terms`)).status, 200);
   } finally { await app.close(); }
 });
