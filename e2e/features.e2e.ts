@@ -1,0 +1,144 @@
+// Browser acceptance test for the second feature tranche: drives the real UI in real Chromium contexts.
+import { chromium } from 'playwright';
+import type { Page } from 'playwright';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { writeFileSync, mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createApp } from '../src/server.ts';
+import { call, listen, PNG } from '../test/helpers.ts';
+
+const PW = 'correct-horse-battery';
+const dir = mkdtempSync(join(tmpdir(), 'cvf-'));
+const pngFile = join(dir, 'wow.png'); writeFileSync(pngFile, PNG);
+const wavFile = join(dir, 'boop.wav'); writeFileSync(wavFile, Buffer.concat([Buffer.from('RIFF'), Buffer.from([36, 0, 0, 0]), Buffer.from('WAVEfmt '), Buffer.alloc(40)]));
+const pageSrv = createServer((_q, r) => { r.writeHead(200, { 'content-type': 'text/html' }); r.end('<html><head><meta property="og:title" content="Example Preview Title"><meta name="description" content="Fetched by the server"></head></html>'); });
+await new Promise<void>((r) => pageSrv.listen(0, '127.0.0.1', r));
+const previewUrl = `http://127.0.0.1:${(pageSrv.address() as any).port}/x`;
+const app = await createApp({ rateLimit: false, basePath: '/converune', iceServers: [], allowPrivateFetch: true });
+const origin = `http://localhost:${app.port}`, url = `${origin}/converune/app`, api = `${origin}/converune`;
+const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--allow-loopback-in-peer-connection', '--disable-features=WebRtcHideLocalIpsWithMdns'] });
+
+async function signUp(page: Page, name: string) {
+  await page.goto(url); await page.fill('input[name=username]', name); await page.fill('input[name=password]', PW); await page.click('button[value=register]');
+  await page.waitForSelector('dialog[open] #rc'); await page.click('dialog[open] button:has-text("I have saved it")'); await page.waitForSelector('#conn.on');
+}
+async function dialog(page: Page, title: string, fill: Record<string, string>, submit: string) {
+  await page.waitForSelector(`dialog[open] h2:has-text("${title}")`);
+  for (const [k, v] of Object.entries(fill)) { const f = page.locator(`dialog[open] [name=${k}]`); if ((await f.evaluate((n) => n.tagName)) === 'SELECT') await f.selectOption(v); else await f.fill(v); }
+  await page.click(`dialog[open] button:has-text("${submit}")`);
+}
+const msg = (p: Page, t: string) => p.locator('#msgs li', { hasText: t });
+const say = async (p: Page, t: string) => { await p.fill('#text', t); await p.press('#text', 'Enter'); };
+async function upload(page: Page, trigger: string, file: string) { const [fc] = await Promise.all([page.waitForEvent('filechooser'), page.click(trigger)]); await fc.setFiles(file); }
+let failed = false;
+try {
+  const mk = async () => { const c = await browser.newContext({ viewport: { width: 1200, height: 800 } }); await c.grantPermissions(['notifications', 'microphone']); return c.newPage(); };
+  const A = await mk(), B = await mk(), C = await mk();
+  const errors: string[] = [];
+  for (const p of [A, B, C]) { p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403|404|409|422|429|503|Failed to load resource|Push API in incognito/.test(m.text()) && errors.push(m.text())); }
+  await signUp(A, 'alice'); await signUp(B, 'bobby');
+  await A.click('button[title="Create community"]'); await dialog(A, 'Create a community', { name: 'Hall', privacy: 'open' }, 'Create'); await A.waitForSelector('#cname:has-text("Hall")');
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
+  const code = (await A.textContent('dialog[open] code.blk'))!.trim(); await A.keyboard.press('Escape');
+  await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a community', { code }, 'Join'); await B.waitForSelector('#cname:has-text("Hall")');
+  await A.waitForTimeout(500);
+
+  // ---- rules gate: required rules, a later joiner must agree before posting; existing members are exempt
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Edit rules")');
+  await Promise.all([A.waitForResponse((r) => r.url().includes('/onboarding') && r.request().method() === 'PUT'), dialog(A, 'Rules and welcome', { welcome: 'Glad you are here', rules: 'Be kind to each other.', required: 'yes' }, 'Save')]); await A.keyboard.press('Escape').catch(() => {});
+  await say(B, 'bobby can still post'); await msg(A, 'bobby can still post').waitFor();
+  await signUp(C, 'carol'); await C.click('button[title="Join with invite code"]'); await dialog(C, 'Join a community', { code }, 'Join');
+  await C.waitForSelector('dialog[open] h2:has-text("Welcome to Hall")'); await C.waitForSelector('dialog[open] .rules:has-text("Be kind")');
+  await C.click('dialog[open] button:has-text("Read only for now")'); await C.waitForSelector('dialog[open]', { state: 'detached' });
+  await say(C, 'let me in'); await C.waitForSelector('#msgs li.failed, #msgs li:has-text("accept the community rules")', { timeout: 8000 });
+  assert.equal(await msg(A, 'let me in').count(), 0, 'a message from someone who has not agreed is not posted');
+  await C.click('#cname'); // reopen onboarding by re-picking the community
+  await C.reload(); await C.waitForSelector('#conn.on'); await C.waitForSelector('dialog[open] h2:has-text("Welcome to Hall")', { timeout: 8000 });
+  await C.click('dialog[open] button:has-text("I agree")'); await C.waitForSelector('#toast.show:has-text("post now")');
+  await say(C, 'carol agrees and posts'); await msg(A, 'carol agrees and posts').waitFor({ timeout: 8000 });
+  console.log('rules: gate blocks posting until accepted, then allows it');
+
+  // ---- auto-moderation: blocked word refused for members, allowed for admins
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Edit rules for blocking")');
+  await Promise.all([A.waitForResponse((r) => r.url().includes('/automod') && r.request().method() === 'PUT'), dialog(A, 'Auto-moderation', { words: 'frobnicate', links: 'no', mentions: '0' }, 'Save')]); await A.keyboard.press('Escape').catch(() => {});
+  await say(B, 'please frobnicate the widget'); await B.waitForTimeout(1500);   await B.waitForSelector('#msgs li.failed', { timeout: 8000 });
+  assert.equal(await msg(A, 'frobnicate').count(), 0, 'blocked message never reaches others');
+  await B.click('#msgs li.failed button:has-text("Discard")');
+  await say(A, 'admins may frobnicate'); await msg(B, 'admins may frobnicate').waitFor({ timeout: 8000 });
+  console.log('automod: member message blocked and not stored, admin exempt');
+
+  // ---- stickers: admin uploads, member sends via the picker, others see it
+  await A.click('#manage'); await upload(A, 'dialog[open] button:has-text("Add sticker")', pngFile);
+  await dialog(A, 'Sticker name', { name: 'wow' }, 'Add'); await A.waitForSelector('#toast.show:has-text("Sticker added")'); await A.keyboard.press('Escape').catch(() => {});
+  await B.reload(); await B.waitForSelector('#conn.on'); await B.click('#emobtn'); await B.fill('dialog[open] input[type=search]', 'wow'); await B.click('dialog[open] .egrid button');
+  await msg(A, '').last().locator('img.sticker').waitFor({ timeout: 8000 }); await B.waitForSelector('#msgs img.sticker');
+  console.log('stickers: uploaded, picked from the emoji picker, rendered large for the other member');
+
+  // ---- link previews: opt-in, server fetches, card rendered
+  await say(A, `look ${previewUrl}`); await msg(B, 'look').waitFor({ timeout: 8000 });
+  assert.equal(await B.locator('.lpcard').count(), 0, 'off by default: nothing is fetched');
+  await B.click('#settings'); await B.click('dialog[open] label.chk input'); await B.keyboard.press('Escape');
+  await B.waitForSelector('.lpcard:has-text("Example Preview Title")', { timeout: 10000 });
+  console.log('link previews: off by default, card appears after opting in');
+
+  // ---- push: the UI reports honestly when the browser cannot subscribe (headless has no push service)
+  await B.click('#settings'); await B.click('dialog[open] button:has-text("Turn on push notifications")');
+  await B.waitForSelector('#toast.show', { timeout: 15000 }); const pushToast = await B.textContent('#toast');
+  assert.ok(/push/i.test(pushToast ?? ''), 'push button gives feedback: ' + pushToast); console.log('push button feedback in headless Chromium:', pushToast); await B.keyboard.press('Escape');
+
+  // ---- soundboard + stage + voice
+  await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'lounge', kind: 'voice' }, 'Create');
+  await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'town-hall', kind: 'stage' }, 'Create');
+  await A.click('#manage'); await upload(A, 'dialog[open] button:has-text("Add sound")', wavFile);
+  await dialog(A, 'Sound name', { name: 'boop' }, 'Add'); await A.waitForSelector('#toast.show:has-text("Sound added")'); await A.keyboard.press('Escape').catch(() => {});
+  await B.waitForSelector('#clist button:has-text("lounge")');
+  await B.evaluate(() => { (window as any).__plays = 0; const o = HTMLMediaElement.prototype.play; HTMLMediaElement.prototype.play = function () { (window as any).__plays++; return o.call(this); }; });
+  await A.click('#clist button:has-text("lounge")'); await B.click('#clist button:has-text("lounge")'); await A.waitForSelector('#voicebar:not([hidden])'); await B.waitForSelector('#voicebar:not([hidden])');
+  await A.waitForTimeout(1500); const before = await B.evaluate(() => (window as any).__plays);
+  await A.click('#vsounds'); await A.click('dialog[open] .sbgrid button:has-text("boop")'); await A.keyboard.press('Escape');
+  await B.waitForFunction((n) => (window as any).__plays > n, before, { timeout: 8000 });
+  console.log('soundboard: clip played in the other person\'s browser');
+  await A.click('#vleave'); await B.click('#vleave');
+  await A.click('#clist button:has-text("town-hall")'); await B.click('#clist button:has-text("town-hall")');
+  await A.waitForSelector('#stagebar:has-text("On stage: alice")'); await B.waitForSelector('#stagebar:has-text("audience")');
+  await B.click('#vhand'); await A.waitForSelector('#stagebar button:has-text("Invite to speak")', { timeout: 8000 });
+  await A.click('#stagebar button:has-text("Invite to speak")'); await B.waitForSelector('#stagebar:has-text("You can speak")', { timeout: 8000 });
+  console.log('stage: audience raises hand, moderator invites, speaker status updates live');
+  await A.click('#vleave'); await B.click('#vleave');
+
+  // ---- slash commands + buttons with a real bot over the API and websocket
+  const aTok = await A.evaluate(() => localStorage.getItem('cc_token') ?? '');
+  const tokenKey = await A.evaluate(() => Object.keys(localStorage).concat(Object.keys(sessionStorage)).join(','));
+  if (!aTok) throw new Error('could not read alice session token; storage keys: ' + tokenKey);
+  const b = (await call(api, 'POST', '/bots', aTok, { name: 'dicey' })).data;
+  assert.ok(b.token, JSON.stringify(b));
+  await call(api, 'POST', `/invites/${code}/join`, b.token); await call(api, 'POST', `/bots/${b.id}/commands`, aTok, { name: 'roll', description: 'Roll dice' });
+  const wb = listen(app.port, b.token, '/converune/ws'); await new Promise((r) => setTimeout(r, 400));
+  await B.reload(); await B.waitForSelector('#conn.on'); await B.click('#text'); await B.keyboard.type('/ro'); await B.waitForSelector('#ac:not([hidden]) button:has-text("/roll")'); await B.keyboard.press('Tab');
+  await B.keyboard.type('2d6'); await B.press('#text', 'Enter');
+  const ev = await wb.waitFor((e) => e.type === 'interaction' && e.command === 'roll', 5000); assert.equal(ev.args, '2d6'); assert.equal(ev.user.username, 'bobby');
+  const posted = await call(api, 'POST', `/channels/${ev.channelId}/messages`, b.token, { content: 'You rolled 7', components: [{ id: 'again', label: 'Roll again', style: 'primary' }] }); assert.equal(posted.status, 201);
+  await B.waitForSelector('.comps button:has-text("Roll again")', { timeout: 8000 }); await B.click('.comps button:has-text("Roll again")');
+  const click = await wb.waitFor((e) => e.type === 'interaction' && e.customId === 'again', 5000); assert.equal(click.user.username, 'bobby');
+  wb.ws.close(); console.log('slash command: autocompleted in the composer, delivered to the bot; bot button clicked and delivered back');
+
+  // ---- DM call: A opens a DM with bobby, calls, B gets the ring dialog and joins
+  await A.click('#members .member:has-text("bobby")'); await A.click('dialog[open] button:has-text("Message")');
+  await A.waitForSelector('#callbtn:not([hidden])'); await A.click('#callbtn');
+  await B.waitForSelector('dialog[open] h2:has-text("Incoming call")', { timeout: 8000 }); await B.click('dialog[open] button:has-text("Join call")');
+  await A.waitForSelector('#voicebar:not([hidden])'); await B.waitForSelector('#voicebar:not([hidden])');
+  console.log('DM call: ring dialog shown to the other person, both joined the call channel');
+  await A.click('#vleave'); await B.click('#vleave');
+
+  // ---- phone-sized layout: no horizontal overflow on the main screens (emulation, not a real phone)
+  const M = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage();
+  await M.goto(url); const over = async (label: string) => assert.ok(await M.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `no horizontal overflow: ${label}`);
+  await over('sign in'); await M.fill('input[name=username]', 'alice'); await M.fill('input[name=password]', PW); await M.click('button[value=login]'); await M.waitForSelector('#conn.on'); await over('app');
+  await M.click('#menu'); await over('channel list'); console.log('mobile layout: no horizontal overflow at 390px (emulated)');
+
+  assert.deepEqual(errors, [], 'no unexpected page errors: ' + errors.join(' | '));
+  console.log('FEATURES E2E OK');
+} catch (e) { failed = true; console.error('FEATURES E2E FAILED:', e); }
+finally { await browser.close(); await app.close(); pageSrv.close(); process.exit(failed ? 1 : 0); }

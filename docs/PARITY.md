@@ -81,7 +81,7 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Search in encrypted channels | Partial | Runs on your device over messages it has decrypted; pages back through history first. No persistent index. |
 | Message history paging | Yes | |
 | Read state / unread badges | Yes | |
-| Slash commands / interactions / components | Partial | Bots register commands; `/name args` goes to the connected bot as an interaction, and bots can attach up to 5 buttons. Unencrypted communities only, and the bot must be online. No modals, select menus or option autocomplete. |
+| Slash commands / interactions / components | Partial | Bots register commands; `/name args` goes to the connected bot as an interaction, and bots can attach up to 5 buttons. Unencrypted communities only, and the bot must be online. Bots are exempt from the rules gate. No modals, select menus or option autocomplete. |
 | Voice messages | No | |
 
 ## Direct messages

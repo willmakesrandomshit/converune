@@ -293,7 +293,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const cm = one<any>('SELECT kind, rules_required_at, automod FROM communities WHERE id = ?', ch.community_id);
     if (cm?.kind === 'community' && cm.rules_required_at) {
       const mm = one<any>('SELECT joined_at, rules_accepted_at, role FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
-      if (mm && mm.role === 'member' && mm.joined_at >= cm.rules_required_at && !mm.rules_accepted_at) throw new HttpError(403, 'accept the community rules to post');
+      if (mm && mm.role === 'member' && !one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', user.id) && mm.joined_at >= cm.rules_required_at && !mm.rules_accepted_at) throw new HttpError(403, 'accept the community rules to post');
     }
     const slow = one<{ slowmode: number }>('SELECT slowmode FROM channels WHERE id = ?', ch.id)?.slowmode ?? 0;
     if (slow > 0 && role(ch.community_id, user.id) === 'member') {

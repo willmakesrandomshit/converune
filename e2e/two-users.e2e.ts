@@ -348,6 +348,9 @@ try {
   await B.waitForSelector('#text:not([disabled])', { timeout: 20000 }); // A's browser adds B to the encrypted group
   await A.fill('#text', 'secret channel hello'); await A.press('#text', 'Enter');
   await msg(B, 'secret channel hello').waitFor({ timeout: 10000 });
+  // search inside an encrypted channel runs on this device only
+  await B.fill('#search', 'secret channel'); await B.press('#search', 'Enter'); await B.waitForSelector('dialog[open] h2:has-text("Results for")'); await B.waitForSelector('dialog[open]:has-text("searched on this device")'); await B.waitForSelector('dialog[open] :text("secret channel hello")'); await B.keyboard.press('Escape');
+  console.log('encrypted search: found on this device');
   await B.setInputFiles('#file', png);
   await B.waitForSelector('#staged:has-text("pixel.png")');
   await B.fill('#text', 'encrypted picture'); await B.press('#text', 'Enter');
