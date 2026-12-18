@@ -1,4 +1,4 @@
-# Hearthline (working name)
+# Concord (working name)
 
 An open, self-hostable community chat platform. **Status: pre-alpha, Phase 1 foundation in progress.** See [docs/LEDGER.md](docs/LEDGER.md) for exactly what works and what doesn't.
 
@@ -10,7 +10,7 @@ Requires Node >= 24 (uses built-in `node:sqlite` and TypeScript type stripping; 
 
 ```bash
 npm install
-npm start          # http://localhost:8080, data in ./data/hearthline.db
+npm start          # http://localhost:8080, data in ./data/concord.db
 npm test
 ```
 

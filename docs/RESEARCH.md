@@ -24,4 +24,4 @@ Sources are tech-press and blog summaries found via web search: directional, not
 Voice/video SFU bandwidth and object storage dominate. A £0 budget means self-hosted LiveKit on user hardware or free tiers; hosted voice at scale will need funding. *No cost figures are claimed here until benchmarked.*
 
 ## Naming
-"Hearthline": no chat/software hit in one web search. This is **not** a trademark clearance. Required before branding: UKIPO, USPTO, EUIPO, domain and GitHub checks, classes 9/38/42.
+"Concord": no chat/software hit in one web search. This is **not** a trademark clearance. Required before branding: UKIPO, USPTO, EUIPO, domain and GitHub checks, classes 9/38/42.

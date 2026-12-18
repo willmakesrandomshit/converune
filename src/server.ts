@@ -44,6 +44,10 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE UNIQUE INDEX IF NOT EXISTS messages_nonce ON messages(author_id, nonce) WHERE nonce IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_channel_seq ON messages(channel_id, seq);
 CREATE INDEX IF NOT EXISTS messages_channel_rev ON messages(channel_id, rev);
+CREATE TABLE IF NOT EXISTS blocks (
+  blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL, PRIMARY KEY (blocker_id, blocked_id));
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, community_id TEXT, actor_id TEXT, action TEXT NOT NULL,
   target TEXT, detail TEXT, created_at INTEGER NOT NULL);
@@ -86,6 +90,9 @@ export interface App { server: Server; port: number; close(): Promise<void> }
 export async function createApp(opts: AppOptions = {}): Promise<App> {
   const db = new DatabaseSync(opts.dbPath ?? ':memory:');
   db.exec(SCHEMA);
+  // migration: communities.kind ('community' | 'dm' | 'group'); DMs reuse the membership/permission machinery
+  if (!(db.prepare('PRAGMA table_info(communities)').all() as any[]).some((c) => c.name === 'kind'))
+    db.exec("ALTER TABLE communities ADD COLUMN kind TEXT NOT NULL DEFAULT 'community'");
   const limiter = new Limiter();
   const limited = opts.rateLimit !== false;
   const publicDir = opts.publicDir ?? join(import.meta.dirname, '..', 'public');
@@ -106,6 +113,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (RANK[r] < RANK[min]) throw new HttpError(403, 'insufficient permissions');
     return r;
   }
+  function assertCommunity(cid: string) {
+    if (one<{ kind: string }>('SELECT kind FROM communities WHERE id = ?', cid)?.kind !== 'community') throw new HttpError(400, 'not supported for direct conversations');
+  }
+  const blocked = (a: string, b: string) => !!one('SELECT 1 FROM blocks WHERE (blocker_id = ? AND blocked_id = ?) OR (blocker_id = ? AND blocked_id = ?)', a, b, b, a);
   function channelFor(chId: string, uid: string) {
     const ch = one<{ id: string; community_id: string }>('SELECT id, community_id FROM channels WHERE id = ?', chId);
     if (!ch || !role(ch.community_id, uid)) throw new HttpError(404, 'not found');
@@ -113,7 +124,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }
 
   // ---- realtime ----
-  const sockets = new Set<{ ws: WebSocket; userId: string | null; alive: boolean }>();
+  const sockets = new Set<{ ws: WebSocket; userId: string | null; tokenHash: string | null; alive: boolean }>();
+  const dropSessionSockets = (tokenHash: string) => { for (const c of sockets) if (c.tokenHash === tokenHash) c.ws.close(4401, 'session revoked'); };
   const send = (ws: WebSocket, o: unknown) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
   const publicMsg = (m: any) => ({
     id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id,
@@ -181,13 +193,70 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const user = userFromToken(auth);
     if (!user) throw new HttpError(401, 'authentication required');
 
-    if (method === 'POST' && path === '/api/logout') { run('DELETE FROM sessions WHERE token_hash = ?', sha(auth!)); return [200, { ok: true }]; }
+    if (method === 'POST' && path === '/api/logout') { run('DELETE FROM sessions WHERE token_hash = ?', sha(auth!)); dropSessionSockets(sha(auth!)); return [200, { ok: true }]; }
     if (method === 'GET' && path === '/api/me') return [200, { user }];
     if (method === 'GET' && path === '/api/sessions')
-      return [200, { sessions: all('SELECT created_at, user_agent FROM sessions WHERE user_id = ? ORDER BY created_at DESC', user.id) }];
+      return [200, { sessions: all<any>('SELECT rowid AS id, created_at, user_agent, token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC', user.id)
+        .map(({ token_hash, ...x }) => ({ ...x, current: token_hash === sha(auth!) })) }];
+    let r;
+    if (method === 'DELETE' && (r = m(/^\/api\/sessions\/(\d+)$/))) {
+      const row = one<{ token_hash: string }>('SELECT token_hash FROM sessions WHERE rowid = ? AND user_id = ?', Number(r[1]), user.id);
+      if (!row) throw new HttpError(404, 'not found');
+      run('DELETE FROM sessions WHERE token_hash = ?', row.token_hash); dropSessionSockets(row.token_hash);
+      return [200, { ok: true }];
+    }
+    if (method === 'GET' && (r = m(/^\/api\/users\/([A-Za-z0-9_]{3,32})$/))) {
+      const u = one<any>('SELECT id, username FROM users WHERE username = ?', r[1]);
+      if (!u) throw new HttpError(404, 'not found');
+      return [200, u];
+    }
+    if (method === 'GET' && path === '/api/blocks')
+      return [200, { blocks: all('SELECT u.id, u.username FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', user.id) }];
+    if ((method === 'POST' || method === 'DELETE') && (r = m(/^\/api\/blocks\/([\w-]+)$/))) {
+      if (r[1] === user.id) throw new HttpError(400, 'cannot block yourself');
+      if (!one('SELECT 1 FROM users WHERE id = ?', r[1])) throw new HttpError(404, 'not found');
+      if (method === 'POST') run('INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?,?,?)', user.id, r[1], now());
+      else run('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?', user.id, r[1]);
+      return [200, { ok: true }];
+    }
+
+    const dmShape = (c: any) => ({
+      id: c.id, kind: c.kind, channelId: one<{ id: string }>('SELECT id FROM channels WHERE community_id = ?', c.id)!.id,
+      members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id),
+    });
+    if (method === 'GET' && path === '/api/dms')
+      return [200, { dms: all("SELECT c.id, c.kind FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind != 'community' ORDER BY c.created_at", user.id).map(dmShape) }];
+    if (method === 'POST' && path === '/api/dms') {
+      if (limited) limiter.check(`dm:${user.id}`, 20, 3600_000);
+      const names = (await body(req)).usernames;
+      if (!Array.isArray(names) || names.length < 1 || names.length > 9 || names.some((n) => typeof n !== 'string')) throw new HttpError(400, 'invalid usernames');
+      const others = [...new Set(names.map((n: string) => n.toLowerCase()))].map((n) => one<any>('SELECT id, username FROM users WHERE username = ?', n));
+      if (others.some((o) => !o)) throw new HttpError(404, 'user not found');
+      const ids: string[] = [...new Set<string>(others.map((o: any) => o.id))].filter((i) => i !== user.id);
+      if (!ids.length) throw new HttpError(400, 'need at least one other person');
+      if (ids.some((i) => blocked(user.id, i))) throw new HttpError(403, 'cannot message this user');
+      const kind = ids.length === 1 ? 'dm' : 'group';
+      if (kind === 'dm') { // idempotent: reuse the existing 1:1 conversation
+        const ex = one<any>(`SELECT c.id, c.kind FROM communities c WHERE c.kind = 'dm'
+          AND EXISTS (SELECT 1 FROM members WHERE community_id = c.id AND user_id = ?) AND EXISTS (SELECT 1 FROM members WHERE community_id = c.id AND user_id = ?)`, user.id, ids[0]);
+        if (ex) return [200, dmShape(ex)];
+      }
+      const cid = randomUUID(), t = now();
+      db.exec('BEGIN');
+      try {
+        run("INSERT INTO communities (id, name, owner_id, created_at, kind) VALUES (?,?,?,?,?)", cid, kind, user.id, t, kind);
+        run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', cid, user.id, kind === 'group' ? 'owner' : 'member', t);
+        for (const i of ids) run("INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,'member',?)", cid, i, t);
+        run('INSERT INTO channels (id, community_id, name, created_at) VALUES (?,?,?,?)', randomUUID(), cid, 'chat', t);
+        db.exec('COMMIT');
+      } catch (e) { db.exec('ROLLBACK'); throw e; }
+      const shaped = dmShape({ id: cid, kind });
+      for (const i of ids) notifyUser(i, { type: 'dm.create', dm: shaped });
+      return [201, shaped];
+    }
 
     if (method === 'GET' && path === '/api/communities') {
-      const cs = all('SELECT c.id, c.name, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? ORDER BY c.created_at', user.id);
+      const cs = all('SELECT c.id, c.name, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = \'community\' ORDER BY c.created_at', user.id);
       return [200, { communities: cs.map((c: any) => ({ ...c, channels: all('SELECT id, name FROM channels WHERE community_id = ? ORDER BY created_at', c.id) })) }];
     }
     if (method === 'POST' && path === '/api/communities') {
@@ -204,8 +273,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [201, { id: cid, name, role: 'owner', channels: [{ id: chid, name: 'general' }] }];
     }
 
-    let r;
     if (method === 'POST' && (r = m(/^\/api\/communities\/([\w-]+)\/channels$/))) {
+      assertCommunity(r[1]);
       requireRole(r[1], user.id, 'admin');
       const name = str((await body(req)).name, 1, 64, 'name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
       const id = randomUUID();
@@ -215,6 +284,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [201, { id, name }];
     }
     if (method === 'POST' && (r = m(/^\/api\/communities\/([\w-]+)\/invites$/))) {
+      assertCommunity(r[1]);
       requireRole(r[1], user.id, 'admin');
       const b = await body(req);
       const code = randomBytes(12).toString('base64url');
@@ -244,6 +314,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if ((method === 'DELETE' || method === 'POST') && (r = m(/^\/api\/communities\/([\w-]+)\/members\/([\w-]+)(\/ban)?$/))) {
       const [, cid, target, ban] = r;
+      assertCommunity(cid);
       if ((method === 'POST') !== !!ban) throw new HttpError(405, 'method not allowed');
       const mine = requireRole(cid, user.id, 'admin');
       const theirs = role(cid, target);
@@ -260,6 +331,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { ok: true }];
     }
     if (method === 'POST' && (r = m(/^\/api\/communities\/([\w-]+)\/members\/([\w-]+)\/role$/))) {
+      assertCommunity(r[1]);
       requireRole(r[1], user.id, 'owner');
       const nr = (await body(req)).role;
       if (nr !== 'admin' && nr !== 'member') throw new HttpError(400, 'invalid role');
@@ -287,6 +359,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && (r = m(/^\/api\/channels\/([\w-]+)\/messages$/))) {
       const ch = channelFor(r[1], user.id);
       if (limited) limiter.check(`msg:${user.id}`, 30, 10_000);
+      if (one<any>('SELECT kind FROM communities WHERE id = ?', ch.community_id).kind === 'dm') {
+        const other = one<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', ch.community_id, user.id);
+        if (other && blocked(user.id, other.user_id)) throw new HttpError(403, 'cannot message this user');
+      }
       const b = await body(req);
       const content = str(b.content, 1, 4000, 'content');
       const nonce = typeof b.nonce === 'string' ? b.nonce.slice(0, 64) : null;
@@ -310,7 +386,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         const content = str((await body(req)).content, 1, 4000, 'content');
         run('UPDATE messages SET content = ?, edited_at = ?, rev = ? WHERE id = ?', content, now(), nextRev(), msg.id);
       } else {
-        if (msg.author_id !== user.id) requireRole(ch.community_id, user.id, 'admin');
+        if (msg.author_id !== user.id) {
+          if (one<any>('SELECT kind FROM communities WHERE id = ?', ch.community_id).kind !== 'community') throw new HttpError(403, 'only the author can delete');
+          requireRole(ch.community_id, user.id, 'admin');
+        }
         run('UPDATE messages SET deleted = 1, content = \'\', rev = ? WHERE id = ?', nextRev(), msg.id);
         if (msg.author_id !== user.id) audit(ch.community_id, user.id, 'message.delete', msg.id);
       }
@@ -351,7 +430,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
 
   const wss = new WebSocketServer({ server, path: '/ws', maxPayload: 4096 });
   wss.on('connection', (ws) => {
-    const c = { ws, userId: null as string | null, alive: true };
+    const c = { ws, userId: null as string | null, tokenHash: null as string | null, alive: true };
     sockets.add(c);
     const timer = setTimeout(() => { if (!c.userId) ws.close(4401, 'auth timeout'); }, 5000);
     ws.on('pong', () => { c.alive = true; });
@@ -361,13 +440,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (m.type === 'auth' && !c.userId) {
           const u = userFromToken(m.token);
           if (!u) return ws.close(4401, 'unauthorized');
-          c.userId = u.id; send(ws, { type: 'ready', user: u });
+          c.userId = u.id; c.tokenHash = sha(m.token); send(ws, { type: 'ready', user: u });
         }
       } catch { ws.close(4400, 'bad frame'); }
     });
     ws.on('close', () => { clearTimeout(timer); sockets.delete(c); });
   });
-  const hb = setInterval(() => { for (const c of sockets) { if (!c.alive) c.ws.terminate(); else { c.alive = false; c.ws.ping(); } } }, 30_000);
+  const hb = setInterval(() => { for (const c of sockets) { if (c.tokenHash && !one('SELECT 1 FROM sessions WHERE token_hash = ?', c.tokenHash)) c.ws.close(4401, 'session revoked'); else if (!c.alive) c.ws.terminate(); else { c.alive = false; c.ws.ping(); } } }, 30_000);
 
   await new Promise<void>((r) => server.listen(opts.port ?? 0, r));
   const port = (server.address() as { port: number }).port;

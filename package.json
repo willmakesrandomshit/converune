@@ -1,5 +1,5 @@
 {
-  "name": "hearthline",
+  "name": "concord",
   "version": "0.0.1",
   "private": true,
   "type": "module",
@@ -9,9 +9,15 @@
   },
   "scripts": {
     "start": "node src/main.ts",
-    "test": "node --test \"test/*.test.ts\""
+    "test": "node --test \"test/*.test.ts\"",
+    "typecheck": "tsc -p ."
   },
   "dependencies": {
     "ws": "^8.23.3"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.5",
+    "@types/ws": "^8.18.2",
+    "typescript": "^7.1.2"
   }
 }
