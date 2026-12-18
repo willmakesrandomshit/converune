@@ -108,3 +108,14 @@ dialog .swatches{display:flex;gap:9px;flex-wrap:wrap;margin:.4rem 0}dialog .swat
   #channels{position:fixed;left:58px;top:0;bottom:0;width:min(290px,82vw);z-index:5;transform:translateX(-130%);transition:transform .2s;box-shadow:6px 0 24px #0006}#channels.open{transform:none}
   #composer{margin:0 10px 12px}#msgs{padding:10px 12px}
 }
+
+.welcome{list-style:none;max-width:520px;margin:8vh auto;text-align:center;padding:0 20px}
+.welcome .chord{display:flex;gap:5px;justify-content:center;align-items:flex-end;height:44px;margin-bottom:18px}
+.welcome .chord i{width:8px;border-radius:4px;background:var(--v1)}.welcome .chord i:nth-child(1){height:18px;background:var(--v1)}.welcome .chord i:nth-child(2){height:34px;background:var(--v2)}.welcome .chord i:nth-child(3){height:26px;background:var(--v3)}.welcome .chord i:nth-child(4){height:42px;background:var(--v4)}
+.welcome h2{font-family:var(--serif,Georgia,serif);font-size:1.9rem;margin:0 0 10px;letter-spacing:-.01em}
+.welcome p{color:var(--mute);line-height:1.55}
+.welcome .row{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;margin:22px 0}
+@media (prefers-reduced-motion:no-preference){.welcome .chord i{animation:rise .7s cubic-bezier(.2,.8,.2,1) both}.welcome .chord i:nth-child(2){animation-delay:.08s}.welcome .chord i:nth-child(3){animation-delay:.16s}.welcome .chord i:nth-child(4){animation-delay:.24s}}
+@keyframes rise{from{transform:scaleY(.2);opacity:0;transform-origin:bottom}to{transform:none;opacity:1}}
+.welcome,#msgs li.welcome{display:block;animation:none}
+#msgs li.welcome:hover{background:none}#msgs li.welcome{padding:0 20px}

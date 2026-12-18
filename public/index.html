@@ -12,9 +12,9 @@
 <div>
 <div class="chord" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
 <h1>Group chat that belongs to the people in it.</h1>
-<p class="lede">Text, voice and direct messages for your community. No ads, no tracking, no ID scans. Take your data with you, or run the whole thing yourself.</p>
+<p class="lede">Text, voice and direct messages for your community. No ads, no tracking, no ID scans. New communities, direct messages and images are end-to-end encrypted by default. Take your data with you, or run the whole thing yourself.</p>
 <div class="cta"><a class="btn" href="%BASE%/app">Start a community</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/concord">Read the source</a></div>
-<p class="fine">Public alpha, run by one person on one machine. Expect rough edges. Direct messages and group chats are end-to-end encrypted with an unaudited library; community channels are not encrypted yet.</p>
+<p class="fine">Public alpha, run by one person on one machine. Expect rough edges. Encryption uses the MLS protocol through an open-source library that has not been independently audited.</p>
 </div>
 <figure class="frame"><img src="%BASE%/assets/img/desktop.png" alt="Concord in the browser: a community called Lantern Club with channels, a conversation with replies and reactions, and people in a voice channel" width="1200" height="760"></figure>
 </header>
@@ -50,13 +50,15 @@
 <li>Authenticator-app 2FA and a recovery code</li>
 <li>Communities, channels, invites, roles, bans, timeouts</li>
 <li>Realtime messages, replies, reactions, search, uploads</li>
-<li>Voice channels (audio)</li>
+<li>End-to-end encrypted communities, DMs, group chats and images (MLS, unaudited library)</li>
+<li>Voice channels (audio, peer to peer)</li>
 <li>DMs, group chats, blocking, presence</li>
 <li>Reports, audit log, platform admin</li>
 <li>Bots, webhooks, discovery</li>
 <li>Data export, account deletion, backups</li></ul></div>
 <div class="no"><h3>Not yet</h3><ul>
-<li>End-to-end encryption for community channels and images (DMs and group chats are done, text only)</li>
+<li>An independent audit of the encryption library and our use of it</li>
+<li>Encrypted search, bots and webhooks (they need the server to read messages, so they only work in communities that opt out of encryption)</li>
 <li>Video and screen sharing</li>
 <li>Voice behind strict networks (no relay server)</li>
 <li>Native apps and push notifications</li>

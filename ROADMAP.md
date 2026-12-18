@@ -11,7 +11,7 @@ Honest and unordered by promise: this is a one-person alpha. See [docs/LEDGER.md
 - Importers using only official, user-authorised exports of other platforms (never account tokens or scraping)
 
 **Later**
-- ~~End-to-end encrypted DMs~~ done (MLS, unaudited library). Next: encrypted community channels, images, adding devices/members to existing chats, independent audit
+- ~~End-to-end encrypted DMs, group chats, community channels and images~~ done (MLS, unaudited library). Next: adding devices and members to existing DMs, key backup, encrypted search index, independent audit
 - Threads and forums, polls and events
 - Optional Postgres backend and multi-node scaling
 - Native apps, public bot SDKs

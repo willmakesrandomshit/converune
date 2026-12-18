@@ -31,7 +31,7 @@ E2EE for channels and images, video/screen share, TURN, native apps, push/email,
 
 ## Decisions / risks needing the owner
 - **Licence:** AGPL-3.0 added provisionally (ADR 0002). Owner to confirm.
-- **E2EE:** implemented for DMs and group chats only (ADR 0003, MLS via unaudited `ts-mls`): tested with a real MLS client against the server, a SQLite byte-scan showing no plaintext, tampering and non-member cases, and two real Chromium browsers. Not built: encrypted channels, images, adding devices/members later, key backup. No independent audit. Existing plaintext DMs from before this change are read-only/unsupported.
+- **E2EE:** implemented for DMs, group chats, community channels (default for new communities) and images (ADR 0003, MLS via unaudited `ts-mls`; images AES-256-GCM via WebCrypto). Tested with a real MLS client against the server, SQLite byte scans, tampering, non-member, kick/leave/rejoin, concurrent-epoch and two real Chromium browsers. Not built: adding devices to an existing account's groups, key backup, encrypted search/bots/webhooks, adding members to existing DMs. Late joiners cannot read history from before they joined. No independent audit. Pre-existing plaintext DMs are read-only.
 - **Name:** "Concord" is uncleared and collides with existing products (docs/RESEARCH.md). No logo beyond a placeholder SVG mark.
 - **Hosting:** open public signups on a home machine means the owner is the de-facto operator/moderator (illegal-content reports, takedowns, abuse). Legal pages name no contact other than the GitHub repo. Consider `REGISTRATION=closed` or an invite-only phase if that is too much.
 - The earlier static page at `/concord` in the Next.js release directory is now shadowed by the tunnel rule and can be removed.

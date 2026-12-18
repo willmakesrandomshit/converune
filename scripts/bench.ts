@@ -8,7 +8,7 @@ const N = Number(process.env.LISTENERS ?? 200), MSGS = Number(process.env.MSGS ?
 const app = await createApp({ rateLimit: false, trustProxy: true });
 const base = `http://127.0.0.1:${app.port}`;
 const owner = await reg(base, 'bench_owner');
-const c = (await call(base, 'POST', '/communities', owner.token, { name: 'bench' })).data;
+const c = (await call(base, 'POST', '/communities', owner.token, { name: 'bench', encrypted: false })).data;
 const inv = (await call(base, 'POST', `/communities/${c.id}/invites`, owner.token, {})).data.code;
 const chan = c.channels[0].id;
 

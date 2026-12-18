@@ -1,6 +1,6 @@
 # Threat model (alpha; **no independent audit**)
 
-**Assets:** accounts, message content, uploads, availability. **Not protected:** message confidentiality from the server operator or host. Community channels have **no end-to-end encryption**; DMs and group chats are E2EE (MLS via the unaudited `ts-mls`, see ADR 0003) with visible metadata; TLS (via Cloudflare) protects transit only.
+**Assets:** accounts, message content, uploads, availability. **Not protected:** message confidentiality from the server operator or host. Encrypted communities (default), DMs and group chats are E2EE (MLS via the unaudited `ts-mls`, images AES-256-GCM, see ADR 0003) with visible metadata; communities created with encryption off are plaintext; TLS (via Cloudflare) protects transit only.
 
 ## Controls in place (most are exercised by tests in `test/`; WS frame-size, quota and heartbeat limits are implemented but not specifically tested)
 | Threat | Control |

@@ -32,8 +32,16 @@ try {
   const code = (await A.textContent('dialog[open] code.blk'))!.trim(); await A.keyboard.press('Escape');
   await B.click('button[title="Join with invite code"]'); await B.fill('dialog[open] input[name=code]', code); await B.click('dialog[open] button:has-text("Join")');
   await B.waitForSelector('#cname:has-text("Smoke")');
+  await B.waitForSelector('#text:not([disabled])', { timeout: 25000 }); // the encrypted group adds B once A's browser is online
   await A.fill('#text', 'live smoke ' + tag); await A.press('#text', 'Enter');
-  await B.locator('#msgs li', { hasText: 'live smoke ' + tag }).waitFor({ timeout: 10000 }); out.push('realtime message delivery A→B OK');
+  await B.locator('#msgs li', { hasText: 'live smoke ' + tag }).waitFor({ timeout: 15000 }); out.push('encrypted community: join + realtime message delivery A→B OK');
+  const rawC = await B.evaluate(async () => {
+    const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };
+    const cs = (await (await fetch('api/communities', { headers: h })).json()).communities;
+    return await (await fetch('api/channels/' + cs[0].channels[0].id + '/messages', { headers: h })).text();
+  });
+  assert.ok(rawC.includes('ciphertext') && !rawC.includes('live smoke ' + tag), 'community messages are ciphertext on the server');
+  out.push('server returned ciphertext only for the community channel');
   // community cleanup
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Delete community")');
   await A.fill('dialog[open] input[name=confirm]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Delete forever")');

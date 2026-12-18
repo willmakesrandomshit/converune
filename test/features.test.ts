@@ -13,7 +13,7 @@ async function setup(opts = {}) {
   return { app, base: `http://localhost:${app.port}` };
 }
 async function community(base: string, owner: { token: string }, members: { token: string }[] = []) {
-  const c = (await call(base, 'POST', '/communities', owner.token, { name: 'Test Hall' })).data;
+  const c = (await call(base, 'POST', '/communities', owner.token, { name: 'Test Hall', encrypted: false })).data;
   for (const m of members) {
     const code = (await call(base, 'POST', `/communities/${c.id}/invites`, owner.token, {})).data.code;
     assert.equal((await call(base, 'POST', `/invites/${code}/join`, m.token)).status, 200);

@@ -124,7 +124,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const au = one<{ username: string; is_bot: number }>('SELECT username, is_bot FROM users WHERE id = ?', m.author_id);
     return {
       id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot,
-      content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
+      content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
       reactions: m.deleted ? [] : reactions,
       attachments: m.deleted ? [] : all('SELECT id, name, mime, size FROM attachments WHERE message_id = ?', m.id),
@@ -157,7 +157,24 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent) VALUES (?,?,?,?,?)', sha(token), uid, now(), ttl ? now() + ttl : null, ua?.slice(0, 200) ?? null);
     return token;
   }
+  // ---- encrypted communities: who still needs adding to / removing from the MLS group ----
+  const isE2eeCommunity = (cid: string) => !!one("SELECT 1 FROM communities WHERE id = ? AND kind = 'community' AND e2ee = 1", cid);
+  function mlsJoined(cid: string, uid: string) {
+    if (!isE2eeCommunity(cid)) return;
+    run('INSERT OR IGNORE INTO mls_roster (community_id, user_id) VALUES (?,?)', cid, uid);
+    run('INSERT OR IGNORE INTO mls_pending (community_id, user_id) VALUES (?,?)', cid, uid);
+    broadcast(cid, { type: 'mls.pending', communityId: cid });
+  }
+  function mlsLeft(cid: string, uid: string) {
+    if (!isE2eeCommunity(cid)) return;
+    const wasPending = one('SELECT 1 FROM mls_pending WHERE community_id = ? AND user_id = ?', cid, uid);
+    run('DELETE FROM mls_pending WHERE community_id = ? AND user_id = ?', cid, uid);
+    // only people who actually hold group keys need a Remove commit (someone who left while still waiting to be added never had any)
+    if (!wasPending) run('INSERT OR IGNORE INTO mls_removed (community_id, user_id) VALUES (?,?)', cid, uid);
+    broadcast(cid, { type: 'mls.pending', communityId: cid });
+  }
   function removeUserData(uid: string) {
+    for (const x of all<{ community_id: string }>("SELECT m.community_id FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.kind = 'community' AND c.e2ee = 1", uid)) mlsLeft(x.community_id, uid);
     // Anonymise rather than hard-delete the row so message history keeps referential integrity.
     for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE uploader_id = ?', uid)) rmFile(a.id);
     run('DELETE FROM attachments WHERE uploader_id = ?', uid);
@@ -195,17 +212,31 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (other && blocked(user.id, other.user_id)) throw new HttpError(403, 'cannot message this user');
     }
     const comm = one<{ kind: string; e2ee: number; mls_ready: number }>('SELECT kind, e2ee, mls_ready FROM communities WHERE id = ?', ch.community_id)!;
-    if (comm.kind !== 'community') {
+    if (comm.kind !== 'community' || comm.e2ee) {
       // Direct messages and group chats are end-to-end encrypted: the server stores and relays opaque ciphertext only.
       if (!comm.e2ee) throw new HttpError(400, 'this conversation predates end-to-end encryption and is read-only');
       if (!comm.mls_ready) throw new HttpError(409, 'encryption is still being set up for this conversation');
       const ct = typeof b.ciphertext === 'string' ? b.ciphertext : '';
       if (!ct || ct.length > 140_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(ct)) throw new HttpError(400, 'invalid ciphertext');
-      if (b.content || b.replyTo || (Array.isArray(b.attachmentIds) && b.attachmentIds.length)) throw new HttpError(400, 'encrypted conversations carry their content inside the ciphertext');
+      if (b.content || b.replyTo) throw new HttpError(400, 'encrypted conversations carry their content inside the ciphertext');
+      const epochClaim = comm.kind === 'community' ? Number(b.epoch) : null;
+      if (comm.kind === 'community') {
+        const cur = one<{ mls_epoch: number }>('SELECT mls_epoch FROM communities WHERE id = ?', ch.community_id)!.mls_epoch;
+        if (!Number.isInteger(epochClaim)) throw new HttpError(400, 'epoch required');
+        if (epochClaim !== cur) throw new HttpError(409, 'stale epoch', { epoch: cur }); // re-encrypt against the new group state
+      }
+      const attIds: string[] = Array.isArray(b.attachmentIds) ? b.attachmentIds.slice(0, 4).map(String) : [];
       const nonce = typeof b.nonce === 'string' ? b.nonce.slice(0, 64) : null;
       if (nonce) { const dup = one<any>('SELECT * FROM messages WHERE author_id = ? AND nonce = ?', user.id, nonce); if (dup) return [200, msgOut(dup)] as const; }
       const id = randomUUID();
-      run("INSERT INTO messages (id, channel_id, author_id, content, ciphertext, nonce, created_at, rev) VALUES (?,?,?,'',?,?,?,?)", id, ch.id, user.id, Buffer.from(ct, 'base64'), nonce, now(), nextRev());
+      for (const a of attIds) {
+        const row = one<any>('SELECT * FROM attachments WHERE id = ?', a);
+        if (!row || row.uploader_id !== user.id || row.channel_id !== ch.id || row.message_id) throw new HttpError(400, 'invalid attachment');
+      }
+      tx(() => {
+        run("INSERT INTO messages (id, channel_id, author_id, content, ciphertext, nonce, created_at, rev, epoch) VALUES (?,?,?,'',?,?,?,?,?)", id, ch.id, user.id, Buffer.from(ct, 'base64'), nonce, now(), nextRev(), epochClaim);
+        for (const a of attIds) run('UPDATE attachments SET message_id = ? WHERE id = ?', id, a);
+      });
       const msg = msgById(id);
       broadcast(ch.community_id, { type: 'message.create', message: msg });
       return [201, msg] as const;
@@ -438,20 +469,22 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
 
     // ---- communities ----
     if (method === 'GET' && path === '/communities') {
-      const cs = all<any>("SELECT c.id, c.name, c.description, c.public, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
-      return [200, { communities: cs.map((c) => ({ ...c, public: !!c.public, channels: channelsOf(c.id, user.id) })) }];
+      const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
+      return [200, { communities: cs.map((c) => ({ ...c, public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id) })) }];
     }
     if (method === 'POST' && path === '/communities') {
       lim(`mk:${user.id}`, 10, 3600_000);
       const b = await jbody(req);
       const name = str(b.name, 1, 64, 'name');
       const cid = randomUUID(), chid = randomUUID(), t = now();
+      const enc = b.encrypted === false ? 0 : 1; // new communities are end-to-end encrypted unless the creator opts out
       tx(() => {
-        run('INSERT INTO communities (id, name, owner_id, created_at) VALUES (?,?,?,?)', cid, name, user.id, t);
+        run('INSERT INTO communities (id, name, owner_id, created_at, e2ee) VALUES (?,?,?,?,?)', cid, name, user.id, t, enc);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', cid, user.id, 'owner', t);
+        if (enc) run('INSERT INTO mls_roster (community_id, user_id) VALUES (?,?)', cid, user.id);
         run("INSERT INTO channels (id, community_id, name, created_at, kind) VALUES (?,?,?,?,'text')", chid, cid, 'general', t);
       });
-      return [201, { id: cid, name, role: 'owner', channels: channelsOf(cid, user.id) }];
+      return [201, { id: cid, name, role: 'owner', e2ee: !!enc, ready: false, channels: channelsOf(cid, user.id) }];
     }
     if (method === 'POST' && path === '/communities/import') {
       lim(`mk:${user.id}`, 10, 3600_000);
@@ -485,6 +518,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', c.id, user.id)) throw new HttpError(403, 'banned');
       if (!role(c.id, user.id)) {
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', c.id, user.id, 'member', now());
+        mlsJoined(c.id, user.id);
         broadcast(c.id, { type: 'member.join', communityId: c.id, user: { id: user.id, username: user.username } });
       }
       return [200, { id: c.id, name: c.name, channels: channelsOf(c.id, user.id) }];
@@ -494,6 +528,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const b = await jbody(req);
       if (b.name !== undefined) run('UPDATE communities SET name = ? WHERE id = ?', str(b.name, 1, 64, 'name'), r![1]);
       if (b.description !== undefined) run('UPDATE communities SET description = ? WHERE id = ?', b.description === null || b.description === '' ? null : str(b.description, 1, 300, 'description'), r![1]);
+      if (b.public && isE2eeCommunity(r![1])) throw new HttpError(400, 'encrypted communities cannot be public: nobody outside can be let in without a member adding them');
       if (b.public !== undefined) { requireRole(r![1], user.id, 'owner'); run('UPDATE communities SET public = ? WHERE id = ?', b.public ? 1 : 0, r![1]); audit(r![1], user.id, 'community.public', undefined, String(!!b.public)); }
       return [200, { ok: true }];
     }
@@ -511,6 +546,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const rl = requireRole(cid, user.id, 'member');
       if (rl === 'owner' && commKind(cid) === 'community') throw new HttpError(400, 'owners must transfer or delete the community');
       run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, user.id);
+      mlsLeft(cid, user.id);
       voiceDropFromCommunity(user.id, cid);
       notifyUser(user.id, { type: 'community.removed', communityId: cid });
       broadcast(cid, { type: 'member.leave', communityId: cid, userId: user.id });
@@ -580,6 +616,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!role(inv.community_id, user.id)) {
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', inv.community_id, user.id, 'member', now());
         run('UPDATE invites SET uses = uses + 1 WHERE code_hash = ?', inv.code_hash);
+        mlsJoined(inv.community_id, user.id);
         broadcast(inv.community_id, { type: 'member.join', communityId: inv.community_id, user: { id: user.id, username: user.username } });
       }
       const c = one<any>('SELECT id, name FROM communities WHERE id = ?', inv.community_id)!;
@@ -600,6 +637,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (RANK[theirs] >= RANK[mine]) throw new HttpError(403, 'cannot act on equal or higher role');
       if (ban) { const b = await jbody(req); run('INSERT OR REPLACE INTO bans (community_id, user_id, banned_by, reason, created_at) VALUES (?,?,?,?,?)', cid, target, user.id, typeof b.reason === 'string' ? b.reason.slice(0, 500) : null, now()); }
       run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, target);
+      mlsLeft(cid, target);
       voiceDropFromCommunity(target, cid);
       audit(cid, user.id, ban ? 'member.ban' : 'member.kick', target);
       notifyUser(target, { type: 'community.removed', communityId: cid });
@@ -641,6 +679,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'POST' && m(`/communities/${ID}/webhooks`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      if (isE2eeCommunity(r![1])) throw new HttpError(400, 'webhooks cannot post into end-to-end encrypted communities (they cannot hold keys)');
       lim(`whc:${user.id}`, 20, 3600_000);
       const b = await jbody(req);
       const ch = one<any>("SELECT id FROM channels WHERE id = ? AND community_id = ? AND kind = 'text'", String(b.channelId ?? ''), r![1]);
@@ -665,6 +704,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/search`)) {
       requireRole(r![1], user.id, 'member');
+      if (isE2eeCommunity(r![1])) throw new HttpError(400, 'this community is end-to-end encrypted: search runs on your device');
       lim(`search:${user.id}`, 30, 60_000);
       const q = str(url.searchParams.get('q'), 2, 100, 'query');
       return [200, { results: all<any>(`SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
@@ -699,6 +739,75 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       });
       for (const i of ids) notifyUser(i, { type: 'dm.create', dm: dmShape({ id: cid, kind }, i) });
       return [201, dmShape({ id: cid, kind }, user.id)];
+    }
+
+    // ---- encrypted communities: group lifecycle (the server orders commits and enforces who may be added) ----
+    if (method === 'POST' && m(`/communities/${ID}/mls/init`)) {
+      const c = one<any>("SELECT * FROM communities WHERE id = ? AND kind = 'community' AND e2ee = 1", r![1]);
+      if (!c || c.owner_id !== user.id) throw new HttpError(404, 'not found');
+      if (c.mls_ready) throw new HttpError(409, 'already initialised');
+      run('UPDATE communities SET mls_ready = 1 WHERE id = ?', c.id);
+      broadcast(c.id, { type: 'mls.pending', communityId: c.id });
+      return [200, { ok: true }];
+    }
+    if (method === 'GET' && m(`/communities/${ID}/mls`)) {
+      requireRole(r![1], user.id, 'member');
+      const c = one<any>("SELECT mls_epoch, mls_ready, e2ee FROM communities WHERE id = ? AND kind = 'community'", r![1]);
+      if (!c?.e2ee) throw new HttpError(400, 'this community is not end-to-end encrypted');
+      const ids = (t: string) => all<{ user_id: string }>(`SELECT user_id FROM ${t} WHERE community_id = ?`, r![1]).map((x) => x.user_id);
+      return [200, {
+        epoch: c.mls_epoch, ready: !!c.mls_ready, roster: ids('mls_roster'), removed: ids('mls_removed'),
+        members: all<any>('SELECT m.user_id AS id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ?', r![1]),
+        pending: all<any>('SELECT p.user_id AS id, u.username FROM mls_pending p JOIN users u ON u.id = p.user_id WHERE p.community_id = ?', r![1]),
+      }];
+    }
+    if (method === 'POST' && m(`/communities/${ID}/mls/commit`)) {
+      requireRole(r![1], user.id, 'member');
+      lim(`commit:${user.id}`, 60, 60_000);
+      const c = one<any>("SELECT * FROM communities WHERE id = ? AND kind = 'community' AND e2ee = 1", r![1]);
+      if (!c || !c.mls_ready) throw new HttpError(400, 'encryption is not ready');
+      const b = await jbody(req);
+      const b64 = (x: unknown, max: number) => typeof x === 'string' && x.length > 0 && x.length <= max && /^[A-Za-z0-9+/]+={0,2}$/.test(x);
+      if (b.baseEpoch !== c.mls_epoch) throw new HttpError(409, 'stale epoch', { epoch: c.mls_epoch });
+      if (!b64(b.commit, 400_000)) throw new HttpError(400, 'invalid commit');
+      const added: string[] = Array.isArray(b.addedUsers) ? [...new Set<string>(b.addedUsers.map(String))] : [];
+      const removed: string[] = Array.isArray(b.removedUsers) ? [...new Set<string>(b.removedUsers.map(String))] : [];
+      if (!added.length && !removed.length) throw new HttpError(400, 'a commit must add or remove someone');
+      for (const u of added) if (!one('SELECT 1 FROM mls_pending WHERE community_id = ? AND user_id = ?', c.id, u) || !one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ?', c.id, u)) throw new HttpError(400, 'can only add members who are waiting to be let in');
+      for (const u of removed) if (!one('SELECT 1 FROM mls_removed WHERE community_id = ? AND user_id = ?', c.id, u)) throw new HttpError(400, 'can only remove people who left or were removed');
+      let devs: { id: string; user_id: string }[] = [];
+      if (added.length) {
+        if (!b64(b.welcome, 800_000) || !Array.isArray(b.devices) || b.devices.length > 100) throw new HttpError(400, 'invalid welcome');
+        devs = [...new Set<string>(b.devices.map(String))].map((id) => one<any>('SELECT id, user_id FROM devices WHERE id = ?', id));
+        if (devs.some((d) => !d || !added.includes(d.user_id))) throw new HttpError(400, 'welcome addresses a device that is not being added');
+        for (const u of added) if (!devs.some((d) => d.user_id === u)) throw new HttpError(400, 'every added member needs a device in the welcome');
+      }
+      tx(() => {
+        run('INSERT INTO mls_commits (community_id, epoch, author_id, data, created_at) VALUES (?,?,?,?,?)', c.id, c.mls_epoch, user.id, Buffer.from(b.commit, 'base64'), now());
+        run('UPDATE communities SET mls_epoch = mls_epoch + 1 WHERE id = ?', c.id);
+        const wb = added.length ? Buffer.from(b.welcome, 'base64') : null;
+        for (const d of devs) run('INSERT INTO welcomes (community_id, device_id, data, created_at) VALUES (?,?,?,?)', c.id, d.id, wb, now());
+        for (const u of added) run('DELETE FROM mls_pending WHERE community_id = ? AND user_id = ?', c.id, u);
+        for (const u of removed) run('DELETE FROM mls_removed WHERE community_id = ? AND user_id = ?', c.id, u);
+      });
+      broadcast(c.id, { type: 'mls.pending', communityId: c.id });
+      for (const u of added) notifyUser(u, { type: 'mls.welcome', communityId: c.id });
+      return [200, { epoch: c.mls_epoch + 1 }];
+    }
+    if (method === 'GET' && m(`/communities/${ID}/mls/log`)) {
+      requireRole(r![1], user.id, 'member');
+      const c = one<any>("SELECT mls_epoch, e2ee FROM communities WHERE id = ? AND kind = 'community'", r![1]);
+      if (!c?.e2ee) throw new HttpError(400, 'this community is not end-to-end encrypted');
+      const epoch = Number(url.searchParams.get('epoch')), after = Number(url.searchParams.get('after') ?? 0) | 0;
+      if (!Number.isInteger(epoch) || epoch < 0) throw new HttpError(400, 'epoch required');
+      const rows = all<any>(`SELECT m.id, m.seq, m.channel_id, m.author_id, m.ciphertext, m.deleted FROM messages m JOIN channels ch ON ch.id = m.channel_id
+        WHERE ch.community_id = ? AND m.epoch = ? AND m.seq > ? ORDER BY m.seq LIMIT 500`, r![1], epoch, after);
+      const commit = rows.length < 500 ? one<any>('SELECT author_id, data FROM mls_commits WHERE community_id = ? AND epoch = ?', r![1], epoch) : undefined;
+      return [200, {
+        epoch: c.mls_epoch, more: rows.length >= 500,
+        messages: rows.map((x) => ({ id: x.id, seq: x.seq, channelId: x.channel_id, authorId: x.author_id, deleted: !!x.deleted, ciphertext: x.deleted || !x.ciphertext ? undefined : Buffer.from(x.ciphertext).toString('base64') })),
+        commit: commit ? { authorId: commit.author_id, data: Buffer.from(commit.data).toString('base64') } : null,
+      }];
     }
 
     // ---- end-to-end encryption delivery service (opaque blobs only) ----
@@ -761,6 +870,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!dev || dev.user_id !== user.id) throw new HttpError(404, 'unknown device');
       return [200, { welcomes: all<any>('SELECT id, community_id, data FROM welcomes WHERE device_id = ? ORDER BY id LIMIT 50', did).map((w) => ({
         id: w.id, communityId: w.community_id, welcome: Buffer.from(w.data).toString('base64'),
+        kind: commKind(w.community_id), roster: all<any>('SELECT user_id FROM mls_roster WHERE community_id = ?', w.community_id).map((x) => x.user_id),
         members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ?', w.community_id) })) }];
     }
     if (method === 'DELETE' && m('/e2ee/welcomes/(\\d+)')) {
@@ -795,16 +905,18 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && m(`/channels/${ID}/attachments`)) {
       const ch = channelFor(r![1], user.id);
       if (ch.kind === 'voice') throw new HttpError(400, 'cannot upload to a voice channel');
-      if (commKind(ch.community_id) !== 'community') throw new HttpError(400, 'images in encrypted conversations are not supported yet');
+      const encrypted = commKind(ch.community_id) !== 'community' || isE2eeCommunity(ch.community_id);
       lim(`up:${user.id}`, 20, 60_000);
-      const buf = await readBody(req, MAX_UPLOAD);
-      const mime = sniffImage(buf);
+      // Encrypted conversations: the client encrypts the image before upload, so the server stores an opaque blob and cannot inspect it.
+      const buf = await readBody(req, encrypted ? MAX_UPLOAD + 1024 : MAX_UPLOAD);
+      const mime = encrypted ? 'application/octet-stream' : sniffImage(buf);
       if (!mime) throw new HttpError(415, 'only PNG, JPEG, GIF and WebP images are allowed');
+      if (encrypted && buf.length < 29) throw new HttpError(400, 'invalid encrypted upload');
       const used = one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n;
       if (used + buf.length > USER_QUOTA) throw new HttpError(413, 'upload quota reached');
       const id = randomUUID();
       await writeFile(join(uploadDir, id), buf);
-      const name = (url.searchParams.get('name') ?? 'image').replace(/[^\w. -]+/g, '_').slice(0, 80) || 'image';
+      const name = encrypted ? 'encrypted' : (url.searchParams.get('name') ?? 'image').replace(/[^\w. -]+/g, '_').slice(0, 80) || 'image';
       run('INSERT INTO attachments (id, uploader_id, channel_id, name, mime, size, created_at) VALUES (?,?,?,?,?,?,?)', id, user.id, ch.id, name, mime, buf.length, now());
       return [201, { id, name, mime, size: buf.length }];
     }

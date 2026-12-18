@@ -50,7 +50,7 @@ test('two accounts: create, join via invite, real-time delivery, permissions', a
     const weak = await call(base, 'POST', '/api/register', undefined, { username: 'carol', password: 'short' });
     assert.equal(weak.status, 400);
 
-    const c = (await call(base, 'POST', '/api/communities', alice.token, { name: 'Dev Den' })).data;
+    const c = (await call(base, 'POST', '/api/communities', alice.token, { name: 'Dev Den', encrypted: false })).data;
     const chId = c.channels[0].id;
 
     // non-members cannot see or write
@@ -118,7 +118,7 @@ test('messages survive restart; offline client resyncs without loss or duplicate
     let app = await createApp({ dbPath, rateLimit: false });
     let base = `http://localhost:${app.port}`;
     const a = await register(base, 'alice');
-    const c = (await call(base, 'POST', '/api/communities', a.token, { name: 'Persist' })).data;
+    const c = (await call(base, 'POST', '/api/communities', a.token, { name: 'Persist', encrypted: false })).data;
     const chId = c.channels[0].id;
     const m1 = (await call(base, 'POST', `/api/channels/${chId}/messages`, a.token, { content: 'one' })).data;
     const syncPoint = m1.rev;

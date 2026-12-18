@@ -52,7 +52,7 @@ try {
 
   // alice creates a community + invite via the UI; bob joins with the code
   await A.click('button[title="Create community"]');
-  await dialog(A, 'Create a community', { name: 'Dev Den' }, 'Create');
+  await dialog(A, 'Create a community', { name: 'Dev Den', privacy: 'open' }, 'Create');
   await A.waitForSelector('#cname:has-text("Dev Den")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
   await A.waitForSelector('dialog[open] code.blk');
@@ -156,6 +156,44 @@ try {
   await B.fill('#text', 'encrypted reply'); await B.press('#text', 'Enter');
   await msg(A, 'encrypted reply').waitFor({ timeout: 8000 });
 
+  // an END-TO-END ENCRYPTED community with a second person joining, text and an image
+  await A.click('button[title="Create community"]');
+  await dialog(A, 'Create a community', { name: 'Vault' }, 'Create');
+  await A.waitForSelector('#cname:has-text("Vault")'); assert.match(await A.textContent('#cname') ?? '', /🔒/);
+  await A.waitForSelector('#text:not([disabled])', { timeout: 15000 });
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
+  await A.waitForSelector('dialog[open] code.blk');
+  const vcode = (await A.textContent('dialog[open] code.blk'))!.trim(); await A.keyboard.press('Escape');
+  await A.fill('#text', 'founding message'); await A.press('#text', 'Enter');
+  await msg(A, 'founding message').waitFor({ timeout: 8000 });
+  await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a community', { code: vcode }, 'Join');
+  await B.waitForSelector('#cname:has-text("Vault")');
+  await B.waitForSelector('#text:not([disabled])', { timeout: 20000 }); // A's browser adds B to the encrypted group
+  await A.fill('#text', 'secret channel hello'); await A.press('#text', 'Enter');
+  await msg(B, 'secret channel hello').waitFor({ timeout: 10000 });
+  await B.setInputFiles('#file', png);
+  await B.waitForSelector('#staged:has-text("pixel.png")');
+  await B.fill('#text', 'encrypted picture'); await B.press('#text', 'Enter');
+  await A.locator('#msgs .atts img[src^="blob:"]').waitFor({ timeout: 10000 });
+  await A.waitForFunction(() => { const i = document.querySelector('#msgs .atts img') as HTMLImageElement | null; return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 8000 }).catch(() => assert.fail('encrypted image decrypted and decoded'));
+  const rawVault = await A.evaluate(async () => {
+    const base = document.querySelector('meta[name=base]')?.getAttribute('content') ?? '';
+    const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };
+    const cs = (await (await fetch(base + '/api/communities', { headers: h })).json()).communities;
+    const v = cs.find((c: any) => c.name === 'Vault');
+    const text = await (await fetch(base + '/api/channels/' + v.channels[0].id + '/messages', { headers: h })).text();
+    const att = JSON.parse(text).messages.flatMap((m: any) => m.attachments)[0];
+    const file = new Uint8Array(await (await fetch(base + '/api/files/' + att.id, { headers: h })).arrayBuffer());
+    return { text, pngSig: file[1] === 0x50 && file[2] === 0x4e && file[3] === 0x47 };
+  });
+  assert.ok(rawVault.text.includes('ciphertext') && !rawVault.text.includes('secret channel hello') && !rawVault.text.includes('encrypted picture'), 'server returns ciphertext only for the encrypted community');
+  assert.ok(!rawVault.pngSig, 'stored image bytes are not a PNG');
+  // a member who is removed stops receiving; the others carry on
+  await A.click('#people'); await A.waitForSelector('dialog[open] button:has-text("Kick")'); await A.click('dialog[open] button:has-text("Kick")');
+  await A.keyboard.press('Escape');
+  await A.fill('#text', 'after the kick'); await A.press('#text', 'Enter');
+  await msg(A, 'after the kick').waitFor({ timeout: 10000 });
+
   // settings: theme persists
   await A.click('#settings'); await A.waitForSelector('dialog[open] h2:has-text("Settings")');
   await A.selectOption('dialog[open] select >> nth=0', 'dark');
@@ -172,7 +210,7 @@ try {
     await A.click('#menu'); await A.waitForTimeout(400); await A.screenshot({ path: `${shots}/mobile-drawer.png` });
   }
   assert.equal(errors.length, 0, 'no page errors: ' + errors.join(' | '));
-  console.log('E2E OK: landing, signup+recovery code, invite/join, live chat, XSS-safe, mentions, reply, reaction, image, search, unread, VOICE audio flow, offline resync, report, encrypted DM (ciphertext-only on the server), theme');
+  console.log('E2E OK: landing, signup+recovery code, invite/join, live chat, XSS-safe, mentions, reply, reaction, image, search, unread, VOICE audio flow, offline resync, report, encrypted DM, ENCRYPTED COMMUNITY (join, text, image, kick; ciphertext-only on the server), theme');
 } catch (e) { failed = true; console.error('E2E FAILED:', e); }
 await browser.close(); await app.close();
 process.exit(failed ? 1 : 0);

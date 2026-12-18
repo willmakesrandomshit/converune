@@ -144,7 +144,7 @@ function idbStore(name) {
 }
 async function initE2ee() {
   try {
-    const { E2EE } = await import(BASE + '/assets/e2ee.js');
+    const lib = await import(BASE + '/assets/e2ee.js'); S.e2eeLib = lib; const { E2EE } = lib;
     S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store: idbStore('concord-e2ee-' + S.me.id), userId: S.me.id });
     await S.e2ee.init();
   } catch (e) { S.e2ee = null; S.e2eeError = e.message; console.warn('end-to-end encryption unavailable', e); }
@@ -157,15 +157,24 @@ async function syncE2ee() {
     S.settingUp.add(d.id);
     try { await S.e2ee.setupGroup(d); d.ready = true; } catch (e) { toast(e.message); } finally { S.settingUp.delete(d.id); }
   }
+  for (const c of S.communities) {
+    if (!c.e2ee) continue;
+    try {
+      const have = await S.e2ee.hasGroup(c.id);
+      if (!have && c.role === 'owner' && !c.ready && !S.settingUp.has(c.id)) { S.settingUp.add(c.id); try { await S.e2ee.createCommunityGroup(c.id); c.ready = true; } finally { S.settingUp.delete(c.id); } }
+      else if (have && c.ready) { await sleep(Math.random() * 900); await S.e2ee.maintainCommunity(c.id); }
+    } catch (e) { console.warn('community encryption', c.name, e); if (S.chan?.cid === c.id) toast(e.message); }
+  }
 }
+
 async function composerState(ch) {
   const enc = !!ch.e2ee;
-  $('#attach').hidden = enc; $('#text').placeholder = enc ? 'Message (end-to-end encrypted)' : 'Message (Markdown supported)';
+  $('#attach').hidden = false; $('#text').placeholder = enc ? 'Message (end-to-end encrypted)' : 'Message (Markdown supported)';
   let ok = true, why = '';
   if (enc) {
     if (!S.e2ee) { ok = false; why = 'Encryption is unavailable in this browser: ' + (S.e2eeError ?? 'unknown error'); }
     else if (!ch.ready) { ok = false; why = ch.owner ? 'Setting up encryption…' : 'Waiting for the other person to finish setting up encryption…'; }
-    else if (!(await S.e2ee.hasGroup(ch.dmId))) { ok = false; why = "This conversation can't be read on this device."; }
+    else if (!(await S.e2ee.hasGroup(gidOf(ch)))) { ok = false; why = ch.cid ? 'Waiting for a member who is online to let you in…' : "This conversation can't be read on this device."; }
   }
   $('#text').disabled = !ok; $('#send').disabled = !ok; if (!ok) $('#text').placeholder = why;
 }
@@ -174,12 +183,16 @@ function scheduleRebuild() { if (rebuildQueued) return; rebuildQueued = true; qu
 async function rebuild() {
   const ch = S.chan; if (!ch?.e2ee || !S.e2ee) return;
   const gen = ++rebuildGen;
-  if (!(await S.e2ee.hasGroup(ch.dmId))) { S.msgs.clear(); render(); return; }
-  const view = await S.e2ee.view(ch.dmId, [...S.raw.values()]);
+  const gid = gidOf(ch);
+  if (!(await S.e2ee.hasGroup(gid))) { S.msgs.clear(); render(); return; }
+  if (ch.cid) await S.e2ee.syncCommunity(gid).catch((e) => { toast(e.message); });
+  const view = await S.e2ee.view(gid, [...S.raw.values()], { community: !!ch.cid });
   if (gen !== rebuildGen || S.chan?.id !== ch.id) return;
   S.msgs = new Map(view.map((m) => [m.id, m])); render();
 }
-async function sendEvent(payload) { const msg = await S.e2ee.send(S.chan.dmId, S.chan.id, payload); ingest(msg); return msg; }
+const gidOf = (ch) => ch.dmId ?? ch.cid;
+function e2eeSend(ch, payload, attachmentIds = []) { return ch.cid ? S.e2ee.sendCommunity(ch.cid, ch.id, payload, attachmentIds) : S.e2ee.send(ch.dmId, ch.id, payload, attachmentIds); }
+async function sendEvent(payload) { const msg = await e2eeSend(S.chan, payload); ingest(msg); return msg; }
 
 async function boot() {
   if (!S.token) { $('#auth').hidden = false; return; }
@@ -195,15 +208,30 @@ const num = (n) => (n > 99 ? '99+' : String(n));
 async function refresh() {
   const [c, d] = await Promise.all([api('GET', '/communities'), api('GET', '/dms')]);
   S.communities = c.communities; S.dms = d.dms;
-  await syncE2ee();
-  if (S.chan?.e2ee) { const cur = S.dms.find((x) => x.id === S.chan.dmId); if (cur) { Object.assign(S.chan, { ready: cur.ready, owner: cur.owner }); composerState(S.chan); rebuild(); } }
   if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
   drawNav(); drawSidebar(); updateTitle();
+  runE2ee();
   if (!S.chan) {
     if (S.mode === 'dm') { if (S.dms[0]) openDm(S.dms[0]); else clearChat('No conversations yet'); }
     else if (S.communities.length) pick((S.cur ?? S.communities[0]).id);
-    else clearChat('Create or join a community to begin');
+    else clearChat('Welcome');
   }
+}
+let e2eeRunning = false, e2eeAgain = false;
+async function runE2ee() { // encryption housekeeping runs in the background, one pass at a time
+  if (e2eeRunning) { e2eeAgain = true; return; }
+  e2eeRunning = true;
+  try {
+    do {
+      e2eeAgain = false;
+      await syncE2ee();
+      if (S.chan?.e2ee) {
+        const cur = S.chan.cid ? S.communities.find((x) => x.id === S.chan.cid) : S.dms.find((x) => x.id === S.chan.dmId);
+        if (cur) { Object.assign(S.chan, { ready: cur.ready, owner: S.chan.cid ? cur.role === 'owner' : cur.owner }); composerState(S.chan); rebuild(); }
+      }
+      if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
+    } while (e2eeAgain);
+  } finally { e2eeRunning = false; }
 }
 const commCounts = (c) => c.channels.reduce((a, ch) => (isMuted(ch.id) ? a : { u: a.u + ch.unread, m: a.m + ch.mentions }), { u: 0, m: 0 });
 function drawNav() {
@@ -228,7 +256,7 @@ function drawSidebar() {
     $('#cname').textContent = 'Direct messages';
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
-    $('#cname').textContent = S.cur.name;
+    $('#cname').textContent = (S.cur.e2ee ? '🔒 ' : '') + S.cur.name;
     for (const ch of S.cur.channels) {
       const voice = ch.kind === 'voice';
       ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === ch.id || S.voice?.ch === ch.id, className: ch.unread ? 'unread' : '', onclick: () => (voice ? joinVoice(ch) : open(ch)) },
@@ -253,7 +281,21 @@ async function pick(id) {
   if (first) open(first); else clearChat('No text channels');
 }
 function openDm(d) { S.cur = null; S.mode = 'dm'; open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
-function clearChat(t) { S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); render(); $('#older').hidden = true; }
+function clearChat(t) {
+  S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); render(); $('#older').hidden = true; $('#composer').hidden = true;
+  if (S.mode === 'community' && !S.communities.length || S.mode === 'dm' && !S.dms.length) {
+    const dm = S.mode === 'dm';
+    $('#msgs').append(el('li', { className: 'welcome' },
+      el('div', { className: 'chord', 'aria-hidden': 'true' }, el('i'), el('i'), el('i'), el('i')),
+      el('h2', { textContent: dm ? 'Start a private conversation' : `Welcome, ${S.me.username}` }),
+      el('p', { textContent: dm ? 'Direct messages and group chats are end-to-end encrypted. The server only ever stores ciphertext.' : 'Concord is made of communities. Start one for your friends, or join one with an invite code. New communities are end-to-end encrypted by default.' }),
+      el('div', { className: 'row' },
+        dm ? btn('New message', () => $('#newChannel').click(), 'btn') : btn('Create a community', createCommunity, 'btn'),
+        dm ? null : btn('Join with a code', joinCommunity, 'ghost'),
+        dm ? null : btn('Browse public communities', discover, 'ghost')),
+      el('p', { className: 'fine', textContent: 'Tip: press ? for keyboard shortcuts. Your recovery code is the only way back in if you lose your password.' })));
+  }
+}
 
 // ---------- messages ----------
 const cacheKey = (id) => 'cc_cache_' + id;
@@ -262,6 +304,7 @@ function cacheSave() {
   try { localStorage.setItem(cacheKey(S.chan.id), JSON.stringify([...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-50))); } catch { /* quota */ }
 }
 async function open(ch, title, dmId) {
+  if (!dmId && S.cur?.e2ee) ch = { ...ch, e2ee: true, ready: S.cur.ready, owner: S.cur.role === 'owner', cid: S.cur.id };
   S.chan = { ...ch, dmId }; S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
   $('#chtitle').textContent = title ?? '# ' + ch.name;
   $('#composer').hidden = ch.kind === 'voice';
@@ -272,7 +315,8 @@ async function open(ch, title, dmId) {
   try {
     const { messages } = await api('GET', `/channels/${ch.id}/messages`);
     if (S.chan?.id !== ch.id) return;
-    S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity;
+    // keep anything the live socket delivered while this request was in flight (encrypted chats merge; plaintext resets its cache)
+    if (!ch.e2ee) { S.msgs.clear(); S.maxRev = 0; S.minSeq = Infinity; }
     messages.forEach(ingest); S.hasOlder = messages.length >= 50;
     if (ch.e2ee) await rebuild(); else render();
     markRead();
@@ -287,8 +331,13 @@ function ingest(m) {
   S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq);
 }
 const imgCache = new Map();
-function imageUrl(id) {
-  if (!imgCache.has(id)) imgCache.set(id, api('GET', `/files/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing')))).then((b) => URL.createObjectURL(b)));
+function imageUrl(id, key, type) {
+  if (!imgCache.has(id)) {
+    const fetched = api('GET', `/files/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing'))));
+    imgCache.set(id, (key
+      ? fetched.then(async (b) => new Blob([await S.e2eeLib.decryptFile(new Uint8Array(await b.arrayBuffer()), key)], { type: S.e2eeLib.IMAGE_TYPES.includes(type) ? type : 'application/octet-stream' }))
+      : fetched).then((b) => URL.createObjectURL(b)));
+  }
   return imgCache.get(id);
 }
 const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -304,7 +353,7 @@ function msgEl(m, cont) {
   col.append(el('div', { className: 'head' }, el('span', { className: 'who', textContent: m.author ?? 'unknown' }), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.replyTo) col.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
   const body = el('div', { className: 'body' }); body.append(md(m.content)); col.append(body);
-  if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
+  if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id, a.key, a.mime).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
   if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, textContent: `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }))));
   li.append(avatar(m.author), col, el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
   return li;
@@ -359,19 +408,27 @@ $('#attach').onclick = () => $('#file').click();
 $('#file').onchange = async (ev) => {
   const f = ev.target.files[0]; ev.target.value = ''; if (!f || !S.chan) return;
   if (f.size > (S.config.limits?.upload ?? 5e6)) return toast('Image is too large (5 MB max)');
-  try { const a = await api('POST', `/channels/${S.chan.id}/attachments?name=${encodeURIComponent(f.name)}`, f); S.staged.push(a); drawStaged(); } catch (e) { toast(e.message); }
+  try {
+    if (S.chan.e2ee) {
+      if (!S.e2eeLib.IMAGE_TYPES.includes(f.type)) return toast('Only PNG, JPEG, GIF and WebP images can be sent');
+      const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer())); // encrypted here, before it leaves the browser
+      const a = await api('POST', `/channels/${S.chan.id}/attachments`, new Blob([blob]));
+      S.staged.push({ id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size });
+    } else { const a = await api('POST', `/channels/${S.chan.id}/attachments?name=${encodeURIComponent(f.name)}`, f); S.staged.push(a); }
+    drawStaged();
+  } catch (e) { toast(e.message); }
 };
 $('#composer').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const content = $('#text').value.trim();
   if ((!content && !S.staged.length) || !S.chan) return;
-  const p = { nonce: crypto.randomUUID(), content, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId };
+  const p = { nonce: crypto.randomUUID(), content, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
   S.pending.set(p.nonce, p); $('#text').value = ''; clearReply(); S.staged = []; drawStaged(); render();
   await trySend(p);
 });
 async function trySend(p) {
   if (p.e2ee) {
-    try { const m = await S.e2ee.send(p.dmId, p.chan, { t: 'm', text: p.content, reply: p.reply }); S.pending.delete(p.nonce); if (S.chan?.id === p.chan) ingest(m); render(); }
+    try { const m = await e2eeSend(p.chObj, { t: 'm', text: p.content, reply: p.reply, files: p.files }, p.attachmentIds); if (S.chan?.id === p.chan) { ingest(m); await rebuild(); } S.pending.delete(p.nonce); render(); }
     catch (e) { p.status = 'failed'; p.error = e.message; render(); }
     return;
   }
@@ -404,8 +461,8 @@ $('#menu').onclick = () => { const o = $('#channels').classList.toggle('open'); 
 $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist button, .tools button')) { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); } });
 
 // ---------- community / DM actions ----------
-async function createCommunity() { const v = await ask('Create a community', [{ name: 'name', label: 'Community name', max: 64 }], { ok: 'Create' }); if (!v) return; try { const c = await api('POST', '/communities', v); S.cur = null; S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
-async function joinCommunity() { const v = await ask('Join a community', [{ name: 'code', label: 'Invite code', max: 64 }], { ok: 'Join' }); if (!v) return; try { const c = await api('POST', `/invites/${encodeURIComponent(v.code.trim())}/join`); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
+async function createCommunity() { const v = await ask('Create a community', [{ name: 'name', label: 'Community name', max: 64 }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' }); if (!v) return; try { const c = await api('POST', '/communities', { name: v.name, encrypted: v.privacy !== 'open' }); S.cur = null; S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
+async function joinCommunity() { const v = await ask('Join a community', [{ name: 'code', label: 'Invite code', max: 64 }], { ok: 'Join' }); if (!v) return; try { const c = await api('POST', `/invites/${encodeURIComponent(v.code.trim())}/join`); S.e2ee?.gone.delete(c.id); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
 async function discover() {
   try {
     const d = await api('GET', '/discover');
@@ -431,6 +488,7 @@ $('#people').onclick = async () => {
   const canMod = S.mode === 'community' && isAdminRole(S.cur?.role), isOwner = S.cur?.role === 'owner';
   const box = el('div'), verBox = el('div');
   if (S.mode === 'dm' && S.chan?.e2ee && S.e2ee) S.e2ee.fingerprint(S.chan.dmId).then((fp) => verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Everyone in this conversation should see the same code. Compare it in person or over a call you trust; if it differs, someone is not who they appear to be.' }), el('code', { className: 'blk', textContent: fp }))).catch(() => verBox.append(el('p', { className: 'fine', textContent: 'No encryption code is available on this device.' })));
+  if (S.mode === 'community' && S.cur?.e2ee && S.e2ee) S.e2ee.memberCodes(S.cur.id).then((codes) => { verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Each person has a code for their keys. Compare yours with theirs in person or on a call you trust. If a code ever differs, they are not who they appear to be. Codes change when someone adds a new device.' }), ...[...codes].map(([u, c]) => el('div', { className: 'fine' }, `${S.names.get(u) ?? u}: `, el('code', { textContent: c }))), ); }).catch(() => {});
   async function fill() {
     const members = await fetchMembers(id);
     box.replaceChildren(el('p', { className: 'fine', textContent: `${members.filter((m) => m.online).length} of ${members.length} online` }), ...members.map((m) => {
@@ -457,8 +515,9 @@ $('#manage').onclick = async () => {
       const { reports } = await api('GET', `/communities/${c.id}/reports`);
       box.append(section(`Reports (${reports.length})`), ...(reports.length ? reports.map((r) => item(el('span', {}, el('b', { textContent: 'Reason: ' }), r.reason, el('div', { className: 'fine', textContent: 'Message: ' + r.snapshot.slice(0, 200) })),
         btn('Delete message', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'delete' }); fill(); }, 'danger'), btn('Dismiss', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'dismiss' }); fill(); }))) : [el('p', { className: 'fine', textContent: 'No open reports.' })]));
-      const { webhooks } = await api('GET', `/communities/${c.id}/webhooks`);
-      box.append(section('Webhooks'), ...webhooks.map((w) => item(el('span', { textContent: `${w.name} → #${c.channels.find((x) => x.id === w.channel_id)?.name ?? '?'}` }), btn('Delete', async () => { await api('DELETE', `/webhooks/${w.id}`); fill(); }, 'danger'))),
+      if (c.e2ee) { box.append(section('Encryption'), el('p', { className: 'fine', textContent: 'This community is end-to-end encrypted. Webhooks, bots, public listing and server search are off because the server cannot read messages. Names, channels and who is a member stay visible to the server.' })); }
+      const { webhooks } = c.e2ee ? { webhooks: [] } : await api('GET', `/communities/${c.id}/webhooks`);
+      if (!c.e2ee) box.append(section('Webhooks'), ...webhooks.map((w) => item(el('span', { textContent: `${w.name} → #${c.channels.find((x) => x.id === w.channel_id)?.name ?? '?'}` }), btn('Delete', async () => { await api('DELETE', `/webhooks/${w.id}`); fill(); }, 'danger'))),
         btn('Create webhook', async () => {
           closeDlg(); const v = await ask('New webhook', [{ name: 'name', label: 'Name', max: 24 }, { name: 'channelId', label: 'Channel', type: 'select', options: c.channels.filter((x) => x.kind === 'text').map((x) => [x.id, '#' + x.name]) }], { ok: 'Create' }); if (!v) return;
           try { const w = await api('POST', `/communities/${c.id}/webhooks`, v); await ask('Webhook URL', [], { content: el('div', {}, el('p', { textContent: 'POST JSON {"content": "..."} to this URL. Shown once; treat it like a password.' }), el('code', { className: 'blk', textContent: location.origin + BASE + w.path }))}); } catch (e) { toast(e.message); }
@@ -467,7 +526,7 @@ $('#manage').onclick = async () => {
       box.append(section('Moderation log'), ...entries.slice(0, 15).map((e) => el('p', { className: 'fine', textContent: `${new Date(e.created_at).toLocaleString()} · ${S.names.get(e.actor_id) ?? 'someone'} · ${e.action}${e.target ? ' · ' + (S.names.get(e.target) ?? e.target.slice(0, 8)) : ''}` })));
       box.append(section('Community'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit community', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
         btn('Export structure (JSON)', async () => { const r = await api('GET', `/communities/${c.id}/export`, undefined, true); download('concord-community.json', await r.text()); }),
-        owner ? btn(c.public ? 'Make private' : 'List in Discover', async () => { await api('PATCH', `/communities/${c.id}`, { public: !c.public }).catch((e) => toast(e.message)); await refresh(); closeDlg(); }) : null));
+        owner && !c.e2ee ? btn(c.public ? 'Make private' : 'List in Discover', async () => { await api('PATCH', `/communities/${c.id}`, { public: !c.public }).catch((e) => toast(e.message)); await refresh(); closeDlg(); }) : null));
     }
     box.append(section('Leave'), el('div', { className: 'row' }, !owner ? btn('Leave community', async () => { await api('POST', `/communities/${c.id}/leave`).catch((e) => toast(e.message)); closeDlg(); S.cur = null; S.chan = null; refresh(); }, 'danger') : null,
       owner ? btn('Transfer ownership', async () => { closeDlg(); const ms = (await fetchMembers(c.id)).filter((m) => m.id !== S.me.id && !m.bot); const v = await ask('Transfer ownership', [{ name: 'userId', label: 'New owner', type: 'select', options: ms.map((m) => [m.id, m.username]) }], { ok: 'Transfer' }); if (v) { await api('POST', `/communities/${c.id}/transfer`, v).catch((e) => toast(e.message)); refresh(); } }) : null,
@@ -568,8 +627,8 @@ function connect() {
         if (e.message.channelId === S.chan?.id) { ingest(e.message); render(); }
         if (e.type === 'message.create') onIncoming(e.message);
         break;
-      case 'channel.create': case 'channel.delete': case 'dm.create': await refresh(); break;
-      case 'community.removed': if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
+      case 'channel.create': case 'channel.delete': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
+      case 'community.removed': S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status }); break;
       case 'voice.state': {
         for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) ch.voiceUsers = e.users;

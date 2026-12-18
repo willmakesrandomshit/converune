@@ -6,12 +6,28 @@ import {
   createCommit, createGroup, defaultCredentialTypes, joinGroup, processMessage, processKeyPackage, getCiphersuiteImpl,
   generateKeyPackage, encode, decode, mlsMessageEncoder, mlsMessageDecoder, protocolVersions, unsafeTestingAuthenticationService,
   wireformats, createApplicationMessage, clientStateEncoder, clientStateDecoder, keyPackageEncoder, keyPackageDecoder,
-  privateKeyPackageEncoder, privateKeyPackageDecoder, bytesToBase64, base64ToBytes, zeroOutUint8Array,
+  privateKeyPackageEncoder, privateKeyPackageDecoder, bytesToBase64, base64ToBytes, zeroOutUint8Array, defaultProposalTypes,
 } from 'ts-mls';
 
 export const SUITE = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
 const te = new TextEncoder(), td = new TextDecoder();
 const MAX_TEXT = 4000;
+export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
+const uidOf = (leaf) => td.decode(leaf.credential.identity).split('.')[0];
+const concat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
+
+/** Images are encrypted in the browser with a fresh AES-256-GCM key (WebCrypto); the key travels inside the MLS message. */
+export async function encryptFile(bytes) {
+  const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
+  return { blob: concat(iv, ct), key: bytesToBase64(new Uint8Array(await crypto.subtle.exportKey('raw', key))) };
+}
+export async function decryptFile(blob, keyB64) {
+  const key = await crypto.subtle.importKey('raw', base64ToBytes(keyB64), 'AES-GCM', false, ['decrypt']);
+  return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: blob.slice(0, 12) }, key, blob.slice(12)));
+}
 
 export function memoryStore() {
   const m = new Map();
@@ -20,7 +36,7 @@ export function memoryStore() {
 
 export class E2EE {
   /** @param {{ api: (method: string, path: string, body?: unknown) => Promise<any>, store: ReturnType<typeof memoryStore>, userId: string }} o */
-  constructor({ api, store, userId }) { this.api = api; this.store = store; this.userId = userId; this.locks = new Map(); }
+  constructor({ api, store, userId }) { this.api = api; this.store = store; this.userId = userId; this.locks = new Map(); this.gone = new Set(); /* communities we were removed from */ }
 
   async init() {
     this.impl = await getCiphersuiteImpl(SUITE);
@@ -98,7 +114,8 @@ export class E2EE {
     const { welcomes } = await this.api('GET', `/e2ee/welcomes?deviceId=${this.deviceId}`);
     const joined = [];
     for (const w of welcomes) {
-      if (await this.hasGroup(w.communityId)) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
+      const isComm = w.kind === 'community';
+      if (!isComm && await this.hasGroup(w.communityId)) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
       const msg = decode(mlsMessageDecoder, base64ToBytes(w.welcome));
       if (!msg || msg.wireformat !== wireformats.mls_welcome) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
       const kps = (await this.store.get('kps')) ?? [];
@@ -110,10 +127,11 @@ export class E2EE {
         } catch { /* not the key package this Welcome was made for */ }
       }
       if (!state) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
-      const problem = this._checkMembers(state, w.members);
+      const problem = isComm ? this._checkRoster(state, new Set([...w.roster, ...w.members.map((m) => m.id)])) : this._checkMembers(state, w.members);
       if (problem) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); throw new Error('rejected group: ' + problem); }
       kps.splice(used, 1); await this.store.set('kps', kps);
-      await this._save(w.communityId, state);
+      if (isComm && await this.hasGroup(w.communityId) && Number((await this._load(w.communityId)).groupContext.epoch) >= Number(state.groupContext.epoch)) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
+      await this._save(w.communityId, state); await this.store.del('pend:' + w.communityId);
       await this.api('DELETE', `/e2ee/welcomes/${w.id}`);
       joined.push(w.communityId);
     }
@@ -135,6 +153,144 @@ export class E2EE {
     return null;
   }
 
+  _checkRoster(state, allowed) {
+    for (const l of E2EE.leaves(state)) if (!allowed.has(uidOf(l))) return `unexpected participant ${uidOf(l)}`;
+    if (!E2EE.leaves(state).some((l) => td.decode(l.credential.identity) === this.identity)) return 'this device is not in the group';
+    return null;
+  }
+
+  /** Per-person safety codes for a community: each code covers all of that person's device keys. */
+  async memberCodes(gid) {
+    const st = await this._load(gid), by = new Map();
+    for (const l of E2EE.leaves(st)) { const u = uidOf(l); (by.get(u) ?? by.set(u, []).get(u)).push(td.decode(l.credential.identity) + ':' + hex(l.signaturePublicKey)); }
+    const out = new Map();
+    for (const [u, parts] of by) {
+      const h = new Uint8Array(await crypto.subtle.digest('SHA-256', te.encode(parts.sort().join('|'))));
+      out.set(u, hex(h.slice(0, 10)).toUpperCase().match(/.{5}/g).join(' '));
+    }
+    return out;
+  }
+
+  // ---------- encrypted communities ----------
+  // One MLS group per community. The server orders messages and commits by epoch; every message names its epoch,
+  // so a client replays "messages of epoch N, then the commit that ends epoch N" and never needs old keys.
+  async createCommunityGroup(cid) {
+    const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl });
+    const state = await createGroup({ context: this.ctx, groupId: te.encode(cid), keyPackage: me.publicPackage, privateKeyPackage: me.privatePackage });
+    await this._save(cid, state);
+    await this.api('POST', `/communities/${cid}/mls/init`, {});
+  }
+
+  syncCommunity(cid) { return this._lock(cid, () => this._sync(cid)); }
+
+  async _sync(cid) {
+    if (this.gone.has(cid) || !(await this.hasGroup(cid))) return false;
+    if (await this.store.get('broken:' + cid)) return false;
+    const info = await this.api('GET', `/communities/${cid}/mls`);
+    const allowed = new Set([...info.roster, ...info.members.map((m) => m.id), ...info.removed]);
+    let progressed = false;
+    for (let guard = 0; guard < 5000; guard++) {
+      let st = await this._load(cid);
+      const epoch = Number(st.groupContext.epoch);
+      const cursorKey = `seq:${cid}:${epoch}`;
+      let after = (await this.store.get(cursorKey)) ?? 0;
+      const log = await this.api('GET', `/communities/${cid}/mls/log?epoch=${epoch}&after=${after}`);
+      let dirty = false;
+      for (const m of log.messages) {
+        after = m.seq;
+        if (m.deleted || !m.ciphertext || m.authorId === this.userId || await this.store.get('pt:' + m.id)) continue;
+        let res;
+        try {
+          const x = await processMessage({ context: this.ctx, state: st, message: decode(mlsMessageDecoder, base64ToBytes(m.ciphertext)) });
+          st = x.newState; x.consumed?.forEach(zeroOutUint8Array); dirty = true;
+          const p = x.kind === 'newState' ? { t: 'ctl' } : sanitizePayload(JSON.parse(td.decode(x.message)));
+          res = p && (p.t === 'ctl' || p.ch === m.channelId) ? p : { t: 'bad' }; // the channel is bound inside the ciphertext
+        } catch { res = { t: 'lost', reason: 'it could not be decrypted' }; }
+        await this.store.set('pt:' + m.id, res); progressed = true;
+      }
+      if (dirty) await this._save(cid, st);
+      await this.store.set(cursorKey, after);
+      if (log.more) continue;
+      if (!log.commit) break;
+      if (log.commit.authorId === this.userId) {
+        const pend = await this.store.get('pend:' + cid);
+        if (!pend || pend.epoch !== epoch) { await this.store.set('broken:' + cid, 'this device lost track of its own membership change'); throw new Error('encryption state for this community is out of sync on this device'); }
+        await this.store.set('grp:' + cid, pend.state); await this.store.del('pend:' + cid);
+      } else {
+        const x = await processMessage({ context: this.ctx, state: st, message: decode(mlsMessageDecoder, base64ToBytes(log.commit.data)) });
+        const bad = this._checkRoster(x.newState, allowed);
+        if (bad) { await this.store.set('broken:' + cid, bad); throw new Error('rejected a membership change: ' + bad); }
+        await this._save(cid, x.newState); x.consumed?.forEach(zeroOutUint8Array);
+      }
+      progressed = true;
+    }
+    return progressed;
+  }
+
+  /** Any member's device may add people who joined and remove people who left. Others retry on conflict. */
+  maintainCommunity(cid) {
+    return this._lock(cid, async () => {
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (this.gone.has(cid) || !(await this.hasGroup(cid))) return false;
+        await this._sync(cid);
+        const info = await this.api('GET', `/communities/${cid}/mls`);
+        if (!info.ready) return false;
+        const st = await this._load(cid), epoch = Number(st.groupContext.epoch);
+        const waiting = info.pending.filter((p) => p.id !== this.userId);
+        const gone = new Set([...info.removed, ...waiting.map((p) => p.id)]); // a rejoining person's old devices go in the same commit
+        const proposals = [];
+        st.ratchetTree.forEach((n, i) => { if (n && n.leaf && i % 2 === 0 && gone.has(uidOf(n.leaf)) && uidOf(n.leaf) !== this.userId) proposals.push({ proposalType: defaultProposalTypes.remove, remove: { removed: i / 2 } }); });
+        const removedUsers = [...info.removed];
+        const devices = [], addedUsers = [];
+        for (const p of waiting) {
+          const { packages } = await this.api('GET', `/e2ee/users/${encodeURIComponent(p.username)}/keypackages`);
+          let ok = 0;
+          for (const k of packages) {
+            const msg = decode(mlsMessageDecoder, base64ToBytes(k.keyPackage));
+            if (!msg || msg.wireformat !== wireformats.mls_key_package) continue;
+            if (td.decode(msg.keyPackage.leafNode.credential.identity) !== `${p.id}.${k.deviceId}`) continue;
+            proposals.push(await processKeyPackage({ context: this.ctx, state: st, keyPackage: msg.keyPackage })); devices.push(k.deviceId); ok++;
+          }
+          if (ok) addedUsers.push(p.id); // people who have never opened Concord have no key packages yet; they stay waiting
+        }
+        if (!addedUsers.length && !removedUsers.length) return false;
+        const r = await createCommit({ context: this.ctx, state: st, extraProposals: proposals, ratchetTreeExtension: true });
+        await this.store.set('pend:' + cid, { epoch, state: encode(clientStateEncoder, r.newState) });
+        try {
+          await this.api('POST', `/communities/${cid}/mls/commit`, {
+            baseEpoch: epoch, commit: bytesToBase64(encode(mlsMessageEncoder, r.commit)),
+            welcome: r.welcome ? bytesToBase64(encode(mlsMessageEncoder, r.welcome)) : undefined, devices, addedUsers, removedUsers,
+          });
+        } catch (e) { await this.store.del('pend:' + cid); if (e.status === 409 || e.status === 400) continue; throw e; }
+        await this._sync(cid); // processes our own commit and adopts the new state
+        return true;
+      }
+      return false;
+    });
+  }
+
+  async sendCommunity(cid, channelId, payload, attachmentIds = []) {
+    const clean = sanitizePayload({ ...payload, ch: channelId });
+    if (!clean) throw new Error('invalid message');
+    const nonce = crypto.randomUUID();
+    let last;
+    for (let i = 0; i < 6; i++) {
+      const { bytes, epoch } = await this._lock(cid, async () => {
+        await this._sync(cid);
+        const st = await this._load(cid);
+        const x = await createApplicationMessage({ context: this.ctx, state: st, message: te.encode(JSON.stringify(clean)) });
+        await this._save(cid, x.newState); x.consumed?.forEach(zeroOutUint8Array);
+        return { bytes: bytesToBase64(encode(mlsMessageEncoder, x.message)), epoch: Number(st.groupContext.epoch) };
+      });
+      try {
+        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, epoch, nonce, attachmentIds });
+        await this.store.set('pt:' + m.id, { ...clean, _mine: true });
+        return m;
+      } catch (e) { last = e; if (e.status === 409) continue; if (e.status && e.status < 500 && e.status !== 429) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i)); }
+    }
+    throw last;
+  }
+
   /** Short code both people can compare out of band (any difference means someone is not who they appear to be). */
   async fingerprint(dmId) {
     const st = await this._load(dmId);
@@ -145,7 +301,7 @@ export class E2EE {
   }
 
   /** Encrypt and send. The ciphertext is created once; only the POST is retried (the server dedupes on nonce). */
-  async send(dmId, channelId, payload) {
+  async send(dmId, channelId, payload, attachmentIds = []) {
     const clean = sanitizePayload(payload);
     if (!clean) throw new Error('invalid message');
     const { bytes, nonce } = await this._lock(dmId, async () => {
@@ -157,7 +313,7 @@ export class E2EE {
     let last;
     for (let i = 0; i < 5; i++) {
       try {
-        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, nonce });
+        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, nonce, attachmentIds });
         await this.store.set('pt:' + m.id, { ...clean, _mine: true });
         return m;
       } catch (e) { last = e; if (e.status && e.status < 500 && e.status !== 429) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i)); }
@@ -170,7 +326,7 @@ export class E2EE {
     const hit = await this.store.get('pt:' + m.id);
     if (hit) return hit;
     if (m.deleted || !m.ciphertext) return { t: 'gone' };
-    if (m.authorId === this.userId) return { t: 'lost', reason: 'sent from another device' };
+    if (m.authorId === this.userId) return { t: 'lost', reason: 'it was sent from another device' };
     return this._lock(dmId, async () => {
       const again = await this.store.get('pt:' + m.id); if (again) return again;
       let res;
@@ -187,13 +343,17 @@ export class E2EE {
   }
 
   /** Decrypt everything (in order) and fold edits, reactions and replies into display messages. */
-  async view(dmId, rawMessages) {
+  async view(dmId, rawMessages, { community = false } = {}) {
     const raw = [...rawMessages].sort((a, b) => a.seq - b.seq);
     const out = new Map();
     for (const m of raw) {
-      const p = await this.decrypt(dmId, m);
+      const fresh = Date.now() - m.createdAt < 30_000;
+      let p = community ? await this.store.get('pt:' + m.id) : await this.decrypt(dmId, m);
+      // our own just-sent message is cached a moment after the server broadcasts it; do not flash an error meanwhile
+      if (!p || (p.t === 'lost' && m.authorId === this.userId && fresh)) p = m.authorId === this.userId && fresh ? { t: 'pending' } : { t: 'lost', reason: m.authorId === this.userId ? 'it was sent from another device' : 'it was sent before you joined' };
       if (m.deleted) { out.set(m.id, { ...m, content: '', ciphertext: undefined, reactions: [], attachments: [], replyTo: null }); continue; }
-      if (p.t === 'm') out.set(m.id, { ...m, ciphertext: undefined, content: p.text, replyTo: p.reply ?? null, reactions: [], attachments: [], editedAt: null });
+      if (p.t === 'pending') continue;
+      if (p.t === 'm') out.set(m.id, { ...m, ciphertext: undefined, content: p.text, replyTo: p.reply ?? null, reactions: [], attachments: (p.files ?? []).map((f) => ({ id: f.id, name: f.name, mime: f.type, size: f.size, key: f.key })), editedAt: null });
       else if (p.t === 'lost' || p.t === 'bad') out.set(m.id, { ...m, ciphertext: undefined, content: p.t === 'lost' ? `🔒 This message can't be read on this device (${p.reason}).` : '🔒 Unreadable message.', replyTo: null, reactions: [], attachments: [], lost: true });
       else if (p.t === 'edit') { const t = out.get(p.target); if (t && t.authorId === m.authorId && !t.lost && !t.deleted) { t.content = p.text; t.editedAt = m.createdAt; } }
       else if (p.t === 'react') {
@@ -203,7 +363,16 @@ export class E2EE {
         else if (g) { g.users = g.users.filter((u) => u !== m.authorId); if (!g.users.length) t.reactions = t.reactions.filter((r) => r !== g); }
       }
     }
-    return [...out.values()];
+    const list = [...out.values()];
+    if (!community) return list;
+    // collapse runs of unreadable messages (history from before this person joined) into one line
+    const res = []; let run = 0;
+    for (const m of list) {
+      if (m.lost) { if (!run++) res.push(m); else res[res.length - 1].more = run; continue; }
+      run = 0; res.push(m);
+    }
+    for (const m of res) if (m.more) m.content = `🔒 ${m.more} earlier messages can't be read on this device (${m.content.includes('before you joined') ? 'sent before you joined' : 'not decryptable here'}).`;
+    return res;
   }
 }
 
@@ -211,13 +380,19 @@ const str = (v, max) => (typeof v === 'string' && v.length >= 1 && v.length <= m
 /** Payloads are untrusted input from other group members: accept only known shapes. */
 export function sanitizePayload(p) {
   if (!p || typeof p !== 'object') return null;
+  const ch = str(p.ch, 64) ?? undefined;
   if (p.t === 'm') {
-    const text = str(p.text, MAX_TEXT); if (!text) return null;
+    // an attachment-only message carries a placeholder text so every message has text
+    const text = str(p.text, MAX_TEXT) ?? (Array.isArray(p.files) && p.files.length ? '\u200b' : null); if (!text) return null;
     const r = p.reply;
     const reply = r && typeof r === 'object' && str(r.id, 64) ? { id: r.id, author: String(r.author ?? '').slice(0, 40), snippet: String(r.snippet ?? '').slice(0, 120) } : undefined;
-    return reply ? { t: 'm', text, reply } : { t: 'm', text };
+    const out = { t: 'm', text }; if (reply) out.reply = reply; if (ch) out.ch = ch;
+    if (Array.isArray(p.files) && p.files.length) {
+      out.files = p.files.slice(0, 4).filter((f) => f && str(f.id, 64) && str(f.key, 64) && IMAGE_TYPES.includes(f.type)).map((f) => ({ id: f.id, key: f.key, type: f.type, name: String(f.name ?? 'image').slice(0, 80), size: Number(f.size) || 0 }));
+    }
+    return out;
   }
-  if (p.t === 'edit') { const text = str(p.text, MAX_TEXT), target = str(p.target, 64); return text && target ? { t: 'edit', target, text } : null; }
-  if (p.t === 'react') { const target = str(p.target, 64), emoji = str(p.emoji, 16); return target && emoji && typeof p.on === 'boolean' ? { t: 'react', target, emoji, on: p.on } : null; }
+  if (p.t === 'edit') { const text = str(p.text, MAX_TEXT), target = str(p.target, 64); return text && target ? { t: 'edit', target, text, ...(ch ? { ch } : {}) } : null; }
+  if (p.t === 'react') { const target = str(p.target, 64), emoji = str(p.emoji, 16); return target && emoji && typeof p.on === 'boolean' ? { t: 'react', target, emoji, on: p.on, ...(ch ? { ch } : {}) } : null; }
   return null;
 }

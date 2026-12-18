@@ -40,7 +40,7 @@ test('e2ee DM: real MLS group, server stores only ciphertext, plaintext is refus
   assert.equal((await call(base, 'PUT', `/messages/${sent.id}/reactions/${encodeURIComponent('👍')}`, bob.token)).status, 400);
   assert.equal((await call(base, 'POST', `/channels/${dm.channelId}/attachments`, alice.token, {})).status, 400);
   // and ciphertext is refused in community channels
-  const c = (await call(base, 'POST', '/communities', alice.token, { name: 'Hall' })).data;
+  const c = (await call(base, 'POST', '/communities', alice.token, { name: 'Hall', encrypted: false })).data;
   assert.equal((await call(base, 'POST', `/channels/${c.channels[0].id}/messages`, alice.token, { ciphertext: 'AAAA', nonce: 'n2' })).status, 400);
   // an outsider cannot read the ciphertext either
   const eve = await reg(base, 'eve');
@@ -59,7 +59,7 @@ test('e2ee: SQLite file contains no plaintext (db, wal and shm scanned)', async 
   await B.c.send(dm.id, dm.channelId, { t: 'm', text: MARK + '-reply' });
   assert.equal((await B.c.view(dm.id, await msgs(base, bob, dm.channelId))).length, 2);
   // positive control: a plaintext community message IS visible in the file, so the scan can detect plaintext
-  const c = (await call(base, 'POST', '/communities', alice.token, { name: 'Hall' })).data;
+  const c = (await call(base, 'POST', '/communities', alice.token, { name: 'Hall', encrypted: false })).data;
   await call(base, 'POST', `/channels/${c.channels[0].id}/messages`, alice.token, { content: 'control-plaintext-abc', nonce: 'x1' });
   await app.close();
   const hits = { marker: 0, control: 0 };

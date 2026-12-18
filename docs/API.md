@@ -38,3 +38,13 @@ Moderation: `DELETE /communities/:id/members/:uid` (kick), `POST …/members/:ui
 3. Client may send `voice.join {channelId}`, `voice.leave`, `voice.signal {to, data}` (WebRTC offer/answer/candidate relay).
 4. Close codes: `4401` unauthorised/revoked/expired, `4429` rate-limited. Reconnect, then call `GET …/messages?since=` to fill gaps.
 Membership is rechecked for every event delivered.
+
+## End-to-end encryption delivery service
+The server stores and orders opaque blobs; it never sees keys or plaintext. All routes need a signed-in user.
+- `PUT /api/e2ee/devices/:deviceId/keypackages` `{ keyPackages: [base64] }` publish single-use MLS key packages for a device (≤10 devices per account).
+- `GET /api/e2ee/devices/:deviceId/keypackages` → `{ registered, unused }`.
+- `GET /api/e2ee/users/:username/keypackages` → one unused key package per device of that user (consumes them).
+- `POST /api/dms/:id/mls` `{ welcome, devices }` creator publishes the Welcome for a new DM/group chat.
+- `GET /api/e2ee/welcomes?deviceId=` / `DELETE /api/e2ee/welcomes/:id` pending Welcomes for a device.
+- Encrypted communities: `POST /api/communities` accepts `encrypted:false` to opt out; `POST /communities/:id/mls/init`, `GET /communities/:id/mls` (epoch, pending adds, pending removals, roster), `POST /communities/:id/mls/commit` `{ baseEpoch, commit, welcome?, devices?, addedUsers?, removedUsers? }` (409 `stale epoch` if another commit won), `GET /communities/:id/mls/log?epoch=&after=` (messages of that epoch plus the commit that ends it).
+- Messages in encrypted conversations: `POST /channels/:id/messages` `{ ciphertext, nonce, epoch?, attachmentIds? }` (`epoch` required in communities; 409 `stale epoch` means re-encrypt after syncing). Plaintext `content`, server edits and server reactions are refused. Uploads in encrypted conversations are opaque client-encrypted blobs (≤ 5 MB + 1 KB, name stored as `encrypted`).
