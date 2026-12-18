@@ -14,7 +14,7 @@ function el(tag, props = {}, ...kids) {
 
 // ---------- preferences (local only) ----------
 const PREFS_KEY = 'cc_prefs';
-const prefs = Object.assign({ vol: {}, theme: 'auto', accent: '', density: 'comfortable', font: 'serif', motion: 'auto', notify: 'all', quietFrom: '', quietTo: '', muted: [], members: true, ptt: false, pttKey: 'Backquote', pttRelease: 250, micId: '', speakerId: '', camId: '', echo: true, noise: true, agc: true, volume: 100 }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
+const prefs = Object.assign({ linkPreviews: false, vol: {}, theme: 'auto', accent: '', density: 'comfortable', font: 'serif', motion: 'auto', notify: 'all', quietFrom: '', quietTo: '', muted: [], members: true, ptt: false, pttKey: 'Backquote', pttRelease: 250, micId: '', speakerId: '', camId: '', echo: true, noise: true, agc: true, volume: 100 }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
 function applyPrefs() {
   const h = document.documentElement;
   h.dataset.theme = prefs.theme; h.dataset.density = prefs.density; h.dataset.font = prefs.font; h.dataset.motion = prefs.motion;
@@ -31,6 +31,8 @@ const ICONS = {
   headphones: 'M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2zM20 15a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2z', headphonesoff: 'M4 4l16 16M4 15v-3a8 8 0 0 1 12-6.9M20 12v3a2 2 0 0 1-2 2h-1M7 13H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h1z',
   video: 'M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3', videooff: 'M4 4l16 16M3 7h8M14 8v1M16 11l5-3v8l-3-1.8M14 15v2H3V9',
   screen: 'M3 4h18v12H3zM8 20h8M12 16v4', leave: 'M3 14c4-4 14-4 18 0l-2 3-4-1v-2a9 9 0 0 0-6 0v2l-4 1z',
+  cal: 'M7 3v3M17 3v3M4 8h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z',
+  phone: 'M5 4h4l2 5-2.5 1.5a11 11 0 0 0 5 5L15 13l5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z',
   gear: 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9L7 7M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1',
   plus: 'M12 5v14M5 12h14', login: 'M5 12h14M13 6l6 6-6 6', compass: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM15.5 8.5l-2 5-5 2 2-5z', mail: 'M3 6h18v12H3zM3 7l9 6 9-6',
   users: 'M9 11a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM3 20a6 6 0 0 1 12 0M16 5a3 3 0 0 1 0 6M18 14a6 6 0 0 1 3 6', hash: 'M5 9h14M5 15h14M10 4L8 20M16 4l-2 16',
@@ -281,7 +283,7 @@ $('#chanset').onclick = async () => {
   if (v.perms === 'yes') channelPermissions(ch).catch((e) => toast(e.message));
 };
 $('#pinsbtn').onclick = async () => {
-  if (!S.chan || S.chan.kind === 'voice') return;
+  if (!S.chan || isVoice(S.chan.kind)) return;
   let list;
   if (S.chan.e2ee) list = [...S.msgs.values()].filter((m) => m.pinned && !m.deleted); // decrypted on this device
   else { try { list = (await api('GET', `/channels/${S.chan.id}/pins`)).messages; } catch (e) { return toast(e.message); } }
@@ -301,7 +303,7 @@ function emojiUrl(id) {
 function emojiImg(name, id) { const img = el('img', { className: 'cemoji', alt: ':' + name + ':', title: ':' + name + ':' }); emojiUrl(id).then((u) => { img.src = u; }, () => { img.replaceWith(':' + name + ':'); }); return img; }
 async function loadEmoji() {
   S.emoji = new Map();
-  if (S.mode === 'community' && S.cur) { try { for (const e of (await api('GET', `/communities/${S.cur.id}/emojis`)).emojis) S.emoji.set(e.name.toLowerCase(), e.id); } catch { /* not available */ } }
+  if (S.mode === 'community' && S.cur) { try { S.stickerNames = new Set(); for (const e of (await api('GET', `/communities/${S.cur.id}/emojis`)).emojis) { S.emoji.set(e.name.toLowerCase(), e.id); if (e.sticker) S.stickerNames.add(e.name.toLowerCase()); } } catch { /* not available */ } }
   if (S.chan) render();
 }
 function withEmoji(parent, text) { // plain text with :name: swapped for custom emoji known in the open community
@@ -363,7 +365,8 @@ function drawMe() { if (!S.me) return; if (S.me.avatar) avatars.set(S.me.usernam
 let drag = null;
 function currentLayout() {
   const cats = S.cur.categories ?? [], known = new Set(cats.map((k) => k.id));
-  const chans = [...S.cur.channels.filter((c) => !c.categoryId || !known.has(c.categoryId)).map((c) => ({ id: c.id, categoryId: null })), ...cats.flatMap((k) => S.cur.channels.filter((c) => c.categoryId === k.id).map((c) => ({ id: c.id, categoryId: k.id })))];
+  const real = S.cur.channels.filter((c) => c.kind !== 'thread');
+  const chans = [...real.filter((c) => !c.categoryId || !known.has(c.categoryId)).map((c) => ({ id: c.id, categoryId: null })), ...cats.flatMap((k) => real.filter((c) => c.categoryId === k.id).map((c) => ({ id: c.id, categoryId: k.id })))];
   return { categories: cats.map((k) => k.id), channels: chans };
 }
 async function saveLayout(l) { try { await api('PUT', `/communities/${S.cur.id}/layout`, l); } catch (e) { toast(e.message); } }
@@ -421,8 +424,8 @@ function drawSidebar() {
     const groups = [{ cat: null, chans: S.cur.channels.filter((c) => !c.categoryId || !known.has(c.categoryId)) }, ...cats.map((k) => ({ cat: k, chans: S.cur.channels.filter((c) => c.categoryId === k.id) }))];
     for (const g of groups) {
       if (g.cat || (cats.length && admin)) ul.append(categoryHeader(g.cat, admin));
-    for (const ch of g.chans) {
-      const voice = ch.kind === 'voice';
+    for (const ch of g.chans.filter((c) => c.kind !== 'thread')) {
+      const voice = isVoice(ch.kind);
       ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === ch.id || S.voice?.ch === ch.id, className: ch.unread ? 'unread' : '', onclick: () => (voice ? joinVoice(ch) : open(ch)) },
         el('span', { className: 'cn' }, ch.kind === 'announce' ? el('span', { className: 'ann', title: 'Announcement channel', textContent: '📣' }) : icon(voice ? 'speaker' : 'hash'), ch.name, ch.private ? el('span', { className: 'ann', title: 'Private channel', textContent: ' 🔒' }) : null), ch.unread && !isMuted(ch.id) ? el('span', { className: 'pill', textContent: num(ch.mentions || ch.unread) }) : null)));
       decorateDrag(ul.lastElementChild, ch, admin);
@@ -468,7 +471,7 @@ function drawMembers() {
 let memberTimer = 0; const refreshMembersSoon = (force) => { clearTimeout(memberTimer); memberTimer = setTimeout(() => refreshMembers(force), 250); };
 async function pick(id) {
   S.cur = S.communities.find((c) => c.id === id); if (!S.cur) return;
-  S.mode = 'community'; S.chan = null; drawNav(); drawSidebar(); loadEmoji();
+  S.mode = 'community'; S.chan = null; drawNav(); drawSidebar(); loadEmoji(); loadCommands(); checkOnboarding(id);
   fetchMembers(id).then((l) => { drawSidebar(); if (S.cur?.id === id) { roster.id = id; roster.list = l; drawMembers(); } });
   const first = S.cur.channels.find((c) => c.kind === 'text');
   if (first) open(first); else clearChat('No text channels');
@@ -524,12 +527,15 @@ function cacheSave() {
   try { localStorage.setItem(cacheKey(S.chan.id), JSON.stringify([...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-50))); } catch { /* quota */ }
 }
 async function open(ch, title, dmId) {
+  $('#forum').hidden = true; $('#msgs').hidden = false;
+  if (ch.kind === 'forum' && !dmId) return showForum(ch);
   if (!dmId && S.cur?.e2ee) ch = { ...ch, e2ee: true, ready: S.cur.ready, owner: S.cur.role === 'owner', cid: S.cur.id };
-  S.chan = { ...ch, dmId }; refreshMembersSoon(); drawTyping(); $('#pinsbtn').hidden = ch.kind === 'voice'; S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
+  S.chan = { ...ch, dmId }; refreshMembersSoon(); drawTyping(); $('#pinsbtn').hidden = isVoice(ch.kind); S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
   $('#chtitle').textContent = title ?? '# ' + ch.name;
   $('#chtopic').textContent = !dmId && ch.topic ? ch.topic : ''; $('#chtopic').title = $('#chtopic').textContent;
   $('#chanset').hidden = !!dmId || !hasPerm('manage_channels');
-  $('#composer').hidden = ch.kind === 'voice';
+  $('#composer').hidden = isVoice(ch.kind);
+  $('#eventsbtn').hidden = !!dmId || !S.cur; $('#callbtn').hidden = !dmId;
   composerState(S.chan);
   $('#chat').classList.remove('open'); $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false');
   drawSidebar();
@@ -566,8 +572,10 @@ const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', min
 // every person gets one of six "voice" colours, stable by username
 function voiceOf(name) { let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return `var(--v${1 + (h % 6)})`; }
 const initials = (n) => String(n ?? '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
+S.commands = []; S.stickerNames = new Set();
 const roleColors = new Map(); // username -> #rrggbb of their top coloured role
 const whoEl = (name) => { const w = el('span', { className: 'who', textContent: name ?? 'unknown' }); const c = roleColors.get(name); if (c) w.style.setProperty('color', c); return w; };
+const isVoice = (k) => k === 'voice' || k === 'stage';
 const hasPerm = (p) => S.mode === 'community' && !!S.cur && (isAdminRole(S.cur.role) || !!S.cur.myPerms?.includes(p));
 const avatars = new Map(), avatarUrls = new Map(); // username -> { id, ver }
 function avatarUrl(id, ver) {
@@ -587,7 +595,12 @@ function msgEl(m, cont) {
   const col = el('div', { className: 'col' });
   col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.replyTo) col.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
-  const body = el('div', { className: 'body' }); body.append(md(m.content)); col.append(body);
+  const body = el('div', { className: 'body' });
+  { const poll = parsePoll(m.content), stk = stickerOf(m.content);
+    if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
+  if (m.components?.length) col.append(componentsEl(m));
+  if (m.thread) col.append(threadBtn(m));
+  if (prefs.linkPreviews && !m.deleted) previewEl(m, col);
   if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id, a.key, a.mime).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
   if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }, emojiNode(r.emoji), ' ' + r.users.length))));
   li.append(avatar(m.author), col, el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
@@ -626,14 +639,14 @@ const EMOJI = ['👍', '❤️', '😂', '🎉', '🔥', '👀', '🙏', '😮']
 const EMOJI_SET = [['grin','😀'],['smile','😄'],['joy','😂'],['rofl','🤣'],['wink','😉'],['blush','😊'],['heart_eyes','😍'],['kiss','😘'],['thinking','🤔'],['neutral','😐'],['unamused','😒'],['roll_eyes','🙄'],['sob','😭'],['cry','😢'],['angry','😠'],['scream','😱'],['sweat','😅'],['sunglasses','😎'],['nerd','🤓'],['sleepy','😴'],['party','🥳'],['pleading','🥺'],['skull','💀'],['ghost','👻'],['clown','🤡'],['poop','💩'],['thumbsup','👍'],['thumbsdown','👎'],['clap','👏'],['pray','🙏'],['wave','👋'],['ok_hand','👌'],['victory','✌️'],['muscle','💪'],['eyes','👀'],['raised_hands','🙌'],['handshake','🤝'],['point_up','☝️'],['heart','❤️'],['orange_heart','🧡'],['yellow_heart','💛'],['green_heart','💚'],['blue_heart','💙'],['purple_heart','💜'],['broken_heart','💔'],['sparkling_heart','💖'],['fire','🔥'],['sparkles','✨'],['star','⭐'],['boom','💥'],['100','💯'],['tada','🎉'],['gift','🎁'],['trophy','🏆'],['crown','👑'],['rocket','🚀'],['zap','⚡'],['rainbow','🌈'],['sun','☀️'],['moon','🌙'],['cloud','☁️'],['snowflake','❄️'],['tree','🌲'],['flower','🌸'],['dog','🐶'],['cat','🐱'],['fox','🦊'],['panda','🐼'],['unicorn','🦄'],['bee','🐝'],['butterfly','🦋'],['pizza','🍕'],['burger','🍔'],['fries','🍟'],['taco','🌮'],['cake','🎂'],['cookie','🍪'],['coffee','☕'],['beer','🍺'],['wine','🍷'],['apple','🍎'],['banana','🍌'],['soccer','⚽'],['basketball','🏀'],['game','🎮'],['music','🎵'],['guitar','🎸'],['headphones','🎧'],['camera','📷'],['phone','📱'],['computer','💻'],['bulb','💡'],['book','📖'],['pencil','✏️'],['pushpin','📌'],['lock','🔒'],['key','🔑'],['bell','🔔'],['check','✅'],['x','❌'],['warning','⚠️'],['question','❓'],['exclamation','❗'],['hourglass','⏳'],['car','🚗'],['plane','✈️'],['house','🏠'],['earth','🌍']];
 const emojiName = (e) => { const m = /^:([A-Za-z0-9_]{2,32}):$/.exec(e); return m ? m[1].toLowerCase() : null; };
 function emojiNode(e) { const n = emojiName(e); if (n && S.emoji.has(n)) return emojiImg(n, S.emoji.get(n)); return document.createTextNode(e); }
-function emojiMatches(q) {
+function emojiMatches(q, withStickers = false) {
   q = q.toLowerCase();
-  return [...[...S.emoji.keys()].filter((n) => n.includes(q)).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.filter(([n]) => n.includes(q)).map(([n, g]) => ({ value: g, label: ':' + n + ':', node: () => document.createTextNode(g) }))];
+  return [...[...S.emoji.keys()].filter((n) => n.includes(q) && (withStickers || !S.stickerNames.has(n))).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.filter(([n]) => n.includes(q)).map(([n, g]) => ({ value: g, label: ':' + n + ':', node: () => document.createTextNode(g) }))];
 }
-async function openEmojiPicker(onPick, title = 'Pick an emoji') {
+async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = false } = {}) {
   const search = el('input', { type: 'search', placeholder: 'Search emoji', 'aria-label': 'Search emoji', maxlength: 32, autocomplete: 'off' });
   const grid = el('div', { className: 'egrid' });
-  const draw = () => { const q = search.value.trim(); const items = q ? emojiMatches(q) : [...[...S.emoji.keys()].map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.map(([n, g]) => ({ value: g, label: ':' + n + ':', node: () => document.createTextNode(g) }))];
+  const draw = () => { const q = search.value.trim(); const items = q ? emojiMatches(q, stickers) : [...[...S.emoji.keys()].filter((n) => stickers || !S.stickerNames.has(n)).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.map(([n, g]) => ({ value: g, label: ':' + n + ':', node: () => document.createTextNode(g) }))];
     grid.replaceChildren(...(items.length ? items.slice(0, 200).map((it) => el('button', { type: 'button', title: it.label, 'aria-label': it.label, onclick: () => { closeDlg(); onPick(it.value); } }, it.node())) : [el('p', { textContent: 'No emoji match that name.' })])); };
   search.oninput = draw; draw();
   await ask(title, [], { content: el('div', {}, search, grid), onOpen: () => search.focus() });
@@ -646,6 +659,11 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji') {
   const accept = (i) => { const it = items[i]; if (!it || !range) return; input.setRangeText(it.value + ' ', range[0], range[1], 'end'); hide(); input.focus(); };
   const draw = () => box.replaceChildren(...items.map((it, i) => el('button', { type: 'button', role: 'option', 'aria-selected': String(i === sel), className: i === sel ? 'sel' : '', onmousedown: (e) => { e.preventDefault(); accept(i); } }, it.node(), el('small', { textContent: it.label }))));
   input.addEventListener('input', () => {
+    const sl = /^\/([a-z0-9_-]*)$/.exec(input.value);
+    if (sl && S.mode === 'community') {
+      items = [{ name: 'poll', description: 'Ask the channel a question' }, ...S.commands].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
+      if (!items.length) return hide(); range = [0, input.value.length]; sel = 0; box.hidden = false; return draw();
+    }
     const pos = input.selectionStart ?? input.value.length, m = /(?:^|\s):([A-Za-z0-9_]{2,})$/.exec(input.value.slice(0, pos));
     if (!m) return hide();
     items = emojiMatches(m[1]).slice(0, 8); if (!items.length) return hide();
@@ -659,8 +677,131 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji') {
     else if (e.key === 'Escape') { e.stopPropagation(); hide(); }
   }, true);
   input.addEventListener('blur', () => setTimeout(hide, 100));
-  $('#emobtn').onclick = () => openEmojiPicker((v) => { input.setRangeText(v + ' ', input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end'); input.focus(); });
+  $('#emobtn').onclick = () => openEmojiPicker((v) => { if (S.stickerNames.has(emojiName(v) ?? '')) { input.value = v; $('#composer').requestSubmit(); return; } input.setRangeText(v + ' ', input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end'); input.focus(); }, 'Pick an emoji or sticker', { stickers: true });
 })();
+
+// ---------- slash commands, polls, stickers, link previews ----------
+async function loadCommands() { S.commands = []; if (S.mode === 'community' && S.cur) { try { S.commands = (await api('GET', `/communities/${S.cur.id}/commands`)).commands; } catch { /* none */ } } }
+const POLL_NUM = ['1️⃣', '2️⃣', '3️⃣', '4️⃣', '5️⃣', '6️⃣', '7️⃣', '8️⃣', '9️⃣', '🔟'];
+function parsePoll(text) {
+  const lines = String(text ?? '').split('\n'); if (!lines[0]?.startsWith('📊 ') || lines.length < 3) return null;
+  const opts = lines.slice(1).map((l) => { const i = POLL_NUM.findIndex((n) => l.startsWith(n + ' ')); return i < 0 ? null : { emoji: POLL_NUM[i], label: l.slice(POLL_NUM[i].length + 1) }; });
+  return opts.every(Boolean) ? { question: lines[0].slice(3), opts } : null;
+}
+function pollEl(m, poll) {
+  const total = poll.opts.reduce((n, o) => n + (m.reactions.find((r) => r.emoji === o.emoji)?.users.length ?? 0), 0);
+  const mineNow = poll.opts.find((o) => m.reactions.find((r) => r.emoji === o.emoji)?.users.includes(S.me.id));
+  return el('div', { className: 'poll', role: 'group', 'aria-label': 'Poll: ' + poll.question }, el('b', { textContent: poll.question }),
+    ...poll.opts.map((o) => {
+      const n = m.reactions.find((r) => r.emoji === o.emoji)?.users.length ?? 0, pct = total ? Math.round((n / total) * 100) : 0;
+      const bar = el('i', { className: 'pbar' }); bar.style.setProperty('width', pct + '%');
+      return el('button', { type: 'button', className: 'popt' + (mineNow === o ? ' mine' : ''), 'aria-pressed': String(mineNow === o), onclick: async () => { if (mineNow && mineNow !== o) await react(m, mineNow.emoji, false); await react(m, o.emoji, mineNow !== o); } }, bar, el('span', { className: 'ptxt', textContent: `${o.emoji} ${o.label}` }), el('span', { className: 'pn', textContent: `${n} · ${pct}%` }));
+    }), el('small', { textContent: `${total} vote${total === 1 ? '' : 's'}. Votes are reactions, so everyone in the channel can see who voted.` }));
+}
+const stickerOf = (text) => { const n = emojiName(String(text ?? '').trim()); return n && S.stickerNames.has(n) ? n : null; };
+function stickerEl(n) { const i = emojiImg(n, S.emoji.get(n)); i.className = 'sticker'; return i; }
+function componentsEl(m) {
+  return el('div', { className: 'comps' }, ...m.components.map((c) => el('button', { type: 'button', className: 'comp ' + c.style, textContent: c.label, onclick: async () => { try { await api('POST', `/messages/${m.id}/components/${encodeURIComponent(c.id)}`); } catch (e) { toast(e.message); } } })));
+}
+const previews = new Map();
+function previewEl(m, col) {
+  const url = /https?:\/\/[^\s<]+/.exec(m.content ?? '')?.[0]?.replace(/[.,!?);:]+$/, ''); if (!url) return;
+  const card = el('a', { className: 'lpcard', href: url, target: '_blank', rel: 'noopener noreferrer nofollow', hidden: true });
+  if (!previews.has(url)) previews.set(url, api('GET', `/preview?url=${encodeURIComponent(url)}`).catch(() => null));
+  previews.get(url).then((p) => { if (!p || (!p.title && !p.description)) return; card.replaceChildren(el('b', { textContent: p.title ?? url }), p.description ? el('span', { textContent: p.description }) : null, el('small', { textContent: p.site ?? new URL(url).hostname })); card.hidden = false; });
+  col.append(card);
+}
+const threadBtn = (m) => el('button', { type: 'button', className: 'threadbtn', textContent: `💬 ${m.thread.count} ${m.thread.count === 1 ? 'reply' : 'replies'} in thread`, onclick: () => openThread(m.thread.id) });
+function openThread(id) {
+  const ch = S.cur?.channels.find((c) => c.id === id); if (!ch) return toast('That thread is not available');
+  const parent = S.cur.channels.find((c) => c.id === ch.parentChannelId);
+  open(ch, `↳ ${ch.name}` + (parent ? ` · #${parent.name}` : ''));
+}
+async function startThread(m) {
+  try {
+    const t = await api('POST', `/messages/${m.id}/thread`, { name: (m.content || 'Thread').replace(/\s+/g, ' ').slice(0, 60) });
+    await refresh(); openThread(t.id);
+  } catch (e) { toast(e.message); }
+}
+function showForum(ch) {
+  S.chan = { ...ch }; S.msgs.clear(); S.raw.clear(); refreshMembersSoon();
+  $('#chtitle').textContent = '# ' + ch.name; $('#chtopic').textContent = ch.topic ?? '';
+  $('#composer').hidden = true; $('#msgs').hidden = true; $('#forum').hidden = false; $('#older').hidden = true; $('#pinsbtn').hidden = true;
+  $('#chanset').hidden = !hasPerm('manage_channels'); drawSidebar(); drawForum();
+}
+function drawForum() {
+  const ch = S.chan; if (!ch || ch.kind !== 'forum') return;
+  const posts = S.cur.channels.filter((c) => c.parentChannelId === ch.id).reverse();
+  $('#forum').replaceChildren(el('div', { className: 'fhead' }, el('h2', { textContent: ch.name }), btn('New post', async () => {
+    const v = await ask('New post', [{ name: 'title', label: 'Title', max: 100 }, { name: 'body', label: 'What do you want to discuss?', max: 2000 }], { ok: 'Post' }); if (!v) return;
+    try { const t = await api('POST', `/channels/${ch.id}/posts`, { title: v.title }); await refresh(); openThread(t.id); await sleep(400); $('#text').value = v.body; $('#composer').requestSubmit(); } catch (e) { toast(e.message); }
+  }, 'btn')), el('ul', { className: 'posts' }, ...(posts.length ? posts.map((c) => el('li', {}, el('button', { type: 'button', onclick: () => openThread(c.id) }, el('b', { textContent: c.title ?? c.name }), c.unread ? el('span', { className: 'pill', textContent: num(c.unread) }) : null))) : [el('li', { className: 'fine', textContent: 'No posts yet. Start the first one.' })])));
+}
+async function checkOnboarding(id) {
+  try {
+    const o = await api('GET', `/communities/${id}/onboarding`); if (!o.mustAccept || S.cur?.id !== id) return;
+    const v = await ask('Welcome to ' + S.cur.name, [], { ok: 'I agree', needsOk: true, cancel: 'Read only for now', content: el('div', {}, o.welcome ? el('p', { textContent: o.welcome }) : null, el('h3', { textContent: 'Community rules' }), el('p', { className: 'rules', textContent: o.rules }), el('p', { className: 'fine', textContent: 'You need to agree before you can post.' })) });
+    if (v) { await api('POST', `/communities/${id}/accept-rules`); toast('Thanks. You can post now.'); } else toast('You can read, but you cannot post until you agree to the rules.');
+  } catch { /* not a member yet or no rules */ }
+}
+// events
+async function eventsDialog() {
+  if (!S.cur) return; const c = S.cur;
+  let events; try { ({ events } = await api('GET', `/communities/${c.id}/events`)); } catch (e) { return toast(e.message); }
+  const admin = isAdminRole(c.role);
+  const box = el('div', {}, ...(events.length ? events.map((e) => el('div', { className: 'event' }, el('b', { textContent: e.title }), el('time', { textContent: new Date(e.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }), e.description ? el('p', { textContent: e.description }) : null,
+    el('div', { className: 'row' }, btn(e.going ? 'Going ✓' : 'I am going', async () => { try { await api(e.going ? 'DELETE' : 'PUT', `/events/${e.id}/rsvp`); eventsDialog(); } catch (x) { toast(x.message); } }, e.going ? 'btn' : 'ghost'), el('span', { className: 'fine', textContent: `${e.count} going` }),
+      e.channelId && c.channels.some((x) => x.id === e.channelId) ? btn('Open channel', () => { closeDlg(); const ch = c.channels.find((x) => x.id === e.channelId); (isVoice(ch.kind) ? joinVoice(ch) : open(ch)); }) : null,
+      admin ? btn('Delete', async () => { try { await api('DELETE', `/events/${e.id}`); eventsDialog(); } catch (x) { toast(x.message); } }, 'danger') : null))) : [el('p', { textContent: 'No upcoming events.' })]),
+    admin ? btn('New event', async () => {
+      closeDlg(); const v = await ask('New event', [{ name: 'title', label: 'Title', max: 100 }, { name: 'description', label: 'Details (optional)', max: 500, required: false }, { name: 'when', label: 'Starts', type: 'datetime-local' }, { name: 'channelId', label: 'Where', type: 'select', options: [['', 'Anywhere'], ...c.channels.filter((x) => x.kind !== 'thread').map((x) => [x.id, x.name])] }], { ok: 'Schedule' }); if (!v) return;
+      try { await api('POST', `/communities/${c.id}/events`, { title: v.title, description: v.description || null, startsAt: new Date(v.when).getTime(), channelId: v.channelId || null }); } catch (x) { toast(x.message); }
+      eventsDialog();
+    }, 'btn') : null);
+  await ask('Events', [], { content: box });
+}
+$('#eventsbtn').onclick = eventsDialog;
+// soundboard
+const soundUrls = new Map();
+async function playSound(id) {
+  if (S.mic.deaf) return;
+  if (!soundUrls.has(id)) soundUrls.set(id, api('GET', `/sounds/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing')))).then((b) => URL.createObjectURL(b)));
+  try { const a = new Audio(await soundUrls.get(id)); a.volume = 0.8; await a.play(); } catch { /* autoplay or decode failure */ }
+}
+$('#vsounds').onclick = async () => {
+  const cid = S.cur?.id; if (!S.voice || !cid) return toast('Join a voice channel in a community first');
+  let sounds; try { ({ sounds } = await api('GET', `/communities/${cid}/sounds`)); } catch (e) { return toast(e.message); }
+  await ask('Soundboard', [], { content: el('div', { className: 'sbgrid' }, ...(sounds.length ? sounds.map((x) => el('button', { type: 'button', className: 'ghost', textContent: x.name, onclick: () => wsSend({ type: 'voice.sound', soundId: x.id }) })) : [el('p', { textContent: 'No sounds yet. Admins can add them in Manage community.' })])) });
+};
+// stage
+function drawStageBar() {
+  const v = S.voice, bar = $('#stagebar'); if (!v?.stage) { bar.hidden = true; $('#vhand').hidden = true; return; }
+  const mod = hasPerm('manage_channels'), mine = v.speakers.has(S.me.id), name = (id) => S.names.get(id) ?? 'someone';
+  bar.hidden = false; $('#vhand').hidden = mine; $('#vhand').textContent = v.hand ? 'Lower hand' : 'Raise hand'; $('#vhand').setAttribute('aria-pressed', String(!!v.hand));
+  bar.replaceChildren(el('b', { textContent: 'On stage: ' + ([...v.speakers].map(name).join(', ') || 'nobody yet') }), el('small', { textContent: mine ? 'You can speak.' : 'You are in the audience. Raise your hand to ask to speak.' }),
+    ...(mod ? [...v.hands].map((id) => el('div', { className: 'row' }, el('span', { textContent: name(id) + ' raised a hand' }), btn('Invite to speak', () => wsSend({ type: 'stage.speaker', userId: id, on: true })))) : []),
+    ...(mod ? [...v.speakers].filter((id) => id !== S.me.id).map((id) => el('div', { className: 'row' }, el('span', { textContent: name(id) + ' is speaking' }), btn('Move to audience', () => wsSend({ type: 'stage.speaker', userId: id, on: false })))) : []));
+}
+$('#vhand').onclick = () => { if (!S.voice?.stage) return; S.voice.hand = !S.voice.hand; wsSend({ type: 'stage.hand', up: S.voice.hand }); drawStageBar(); };
+// calls in DMs
+$('#callbtn').onclick = async () => {
+  const d = S.dms.find((x) => x.channelId === S.chan?.id); if (!d) return;
+  try { const r = await api('POST', `/dms/${d.id}/call`); await joinVoice({ id: r.channelId, name: 'Call · ' + dmName(d) }); } catch (e) { toast(e.message); }
+};
+function b64uToBytes(b) { const p = '='.repeat((4 - (b.length % 4)) % 4), r = atob((b + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, (c) => c.charCodeAt(0)); }
+async function pushEnable() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return toast('This browser does not support push notifications');
+  try {
+    if ((await Notification.requestPermission()) !== 'granted') return toast('Notifications were not allowed');
+    const reg = await navigator.serviceWorker.register(BASE + '/sw.js'); await navigator.serviceWorker.ready;
+    const { publicKey } = await api('GET', '/push/key');
+    const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(publicKey) });
+    await api('POST', '/push/subscribe', { endpoint: sub.endpoint }); toast('Push notifications are on for this device');
+  } catch (e) { toast('Could not turn on push: ' + (e.message || e.name)); }
+}
+async function pushDisable() {
+  try { const reg = await navigator.serviceWorker?.getRegistration(BASE + '/'); const sub = await reg?.pushManager.getSubscription(); if (sub) { await api('DELETE', `/push/subscribe?endpoint=${encodeURIComponent(sub.endpoint)}`); await sub.unsubscribe(); } toast('Push is off for this device'); } catch (e) { toast(e.message); }
+}
 async function messageActions(m) {
   const mine = m.authorId === S.me.id, canMod = hasPerm('delete_messages'), canPin = S.mode === 'dm' || hasPerm('pin');
   const box = el('div', {},
@@ -668,6 +809,7 @@ async function messageActions(m) {
     el('div', { className: 'row' }, btn('More emoji…', () => { closeDlg(); openEmojiPicker((e) => react(m, e, true), 'React with…'); })),
     el('div', { className: 'row' },
       btn('Reply', () => { closeDlg(); setReply(m); }),
+      !m.deleted && S.mode === 'community' && S.chan?.kind !== 'thread' ? btn(m.thread ? 'Open thread' : 'Start thread', () => { closeDlg(); m.thread ? openThread(m.thread.id) : startThread(m); }) : null,
       !m.deleted ? btn('Forward', () => { closeDlg(); quickSwitch({ title: 'Forward to…', onPick: (t) => forwardTo(t, m) }); }) : null,
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
       mine && !m.bot ? btn('Edit', async () => { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) (S.chan?.e2ee ? sendEvent({ t: 'edit', target: m.id, text: v.content }) : api('PATCH', `/messages/${m.id}`, v)).catch((e) => toast(e.message)); }) : null,
@@ -701,9 +843,19 @@ $('#file').onchange = async (ev) => {
     drawStaged();
   } catch (e) { toast(e.message); }
 };
+let pollText = null;
 $('#composer').addEventListener('submit', async (ev) => {
+  const raw = $('#text').value.trim();
+  if (raw.startsWith('/poll ')) {
+    const parts = raw.slice(6).split('|').map((x) => x.trim()).filter(Boolean);
+    if (parts.length < 3 || parts.length > 11) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('Use /poll Question | option | option (2 to 10 options)'); }
+    pollText = ['📊 ' + parts[0], ...parts.slice(1).map((o, i) => `${POLL_NUM[i]} ${o}`)].join('\n'); // the input strips newlines, so carry the poll text separately
+  } else if (raw.startsWith('/') && S.mode === 'community' && S.chan && !isVoice(S.chan.kind)) {
+    const [name, ...rest] = raw.slice(1).split(/\s+/), cmd = S.commands.find((c) => c.name === name.toLowerCase());
+    if (cmd) { ev.preventDefault(); ev.stopImmediatePropagation(); $('#text').value = ''; try { await api('POST', `/channels/${S.chan.id}/commands`, { name: cmd.name, args: rest.join(' '), bot: S.commands.filter((c) => c.name === cmd.name).length > 1 ? cmd.bot : undefined }); toast(`Sent /${cmd.name} to ${cmd.bot}`); } catch (e) { toast(e.message); } return; }
+  }
   ev.preventDefault();
-  const content = $('#text').value.trim();
+  const content = pollText ?? $('#text').value.trim(); pollText = null;
   if ((!content && !S.staged.length) || !S.chan) return;
   const p = { nonce: crypto.randomUUID(), content, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
   S.pending.set(p.nonce, p); $('#text').value = ''; clearReply(); S.staged = []; drawStaged(); render();
@@ -730,6 +882,7 @@ $('#searchForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const q = $('#search').value.trim(), id = S.cur?.id ?? S.chan?.dmId; if (q.length < 2 || !id) return;
   if (S.chan?.e2ee) { // the server cannot read encrypted chats, so search runs on this device only
+    if (S.hasOlder) { toast('Loading older messages to search them…'); for (let i = 0; i < 20 && S.hasOlder; i++) await $('#older').onclick(); }
     const hits = [...S.msgs.values()].filter((m) => !m.deleted && !m.lost && m.content.toLowerCase().includes(q.toLowerCase()));
     await ask(`Results for “${q}”`, [], { content: el('div', {}, el('p', { className: 'fine', textContent: 'Encrypted chats are searched on this device only, across the messages it has loaded.' }), hits.length ? null : el('p', { textContent: 'Nothing found.' }), ...hits.map((r) => item(el('span', {}, el('b', { textContent: r.author + ': ' }), r.content.slice(0, 160)))))});
     return;
@@ -761,7 +914,7 @@ $('#newChannel').onclick = async () => {
     try { const d = await api('POST', '/dms', { usernames: v.names.split(',').map((s) => s.trim()).filter(Boolean) }); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { toast(e.message); }
   } else {
     const cats = S.cur.categories ?? [];
-    const v = await ask('New channel', [{ name: 'name', label: 'Name', max: 64 }, { name: 'kind', label: 'Type', type: 'select', options: [['text', 'Text'], ['voice', 'Voice'], ['announce', 'Announcement (only admins post)'], ['category', 'Category (a group of channels)']] }, ...(cats.length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...cats.map((k) => [k.id, k.name])] }] : [])], { ok: 'Create' }); if (!v) return;
+    const v = await ask('New channel', [{ name: 'name', label: 'Name', max: 64 }, { name: 'kind', label: 'Type', type: 'select', options: [['text', 'Text'], ['voice', 'Voice'], ['announce', 'Announcement (only admins post)'], ['forum', 'Forum (each post is a thread)'], ['stage', 'Stage (speakers and an audience)'], ['category', 'Category (a group of channels)']] }, ...(cats.length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...cats.map((k) => [k.id, k.name])] }] : [])], { ok: 'Create' }); if (!v) return;
     try { if (v.kind === 'category') await api('POST', `/communities/${S.cur.id}/categories`, { name: v.name }); else await api('POST', `/communities/${S.cur.id}/channels`, { name: v.name, kind: v.kind, categoryId: v.categoryId || undefined }); } catch (e) { toast(e.message); }
   }
 };
@@ -854,6 +1007,16 @@ $('#manage').onclick = async () => {
         ...roles.map((ro) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : '')), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
         btn('New role', () => roleForm(null)));
       for (const sw of box.querySelectorAll('.swatch')) { const ro = roles[[...box.querySelectorAll('.swatch')].indexOf(sw)]; if (ro?.color) sw.style.setProperty('background', ro.color); }
+      { const ob = await api('GET', `/communities/${c.id}/onboarding`).catch(() => ({})), am = await api('GET', `/communities/${c.id}/automod`).catch(() => ({ words: [], encrypted: false }));
+        box.append(section('Rules and welcome'), el('p', { className: 'fine', textContent: 'When rules are required, people who join afterwards must agree before they can post. Existing members are not affected.' }),
+          btn('Edit rules', async () => { closeDlg(); const v = await ask('Rules and welcome', [{ name: 'welcome', label: 'Welcome message (optional)', value: ob.welcome ?? '', max: 500, required: false }, { name: 'rules', label: 'Rules', value: ob.rules ?? '', max: 2000, required: false }, { name: 'required', label: 'Require agreement before posting', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] }], { ok: 'Save' }); if (!v) return; try { await api('PUT', `/communities/${c.id}/onboarding`, { welcome: v.welcome || null, rules: v.rules || null, required: v.required === 'yes' }); toast('Saved'); } catch (e) { toast(e.message); } }),
+          section('Auto-moderation'), el('p', { className: 'fine', textContent: am.encrypted ? 'This community is end-to-end encrypted, so the server cannot read messages and auto-moderation cannot run. It works in unencrypted communities only.' : 'Blocks messages from members (not admins) before they are stored. Each block is recorded in the audit log without the message text.' }),
+          btn('Edit rules for blocking', async () => { closeDlg(); const v = await ask('Auto-moderation', [{ name: 'words', label: 'Blocked words, comma separated', value: (am.words ?? []).join(', '), max: 1000, required: false }, { name: 'links', label: 'Block links', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] }, { name: 'mentions', label: 'Max mentions per message (0 = no limit)', value: String(am.maxMentions ?? 0), max: 2 }], { ok: 'Save' }); if (!v) return; try { await api('PUT', `/communities/${c.id}/automod`, { words: v.words.split(',').map((x) => x.trim()).filter(Boolean), blockLinks: v.links === 'yes', maxMentions: Number(v.mentions) || 0 }); toast('Saved'); } catch (e) { toast(e.message); } }));
+        const { sounds } = await api('GET', `/communities/${c.id}/sounds`).catch(() => ({ sounds: [] }));
+        box.append(section(`Stickers and sounds`), el('p', { className: 'fine', textContent: 'Stickers are large emoji (PNG, GIF or WebP up to 512 KB, max 30). Sounds are short clips (MP3, OGG, WAV or WebM up to 200 KB, max 20) that play for everyone in your voice channel. Both are stored on the server, not end-to-end encrypted.' }),
+          btn('Add sticker', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sticker name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}&sticker=1`, file); await loadEmoji(); toast('Sticker added'); } catch (e) { toast(e.message); } }; f.click(); }),
+          ...sounds.map((x) => item(el('span', { textContent: '🔊 ' + x.name }), btn('Remove', async () => { try { await api('DELETE', `/sounds/${x.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
+          btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
       box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite code', [], { content: el('div', {}, el('p', { textContent: 'Shown once. Expires in 7 days.' }), el('code', { className: 'blk', textContent: code })) }); } }, ''));
       const { reports } = await api('GET', `/communities/${c.id}/reports`);
       box.append(section(`Reports (${reports.length})`), ...(reports.length ? reports.map((r) => item(el('span', {}, el('b', { textContent: 'Reason: ' }), r.reason, el('div', { className: 'fine', textContent: 'Message: ' + r.snapshot.slice(0, 200) })),
@@ -933,6 +1096,9 @@ $('#settings').onclick = async () => {
       lab('Motion', sel('motion', [['auto', 'Follow system'], ['reduce', 'Reduce motion']], prefs.motion)),
       ...voiceSettings(sel, lab),
       section('Notifications'),
+      el('label', { className: 'chk' }, el('input', { type: 'checkbox', checked: !!prefs.linkPreviews, onchange: (e) => { prefs.linkPreviews = e.target.checked; savePrefs(); render(); } }), ' Show link previews. This sends the link to the Converune server, which fetches the page for you, even in encrypted chats. Off by default.'),
+      btn('Turn on push notifications on this device', pushEnable), btn('Turn off push', pushDisable),
+      el('p', { className: 'fine', textContent: 'Push notifications tell you something new happened while Converune is closed. They never include message text or names. They need a browser that supports Web Push and a push service chosen by your browser, which learns only that a notification was sent.' }),
       lab('Alert me for', sel('notify', [['all', 'Every message'], ['mentions', 'Mentions and direct messages only'], ['none', 'Nothing']], prefs.notify)),
       el('div', { className: 'row' }, lab('Quiet hours from', quiet('quietFrom')), lab('until', quiet('quietTo'))),
       btn('Enable desktop notifications', async () => toast(('Notification' in window ? await Notification.requestPermission() : 'unsupported') === 'granted' ? 'Enabled' : 'Not enabled')),
@@ -1026,6 +1192,10 @@ function connect() {
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembers(); break;
       case 'member.join': case 'member.leave': refreshMembersSoon(true); break;
+      case 'stage.state': if (S.voice?.ch === e.channelId) { S.voice.speakers = new Set(e.speakers); S.voice.hands = new Set(e.hands); S.voice.hand = S.voice.hands.has(S.me.id); applyMic(); drawStageBar(); } break;
+      case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
+      case 'call.ring': if (!$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
+      case 'events': if ($('#dlg').open && $('#dlgTitle').textContent === 'Events') eventsDialog(); break;
       case 'voice.state': {
         for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) { ch.voiceUsers = e.users; ch.voiceMedia = e.media ?? {}; }
         if (S.voice?.ch === e.channelId) for (const id of [...S.voice.peers.keys()]) if (!e.users.includes(id)) dropPeer(id);
@@ -1062,12 +1232,12 @@ async function joinVoice(ch) {
   await leaveVoice();
   let stream;
   try { stream = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
-  S.voice = { ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
+  S.voice = { stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
   $('#voicebar').hidden = false; $('#voicelabel').textContent = ch.name;
   $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
   watch(S.me.id, stream); applyMic();
   wsSend({ type: 'voice.join', channelId: ch.id }); announceMedia();
-  S.voice.joined = true; drawSidebar(); drawStage(); drawPeople();
+  S.voice.joined = true; drawSidebar(); drawStage(); drawPeople(); drawStageBar();
 }
 async function leaveVoice(silent) {
   const v = S.voice; if (!v) return;
@@ -1106,7 +1276,7 @@ function tickMeters() {
 function applyMic() {
   const v = S.voice;
   if (v) {
-    const open = !S.mic.muted && !S.mic.deaf && (!prefs.ptt || v.pttDown);
+    const open = !S.mic.muted && !S.mic.deaf && (!prefs.ptt || v.pttDown) && (!v.stage || v.speakers.has(S.me.id));
     v.stream.getAudioTracks().forEach((t) => { t.enabled = open; });
     for (const p of v.peers.values()) p.audio.muted = S.mic.deaf;
     for (const t of v.tiles.values()) if (!t.local) { const vid = t.el.querySelector('video'); if (vid) vid.muted = S.mic.deaf; }
@@ -1289,7 +1459,7 @@ document.addEventListener('keydown', (e) => {
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.chan) markRead(); });
 
 // ---------- chrome set-up ----------
-for (const [id, name, label] of [['#chanset', 'gear', 'Channel settings'], ['#pinsbtn', 'pin', 'Pinned messages'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
+for (const [id, name, label] of [['#eventsbtn', 'cal', 'Events'], ['#callbtn', 'phone', 'Start a call'], ['#chanset', 'gear', 'Channel settings'], ['#pinsbtn', 'pin', 'Pinned messages'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
 setIcon($('#newChannel'), 'plus', 'New channel'); updateMicUI(); syncMediaButtons();
 const syncMembersToggle = () => { $('#app').classList.toggle('withmembers', prefs.members); $('#togglemembers').setAttribute('aria-pressed', String(prefs.members)); };
 $('#togglemembers').onclick = () => { prefs.members = !prefs.members; savePrefs(); syncMembersToggle(); };

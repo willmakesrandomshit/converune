@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="base" content="%BASE%">
 <title>Converune</title>
-<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/app.css">
+<link rel="manifest" href="%BASE%/manifest.webmanifest"><meta name="theme-color" content="#0A0F22"><link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/app.css">
 </head>
 <body>
 <a class="skip" href="#text">Skip to message box</a>
@@ -37,7 +37,8 @@
     <ul id="clist"></ul>
     <div id="voicebar" hidden>
       <div class="vhead"><span class="vdot" aria-hidden="true"></span><span class="vtxt"><b>Voice connected</b><small id="voicelabel"></small></span><button id="vleave" class="ghost icon danger" aria-label="Leave voice"></button></div>
-      <div class="vbtns"><button id="vcam" class="ghost icon" aria-pressed="false" aria-label="Camera"></button><button id="vscreen" class="ghost icon" aria-pressed="false" aria-label="Share screen"></button><button id="vptt" class="ghost" hidden>Hold to talk</button></div>
+      <div id="stagebar" hidden></div>
+      <div class="vbtns"><button id="vcam" class="ghost icon" aria-pressed="false" aria-label="Camera"></button><button id="vscreen" class="ghost icon" aria-pressed="false" aria-label="Share screen"></button><button id="vptt" class="ghost" hidden>Hold to talk</button><button id="vsounds" class="ghost" aria-label="Soundboard">Sounds</button><button id="vhand" class="ghost" hidden aria-pressed="false">Raise hand</button></div>
     </div>
     <div class="me"><span id="meav" class="meav"></span><span class="who"><b id="mename"></b><small id="mestatus"></small></span><button id="umute" class="ghost icon" aria-pressed="false" aria-label="Mute microphone"></button><button id="udeaf" class="ghost icon" aria-pressed="false" aria-label="Deafen"></button><button id="settings" class="ghost icon" aria-label="Settings"></button></div>
   </aside>
@@ -47,12 +48,15 @@
       <span id="chtitle"></span><span id="chtopic" class="chtopic"></span>
       <form id="searchForm" role="search"><input id="search" type="search" placeholder="Search (Ctrl+Shift+F)" aria-label="Search this community" maxlength="100"></form>
       <span id="conn" role="status">offline</span>
+      <button id="eventsbtn" class="ghost icon" aria-label="Events" hidden></button>
+      <button id="callbtn" class="ghost icon" aria-label="Start a call" hidden></button>
       <button id="pinsbtn" class="ghost icon" aria-label="Pinned messages"></button>
       <button id="chanset" class="ghost icon" aria-label="Channel settings" hidden></button>
       <button id="togglemembers" class="ghost icon" aria-label="Show or hide member list" aria-pressed="true"></button>
     </header>
     <section id="stage" aria-label="Voice channel" hidden><div id="voicepeople" aria-label="People in this voice channel"></div><div class="grid" hidden></div></section>
     <div id="more-wrap"><button id="older" class="ghost" hidden>Load older messages</button></div>
+    <div id="forum" hidden></div>
     <ol id="msgs" aria-live="polite" aria-label="Messages"></ol>
     <div id="replybar" hidden><span id="replytext"></span><button id="replycancel" class="ghost" aria-label="Cancel reply">&times;</button></div>
     <div id="staged"></div>

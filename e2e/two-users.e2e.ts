@@ -177,6 +177,35 @@ try {
   await giveRole(false);
   await B.waitForSelector('#clist button:has-text("vault")', { state: 'detached', timeout: 8000 });
   console.log('roles: coloured role assigned live, private channel visible only to the role, then hidden when the role is removed');
+  await A.click('#clist button:has-text("random")');
+  await B.click('#clist button:has-text("random")'); await B.waitForSelector('#msgs li:has-text("secret")');
+  // threads: start from an encrypted message, reply inside, count updates live on the parent
+  await msg(B, 'secret').locator('.more').click(); await B.click('dialog[open] button:has-text("Start thread")');
+  await B.waitForSelector('#chtitle:has-text("↳")'); await B.fill('#text', 'inside the thread'); await B.press('#text', 'Enter'); await B.waitForSelector('#msgs li:has-text("inside the thread")');
+  await A.waitForSelector('#msgs li:has-text("secret") .threadbtn:has-text("1 reply")', { timeout: 10000 });
+  await A.click('#msgs li:has-text("secret") .threadbtn'); await A.waitForSelector('#msgs li:has-text("inside the thread")', { timeout: 10000 });
+  console.log('threads: started from a message, reply seen by the other person, live reply count on the parent');
+  for (const P of [A, B]) { await P.click('#clist button:has-text("random")'); await P.waitForSelector('#chtitle:has-text("random")'); await P.waitForSelector('#msgs li:has-text("secret")'); await P.waitForTimeout(500); }
+  // polls: votes are reactions
+  await A.fill('#text', '/poll Pizza tonight? | yes | no'); await A.press('#text', 'Enter');
+  await B.waitForSelector('.poll:has-text("Pizza tonight?")'); await B.click('.poll .popt:has-text("yes")');
+  await A.waitForSelector('.poll:has-text("1 vote")', { timeout: 10000 }); await A.waitForSelector('.poll .popt.mine', { state: 'detached' });
+  console.log('poll: created with /poll, vote counted for the other person');
+  // events
+  const when = new Date(Date.now() + 86400_000).toISOString().slice(0, 16);
+  await A.click('#eventsbtn'); await A.waitForSelector('dialog[open] h2:has-text("Events")'); await A.click('dialog[open] button:has-text("New event")');
+  await dialog(A, 'New event', { title: 'Game night', when }, 'Schedule'); await A.waitForSelector('dialog[open] .event:has-text("Game night")');
+  await A.keyboard.press('Escape'); await B.click('#eventsbtn'); await B.waitForSelector('dialog[open] .event:has-text("Game night")');
+  await B.click('dialog[open] button:has-text("I am going")'); await B.waitForSelector('dialog[open] .event:has-text("1 going")'); await B.keyboard.press('Escape');
+  console.log('events: scheduled by an admin, RSVP counted');
+  // forum
+  await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'ideas', kind: 'forum' }, 'Create');
+  await A.click('#clist button:has-text("ideas")'); await A.waitForSelector('#forum:not([hidden])'); await A.click('#forum button:has-text("New post")');
+  await dialog(A, 'New post', { title: 'Dark mode?', body: 'please add it' }, 'Post'); await A.waitForSelector('#msgs li:has-text("please add it")', { timeout: 10000 });
+  await B.click('#clist button:has-text("ideas")'); await B.waitForSelector('#forum .posts button:has-text("Dark mode?")', { timeout: 10000 });
+  await B.click('#forum .posts button:has-text("Dark mode?")'); await B.waitForSelector('#msgs li:has-text("please add it")', { timeout: 10000 });
+  console.log('forum: post created with a first message, listed and readable for the other member');
+  await A.click('#clist button:has-text("random")'); await B.click('#clist button:has-text("random")');
   // avatar upload shows up for the other person live
   await A.click('#settings'); await A.waitForSelector('dialog[open] button:has-text("Upload avatar")');
   const [fc] = await Promise.all([A.waitForEvent('filechooser'), A.click('dialog[open] button:has-text("Upload avatar")')]); await fc.setFiles(join(tmpdir(), 'cv-emoji.png'));

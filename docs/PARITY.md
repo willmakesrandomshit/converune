@@ -27,17 +27,17 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Public discovery | Yes | |
 | Server icon / banner | No | |
 | Roles: owner / admin / member | Yes | |
-| Custom roles with colours and per-permission toggles | No | Needs a schema change to drop the role CHECK constraint. |
-| Channel permission overrides / private channels | No | Complicated by the one-MLS-group-per-community design. |
+| Custom roles with colours and per-permission toggles | Yes | Permissions: pin, delete messages, timeout, kick, manage channels. Bans stay admin-only. |
+| Channel permission overrides / private channels | Yes | View/send per role and @everyone. Private channels are hidden from the API, realtime events and search. Caveat: an encrypted community shares one MLS group, so private-channel members share the group key and the server does not see the text either way. |
 | Kick / ban / timeout | Yes | |
 | Audit log | Yes | |
 | Reports + moderation queue | Yes | |
-| Auto-moderation rules, raid protection | No | |
-| Onboarding / rules screening / membership screening | No | |
+| Auto-moderation rules, raid protection | Partial | Blocked words, link blocking and mention-spam limits for members, in unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. No raid protection or spam heuristics. |
+| Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. No role-picking questions or verification levels. |
 | Server boosts, premium tiers | No | Out of scope (no payments). |
 | Server templates | No | |
 | Community export | Yes | |
-| Scheduled events | No | |
+| Scheduled events | Yes | Admins schedule, members RSVP, optional channel. No recurring events and no reminders yet. |
 | Vanity URLs | No | |
 
 ## Channels
@@ -48,9 +48,9 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Rename channel, topic, slowmode | Yes | Admins only; members are throttled, admins exempt. |
 | NSFW flag | Partial | Stored and sent to clients; no age gate or warning screen yet. |
 | Categories and drag-reorder | Yes | Admins drag channels and categories (verified with a real drag in Chromium). Keyboard alternative: the Category field in channel settings. No keyboard reordering within a category, no collapsing. |
-| Threads | No | |
-| Forum channels | No | |
-| Stage channels | No | |
+| Threads | Yes | Start from any message in a text or announcement channel. Inherit the parent channel's permissions. No auto-archive. |
+| Forum channels | Yes | Each post is a thread. No tags or sorting. |
+| Stage channels | Partial | Speakers and audience with raise-hand. Speaking is cooperative: audience mics are muted by the client, not enforced by the server, and media is not MLS-encrypted. |
 | Announcement channels | Partial | Only admins can post. No following or cross-posting to other communities. |
 | Voice channel text chat | No | |
 
@@ -69,19 +69,19 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Typing indicators | Yes | |
 | Attachments / images (E2EE) | Yes | |
 | Image previews inline | Yes | |
-| Link previews / embeds | No | Server-side fetching creates SSRF risk; would need a hardened design. |
+| Link previews / embeds | Partial | Off by default and opt-in per device. The Converune server fetches the page (SSRF protections: public http/https only, ports 80/443, no credentials, redirects re-checked), so it learns the link even in encrypted chats. Title/description only; no image or video embeds. |
 | Custom emoji | Yes | Stored server-side, not E2EE. |
-| Stickers | No | |
+| Stickers | Yes | Large custom images (512 KB, 30 per community). Stored server-side, not end-to-end encrypted. No built-in sticker packs. |
 | GIF picker | No | Needs a third-party API key. |
 | Emoji picker / `:name:` autocomplete | Yes | About 110 built-in emoji plus the community's custom ones. Not the full Unicode set, no skin tones. |
-| Polls | No | |
+| Polls | Partial | `/poll Question \| option \| option` (up to 10). Votes are reactions, so voters are visible; no closing time. |
 | Message forwarding | Partial | Opens a destination picker and pre-fills your composer with a quoted copy; you review and send. It is not a native forward object. |
 | Bookmarks, drafts | No | |
 | Search (unencrypted channels) | Yes | |
-| Search in encrypted channels | No | Server cannot read them; client-side index not built. |
+| Search in encrypted channels | Partial | Runs on your device over messages it has decrypted; pages back through history first. No persistent index. |
 | Message history paging | Yes | |
 | Read state / unread badges | Yes | |
-| Slash commands / interactions / components | No | |
+| Slash commands / interactions / components | Partial | Bots register commands; `/name args` goes to the connected bot as an interaction, and bots can attach up to 5 buttons. Unencrypted communities only, and the bot must be online. No modals, select menus or option autocomplete. |
 | Voice messages | No | |
 
 ## Direct messages
@@ -101,9 +101,9 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Push-to-talk, device picker | Yes | |
 | Per-user volume | Yes | 0 to 100% on your device (no boost above 100%). Click a person in the call. |
 | Noise suppression toggle | No | |
-| Soundboard, voice effects | No | |
+| Soundboard, voice effects | Partial | Short clips (200 KB, 20 per community) played for everyone in your voice channel. No voice effects. Stored server-side. |
 | Go Live / stream to many viewers (SFU) | No | |
-| Direct voice/video calls in DMs | No | |
+| Direct voice/video calls in DMs | Partial | Call button rings the other person and opens a voice channel in the DM. Media is peer-to-peer DTLS-SRTP, not MLS. |
 | TURN relay | No | Operator-configurable ICE servers only. |
 
 ## Notifications and UX
@@ -114,8 +114,8 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Quick switcher (Ctrl/Cmd+K), shortcut list (Ctrl/Cmd+/) | Yes | Search moved to Ctrl/Cmd+Shift+F. |
 | Themes / accent colour | Yes | |
 | Compact mode / font scaling | No | |
-| Mobile app | No | The web app is responsive but not natively verified on phones. |
-| Push notifications when closed | No | |
+| Mobile app | No | Installable as a PWA where the browser supports it and responsive, but not verified on phones. Native iOS/Android apps need developer accounts and are not built. |
+| Push notifications when closed | Partial | Web Push with no content in the notification (VAPID, no payload), for offline members. Delivery to real devices not yet verified. |
 | Desktop app | Partial | Rust/Tauri shell builds and launches; unsigned, no installers. |
 | Accessibility audit | No | |
 

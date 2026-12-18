@@ -275,7 +275,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     slowPending = null;
     const out = postMessageInner(user, ch, b);
     if (slowPending && out[0] === 201) slowAt.set(slowPending, Date.now());
-    if (out[0] === 201) pushNotify(ch, user.id);
+    if (out[0] === 201) {
+      pushNotify(ch, user.id);
+      const pm = one<{ p: string | null }>('SELECT parent_message_id AS p FROM channels WHERE id = ?', ch.id)?.p; // keep the reply count on the parent message live
+      if (pm) broadcast(ch.community_id, { type: 'message.update', message: msgById(pm) });
+    }
     slowPending = null;
     return out;
   }
@@ -694,6 +698,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       audit(parent.community_id, uid, 'thread.create', id, name);
       const channel = { id, name, kind: 'thread', parentChannelId: parent.id, parentMessageId };
       broadcast(parent.community_id, { type: 'channel.create', communityId: parent.community_id, channel });
+      if (parentMessageId) broadcast(parent.community_id, { type: 'message.update', message: msgById(parentMessageId) });
       return channel;
     };
     if (method === 'POST' && m(`/messages/${ID}/thread`)) {
@@ -1446,7 +1451,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       let emoji: string; try { emoji = decodeURIComponent(r![2]); } catch { throw new HttpError(400, 'invalid emoji'); }
       const custom = /^:([A-Za-z0-9_]{2,32}):$/.exec(emoji);
       if (custom) { if (!one('SELECT 1 FROM emojis WHERE community_id = ? AND name = ?', ch.community_id, custom[1])) throw new HttpError(400, 'unknown custom emoji'); }
-      else if (!/^[^\s\p{C}]{1,16}$/u.test(emoji) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(emoji)) throw new HttpError(400, 'invalid emoji');
+      else if (!/^[^\s\p{C}]{1,16}$/u.test(emoji) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}|^[0-9#*]\uFE0F?\u20E3$/u.test(emoji)) throw new HttpError(400, 'invalid emoji'); // keycaps (1️⃣) are valid; polls use them
       if (method === 'PUT') {
         if (one<{ n: number }>('SELECT COUNT(DISTINCT emoji) AS n FROM reactions WHERE message_id = ?', msg.id)!.n >= 20 && !one('SELECT 1 FROM reactions WHERE message_id = ? AND emoji = ?', msg.id, emoji)) throw new HttpError(400, 'too many reactions');
         run('INSERT OR IGNORE INTO reactions (message_id, user_id, emoji) VALUES (?,?,?)', msg.id, user.id, emoji);

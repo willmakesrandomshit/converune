@@ -248,3 +248,13 @@ test('push: payload-free pushes to offline subscribers carry a verifiable VAPID 
     assert.equal((await call(t.base, 'DELETE', `/push/subscribe?endpoint=${encodeURIComponent(endpoint)}`, t.member.token)).status, 200);
   } finally { await done(t); sink.close(); }
 });
+
+test('reactions accept keycap emoji (used by polls) but still refuse plain digits and text', async () => {
+  const t = await setup();
+  try {
+    const m = (await call(t.base, 'POST', `/channels/${t.ch}/messages`, t.owner.token, { content: 'poll' })).data;
+    const r = (e: string) => call(t.base, 'PUT', `/messages/${m.id}/reactions/${encodeURIComponent(e)}`, t.member.token);
+    assert.equal((await r('1️⃣')).status, 200); assert.equal((await r('🔟')).status, 200);
+    assert.equal((await r('1')).status, 400); assert.equal((await r('yes')).status, 400);
+  } finally { await done(t); }
+});
