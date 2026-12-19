@@ -1,5 +1,6 @@
 // Converune web client. No framework, no external requests. All user text is rendered with DOM text nodes (never innerHTML).
 import { createIndex } from './search-index.js';
+import { codeBlock } from './highlight.js';
 let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
@@ -142,7 +143,7 @@ function inline(s, parent) {
 function md(text) {
   const frag = document.createDocumentFragment();
   for (const part of text.split(/(```[\s\S]*?```)/g)) {
-    if (part.length >= 6 && part.startsWith('```') && part.endsWith('```')) { frag.append(el('pre', {}, el('code', { textContent: part.slice(3, -3).replace(/^\n/, '') }))); continue; }
+    if (part.length >= 6 && part.startsWith('```') && part.endsWith('```')) { { const pre = codeBlock(part.slice(3, -3), el); pre.append(el('button', { type: 'button', className: 'copyCode', textContent: 'Copy', 'aria-label': 'Copy code', onclick: async (e) => { e.stopPropagation(); const b = e.currentTarget; try { await navigator.clipboard.writeText(pre.querySelector('code').textContent); b.textContent = 'Copied'; } catch { b.textContent = 'Copy failed'; } setTimeout(() => { b.textContent = 'Copy'; }, 2000); } })); frag.append(pre); } continue; }
     const lines = part.split('\n');
     lines.forEach((line, i) => {
       const q = line.startsWith('> '), h = /^(#{1,3}) (.+)$/.exec(line), li = /^[-*] (.+)$/.exec(line), sub = /^-# (.+)$/.exec(line);
@@ -307,7 +308,7 @@ async function eraseLocalData() {
 }
 async function initE2ee() {
   try {
-    const lib = await import(BASE + '/assets/e2ee.js'); S.e2eeLib = lib; const { E2EE } = lib;
+    const lib = await import('./e2ee.js'); S.e2eeLib = lib; const { E2EE } = lib;
     S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store: idbStore('concord-e2ee-' + S.me.id) /* legacy name kept so existing keys survive the rename */, userId: S.me.id });
     await S.e2ee.init();
     localIndex = createIndex(idbStore('converune-index:'+BASE+':'+S.me.id));

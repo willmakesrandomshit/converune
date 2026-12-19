@@ -2086,6 +2086,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       for (const u of new Set(refs)) { const v = await assetVersion(u.slice(base.length + 1)); if (v) html = html.replaceAll(`"${u}"`, `"${u}?v=${v}"`); }
       data = Buffer.from(html);
     }
+    if (rel.startsWith('assets/') && rel.endsWith('.js') && data.length < 2_000_000) {
+      // Module imports between our own scripts get the same content-hash stamp as page references, so a cached copy of
+      // an imported module can never outlive the script that imports it.
+      let js = data.toString('utf8'); const dir = rel.slice(0, rel.lastIndexOf('/') + 1); let changed = false;
+      for (const m of new Set([...js.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)(['"])(\.\/[\w./-]+\.js)\1/g)].map((x) => x[2]))) {
+        const v = await assetVersion(dir + m.slice(2)); if (!v) continue;
+        js = js.replaceAll(`'${m}'`, `'${m}?v=${v}'`).replaceAll(`"${m}"`, `"${m}?v=${v}"`); changed = true;
+      }
+      if (changed) data = Buffer.from(js);
+    }
     const etag = '"' + sha(data.toString('latin1')).slice(0, 16) + '"';
     const headers = { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', etag, ...SEC };
     if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return void res.end(); }

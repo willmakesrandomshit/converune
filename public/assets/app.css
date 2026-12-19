@@ -418,3 +418,12 @@ input,select,textarea{border-radius:9px}
   #chtitle{font-size:1.05rem}
   #conn{margin-left:6px}
 }
+
+/* code blocks: language label, copy button, token colours from the voice palette */
+#msgs pre,.body pre{position:relative;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--bg) 70%,#000 30%);padding:12px 14px;overflow:auto}
+[data-theme=light] #msgs pre,:root:not([data-theme]) #msgs pre{background:color-mix(in srgb,var(--panel) 80%,#fff 20%)}
+pre[data-lang]::before{content:attr(data-lang);display:block;font:700 .7rem/1 var(--font);color:var(--mute);margin-bottom:8px}
+.copyCode{position:absolute;bottom:6px;right:6px;padding:2px 9px;font-size:.74rem;background:var(--raise);color:var(--mute);box-shadow:inset 0 0 0 1px var(--line);opacity:0;transition:opacity .12s}
+pre:is(:hover,:focus-within) .copyCode{opacity:1}
+@media(hover:none){.copyCode{opacity:1}}
+.tk-k{color:var(--v5)}.tk-s{color:var(--v2)}.tk-n{color:var(--v1)}.tk-c{color:var(--mute);font-style:italic}.tk-f{color:var(--v4)}.tk-t{color:var(--v6)}

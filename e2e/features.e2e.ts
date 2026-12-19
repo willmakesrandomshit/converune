@@ -49,6 +49,12 @@ try {
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Edit rules")');
   await Promise.all([A.waitForResponse((r) => r.url().includes('/onboarding') && r.request().method() === 'PUT'), dialog(A, 'Rules and welcome', { welcome: 'Glad you are here', rules: 'Be kind to each other.', required: 'yes' }, 'Save')]); await A.keyboard.press('Escape').catch(() => {});
   await say(B, 'bobby can still post'); await msg(A, 'bobby can still post').waitFor();
+  // ---- code blocks: language label, highlighted tokens, copy button, and markup inside code stays text
+  await say(B, '```js\nconst answer = 42 // <b>not bold</b>\n```'); const block = A.locator('#msgs pre[data-lang="js"]').last(); await block.waitFor();
+  assert.equal(await block.locator('.tk-k').first().textContent(), 'const'); assert.equal(await block.locator('.tk-n').first().textContent(), '42');
+  assert.equal(await block.locator('b').count(), 0, 'markup in code is shown as text'); assert.match((await block.locator('code').textContent())!, /<b>not bold<\/b>/);
+  await A.context().grantPermissions(['clipboard-read', 'clipboard-write']); await block.hover(); await block.locator('.copyCode').click();
+  await A.waitForSelector('#msgs pre .copyCode:has-text("Copied")'); assert.match(await A.evaluate(() => navigator.clipboard.readText()), /^const answer = 42/);
   await signUp(C, 'carol'); await C.click('button[title="Join with invite code"]'); await dialog(C, 'Join a community', { code }, 'Join');
   await C.waitForSelector('dialog[open] h2:has-text("Welcome to Hall")'); await C.waitForSelector('dialog[open] .rules:has-text("Be kind")');
   await C.click('dialog[open] button:has-text("Read only for now")'); await C.waitForSelector('dialog[open]', { state: 'detached' });

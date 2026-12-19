@@ -269,3 +269,13 @@ test('pages stamp local stylesheets and scripts with a content hash so stale bro
     }
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('module imports between scripts are stamped with the imported file hash', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-')); const app = await createApp({ dbPath: join(dir, 't.db'), rateLimit: false, basePath: '/cv' });
+  try {
+    const js = await (await fetch(`http://localhost:${app.port}/cv/assets/app.js`)).text();
+    for (const m of ['./search-index.js', './history-backup.js', './e2ee.js', './forward.js']) assert.match(js, new RegExp(`['"]${m.replace('.', '\\.')}\\?v=[0-9a-f]{10}['"]`), m);
+    const demo = await (await fetch(`http://localhost:${app.port}/cv/assets/demo.js`)).text();
+    assert.match(demo, /\.\/e2ee\.js\?v=[0-9a-f]{10}/);
+  } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
+});
