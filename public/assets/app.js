@@ -164,7 +164,16 @@ function md(text) {
 }
 
 // ---------- auth ----------
-function signedOut() { drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
+// ---------- saved accounts (switch without signing in again) ----------
+// Each entry is a session token for an account signed in on this device; encryption keys are already stored per account.
+const ACCOUNTS_KEY = 'cc_accounts', MAX_ACCOUNTS = 5;
+const savedAccounts = () => { try { const a = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || '[]'); return Array.isArray(a) ? a.filter((x) => x && x.id && x.token && x.username) : []; } catch { return []; } };
+const storeAccounts = (list) => { if (list.length) localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(list.slice(0, MAX_ACCOUNTS))); else localStorage.removeItem(ACCOUNTS_KEY); };
+function rememberAccount() { if (!S.me || !S.token) return; storeAccounts([{ id: S.me.id, username: S.me.username, token: S.token }, ...savedAccounts().filter((a) => a.id !== S.me.id && a.token !== S.token)]); }
+function forgetAccount(token) { storeAccounts(savedAccounts().filter((a) => a.token !== token)); }
+function switchAccount(a) { localStorage.setItem('cc_token', a.token); location.reload(); }
+function addAccount() { localStorage.removeItem('cc_token'); location.reload(); } // keeps this account's session for switching back
+function signedOut() { drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); forgetAccount(S.token); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
 async function showRecovery(code) {
   await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'Store this code securely to reset your password without email. There is no email recovery. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
 }
@@ -377,10 +386,16 @@ async function sendEvent(payload) { const msg = await e2eeSend(S.chan, payload);
 
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out')), ms))]);
 async function boot() {
-  if (!S.token) { $('#auth').hidden = false; window.__converuneReady = true; return; }
+  if (!S.token) {
+    $('#auth').hidden = false; window.__converuneReady = true;
+    const saved = savedAccounts();
+    if (saved.length && !$('#savedAccounts')) $('#auth').append(el('div', { id: 'savedAccounts' }, el('p', { className: 'fine', textContent: 'Signed in on this device' }),
+      ...saved.map((a) => el('button', { type: 'button', className: 'ghost', textContent: 'Continue as ' + a.username, onclick: () => switchAccount(a) }))));
+    return;
+  }
   try { [S.me, S.config] = await Promise.all([api('GET', '/me').then((r) => r.user), api('GET', '/config')]); }
   catch (e) { if (S.token) { window.__converuneFail?.('Could not reach the server: ' + (e.message || e)); } return; }
-  S.names.set(S.me.id, S.me.username);
+  S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = true; $('#app').hidden = false;
   try { await refresh(); if (location.hash.startsWith('#/chat/')) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
@@ -2090,7 +2105,10 @@ $('#settings').onclick = async () => {
         btn('Suspend / unsuspend user', async () => { closeDlg(); const v = await ask('Suspend or unsuspend', [{ name: 'u', label: 'Username', max: 32 }, { name: 'act', label: 'Action', type: 'select', options: [['suspend', 'Suspend (signs them out everywhere)'], ['unsuspend', 'Unsuspend']] }], { ok: 'Apply' }); if (v) api('POST', `/admin/users/${encodeURIComponent(v.u)}/suspend`, { suspended: v.act === 'suspend' }).then(() => toast('Done'), (e) => toast(e.message)); }))] : []),
       section('About'),
       el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Direct messages and encrypted communities use end-to-end encryption (unaudited library). Open communities are server-readable.'),
-      el('div', { className: 'row' }, btn('Sign out', () => { api('POST', '/logout').finally(signedOut); }, '')));
+      section('Accounts'),
+      ...savedAccounts().filter((a) => a.id !== S.me.id).map((a) => item(el('span', { textContent: a.username }), btn('Switch', () => switchAccount(a)))),
+      el('p', { className: 'fine', textContent: savedAccounts().length >= MAX_ACCOUNTS ? `Up to ${MAX_ACCOUNTS} accounts can stay signed in on this device.` : 'Accounts you add stay signed in on this device so you can switch without your password. Signing out removes only the current one.' }),
+      el('div', { className: 'row' }, savedAccounts().length < MAX_ACCOUNTS ? btn('Add another account', addAccount) : null, btn('Sign out', () => { api('POST', '/logout').finally(signedOut); }, '')));
   }
   await ask('Settings', [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
 };

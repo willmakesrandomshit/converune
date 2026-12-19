@@ -430,3 +430,6 @@ pre:is(:hover,:focus-within) .copyCode{opacity:1}
 /* role mentions take the role's colour */
 .mention.role{--role:var(--ember);color:var(--role);background:color-mix(in srgb,var(--role) 16%,transparent);border-radius:5px;padding:0 4px;font-weight:650}
 .mention.role.me{background:color-mix(in srgb,var(--role) 28%,transparent)}
+#savedAccounts{margin-top:18px;padding-top:16px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+#savedAccounts p{margin:0 0 2px}
+#savedAccounts button{width:100%;text-align:left}

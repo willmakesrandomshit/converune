@@ -167,6 +167,19 @@ try {
   for (const cat of ['Info', 'Chat', 'Voice']) await B.waitForSelector(`#clist .fold:has-text("${cat}")`);
   console.log('community template: Gaming layout created');
 
+  // ---- account switching: add a second account, switch back without a password, sign out only the current one
+  await B.click('#settings'); await B.click('dialog[open] button:has-text("Add another account")');
+  await B.waitForSelector('#savedAccounts button:has-text("Continue as bobby")');
+  await B.fill('input[name=username]', 'dora'); await B.fill('input[name=password]', PW); await B.click('button[value=register]');
+  await B.waitForSelector('dialog[open] #rc'); await B.click('dialog[open] button:has-text("I have saved it")'); await B.waitForSelector('#conn.on');
+  assert.equal((await B.textContent('#mename'))?.trim(), 'dora');
+  await B.click('#settings'); await B.click('dialog[open] .item:has-text("bobby") button:has-text("Switch")'); await B.waitForSelector('#conn.on');
+  assert.equal((await B.textContent('#mename'))?.trim(), 'bobby', 'switched back without a password');
+  await B.click('#settings'); await B.click('dialog[open] button:has-text("Sign out")'); await B.waitForSelector('#auth:not([hidden])');
+  assert.equal(await B.locator('#savedAccounts button').count(), 1); await B.waitForSelector('#savedAccounts button:has-text("Continue as dora")');
+  await B.click('#savedAccounts button'); await B.waitForSelector('#conn.on'); assert.equal((await B.textContent('#mename'))?.trim(), 'dora');
+  console.log('account switching: add, switch, sign out one OK');
+
   assert.deepEqual(errors, [], 'no unexpected page errors: ' + errors.join(' | '));
   console.log('FEATURES E2E OK');
 } catch (e) { failed = true; console.error('FEATURES E2E FAILED:', e); }

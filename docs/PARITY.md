@@ -18,7 +18,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Per-server nickname | Yes | Shown in member lists and message headers. |
 | Pronouns, connections, linked accounts | Partial | Pronouns supported. No external account connections. |
 | Phone / email verification | No | Deliberately absent (no email/phone collected). |
-| Account switching | No | |
+| Account switching | Yes | Up to five accounts stay signed in on one device (their session tokens are kept in the browser's local storage, as the single session token already was). Switch from Settings or the sign-in screen; signing out removes only the current account. Encryption keys are stored per account. |
 
 ## Servers (communities)
 | Feature | Status | Notes |
