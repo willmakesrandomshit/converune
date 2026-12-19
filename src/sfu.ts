@@ -7,12 +7,12 @@ type Endpoint = {
   transports: Map<string,types.WebRtcTransport>; producers: Map<string,types.Producer>;
   consumers: Map<string,types.Consumer>; chain: Promise<void>;
 };
-export interface MediaOptions { stageCap?:number; ip:string; port:number; announcedAddress?:string }
+export interface MediaOptions { stageCap?:number; ip:string; port?:number; announcedAddress?:string }
 
 export async function createForwarder(options: MediaOptions) {
   const worker = await createWorker();
   const server = await worker.createWebRtcServer({
-    listenInfos: (['udp','tcp'] as const).map(protocol => ({protocol,ip:options.ip,port:options.port,announcedAddress:options.announcedAddress})),
+    listenInfos: (['udp','tcp'] as const).map(protocol => ({protocol,ip:options.ip,...(options.port === undefined ? {portRange:{min:20000,max:29999}} : {port:options.port}),announcedAddress:options.announcedAddress})),
   }).catch(err => { worker.close(); throw err; });
   const routers = new Map<string, Promise<types.Router>>();
   const clients = new Map<object,Endpoint>();

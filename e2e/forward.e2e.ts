@@ -3,7 +3,8 @@ import {chromium, type Page} from 'playwright';
 import {createApp} from '../src/server.ts';
 import {reg,call,PW} from '../test/helpers.ts';
 
-const app = await createApp({rateLimit:false,iceServers:[],media:{stageCap:25,ip:'127.0.0.1',port:44464}});
+// Let the worker bind available UDP and TCP ports on shared CI runners.
+const app = await createApp({rateLimit:false,iceServers:[],media:{stageCap:25,ip:'127.0.0.1'}});
 const base = `http://localhost:${app.port}`;
 const browser = await chromium.launch({args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--allow-loopback-in-peer-connection']});
 const errors:string[] = [];
