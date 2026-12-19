@@ -93,6 +93,7 @@ const COLUMNS: [string, string, string][] = [
   ['communities', 'kind', "TEXT NOT NULL DEFAULT 'community'"],
   ['communities', 'description', 'TEXT'],
   ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],
+  ['communities', 'vanity', 'TEXT'],
   ['channels', 'kind', "TEXT NOT NULL DEFAULT 'text'"],
   ['members', 'timeout_until', 'INTEGER'],
   ['messages', 'reply_to', 'TEXT'],
@@ -172,6 +173,7 @@ export function initDb(db: DatabaseSync) {
   for (const [t, c, def] of COLUMNS) {
     if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS communities_vanity ON communities(vanity) WHERE vanity IS NOT NULL');
   db.exec(`CREATE TABLE IF NOT EXISTS attachment_cleanup(id TEXT PRIMARY KEY);
     CREATE TRIGGER IF NOT EXISTS queue_postgres_delete AFTER DELETE ON attachments WHEN OLD.backend='postgres'
     BEGIN INSERT OR IGNORE INTO attachment_cleanup VALUES(OLD.id); END;`);

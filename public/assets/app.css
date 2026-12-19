@@ -498,3 +498,5 @@ select{appearance:none;-webkit-appearance:none;background-image:linear-gradient(
 .setpanel>div:has(>.swatches)>.fine{font-size:.93rem;font-weight:600;color:var(--ink)}
 .setpanel>div:has(>.swatches) .swatches{margin:0}
 @media(max-width:700px){.setpanel>div:has(>.swatches){grid-template-columns:1fr}}
+dialog code.vlink{display:block;background:var(--panel);padding:.6rem .7rem;border-radius:10px;overflow-wrap:anywhere;margin:.6rem 0;font-size:.9rem}
+.vanity .row input{flex:1;min-width:140px}

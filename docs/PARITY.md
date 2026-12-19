@@ -39,7 +39,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Server templates | Partial | Four built-in starting layouts (Friends, Gaming, Study group, Club or creators) with categories and text, voice, announcement, forum and stage channels. You cannot save your own community as a shareable template yet. |
 | Community export | Yes | |
 | Scheduled events | Yes | Admins schedule, members RSVP, optional channel. Fixed UTC intervals and in-app RSVP reminders. |
-| Vanity URLs | No | |
+| Vanity URLs | Yes | Owners set a permanent custom invite link (3 to 32 lowercase letters, digits or hyphens; unique). Join settings and bans still apply. Invite codes are now shared as links that open a join prompt. |
 
 ## Channels
 | Feature | Status | Notes |
@@ -77,7 +77,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Emoji picker / `:name:` autocomplete | Yes | About 110 built-in emoji plus the community's custom ones. Not the full Unicode set, no skin tones. |
 | Polls | Partial | `/poll Question \| option \| option` (up to 10). Votes are visible. Open channels support deadlines and manual closure. Encrypted polls use reactions. |
 | Message forwarding | Partial | Opens a destination picker and pre-fills your composer with a quoted copy; you review and send. It is not a native forward object. |
-| Bookmarks, drafts | Partial | Saved message IDs on the device. Drafts are per conversation and last until reload. |
+| Bookmarks, drafts | Partial | Saved message IDs on the device. Draft text per conversation survives a reload in the same tab (session storage, cleared when the tab closes or you sign out); attachments in a draft do not. The app reopens the community and channel you were last in. |
 | Search (unencrypted channels) | Yes | |
 | Search in encrypted channels | Partial | Runs on your device over messages it has decrypted; pages back through history first. Opt-in local encrypted snapshots of up to 1,050 messages. |
 | Message history paging | Yes | |

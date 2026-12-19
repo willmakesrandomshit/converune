@@ -56,7 +56,7 @@ try {
   await A.waitForSelector('#cname:has-text("Dev Den")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
   await A.waitForSelector('dialog[open] code.blk');
-  const code = (await A.textContent('dialog[open] code.blk'))!.trim();
+  const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*#\/invite\//, '');
   await A.keyboard.press('Escape');
   await B.click('button[title="Join with invite code"]');
   await dialog(B, 'Join a community', { code }, 'Join');
@@ -342,7 +342,7 @@ try {
   await A.waitForSelector('#text:not([disabled])', { timeout: 15000 });
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
   await A.waitForSelector('dialog[open] code.blk');
-  const vcode = (await A.textContent('dialog[open] code.blk'))!.trim(); await A.keyboard.press('Escape');
+  const vcode = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*#\/invite\//, ''); await A.keyboard.press('Escape');
   await A.fill('#text', 'founding message'); await A.press('#text', 'Enter');
   await msg(A, 'founding message').waitFor({ timeout: 8000 });
   await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a community', { code: vcode }, 'Join');

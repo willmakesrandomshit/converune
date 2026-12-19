@@ -1398,15 +1398,31 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       audit(r![1], user.id, 'invite.create');
       return [201, { code }]; // shown once; only the hash is stored
     }
+    if (method === 'PUT' && m(`/communities/${ID}/vanity`)) {
+      // A vanity code is a permanent, public invite chosen by the owner (like a custom invite URL). Setting null removes it.
+      assertCommunity(r![1]); requireRole(r![1], user.id, 'owner');
+      const b = await jbody(req);
+      const code = b.code == null || b.code === '' ? null : String(b.code).toLowerCase();
+      if (code !== null && !/^[a-z0-9](?:[a-z0-9-]{1,30}[a-z0-9])$/.test(code)) throw new HttpError(400, 'use 3 to 32 lowercase letters, digits or hyphens');
+      if (code && one('SELECT 1 FROM communities WHERE vanity = ? AND id <> ?', code, r![1])) throw new HttpError(409, 'that link is taken');
+      run('UPDATE communities SET vanity = ? WHERE id = ?', code, r![1]);
+      audit(r![1], user.id, 'vanity.set', code ?? '');
+      return [200, { vanity: code }];
+    }
+    if (method === 'GET' && m(`/communities/${ID}/vanity`)) {
+      assertCommunity(r![1]); requireRole(r![1], user.id, 'member');
+      return [200, { vanity: one<any>('SELECT vanity FROM communities WHERE id = ?', r![1])?.vanity ?? null }];
+    }
     if (method === 'POST' && m(`/invites/${ID}/join`)) {
       lim(`join:${user.id}`, 20, 60_000);
-      const inv = one<any>('SELECT * FROM invites WHERE code_hash = ?', sha(r![1]));
+      let inv = one<any>('SELECT * FROM invites WHERE code_hash = ?', sha(r![1]));
+      if (!inv) { const v = one<any>('SELECT id FROM communities WHERE vanity = ?', r![1].toLowerCase()); if (v) inv = { community_id: v.id, code_hash: null, vanity: true }; }
       if (!inv || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)) throw new HttpError(404, 'invalid invite');
       if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', inv.community_id, user.id)) throw new HttpError(403, 'banned');
       if (!role(inv.community_id, user.id)) {
         checkJoin(inv.community_id);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', inv.community_id, user.id, 'member', now());
-        run('UPDATE invites SET uses = uses + 1 WHERE code_hash = ?', inv.code_hash);
+        if (inv.code_hash) run('UPDATE invites SET uses = uses + 1 WHERE code_hash = ?', inv.code_hash);
         mlsJoined(inv.community_id, user.id);
         broadcast(inv.community_id, { type: 'member.join', communityId: inv.community_id, user: { id: user.id, username: user.username } });
       }

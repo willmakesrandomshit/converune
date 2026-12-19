@@ -213,7 +213,7 @@ function rememberAccount() { if (!S.me || !S.token) return; storeAccounts([{ id:
 function forgetAccount(token) { storeAccounts(savedAccounts().filter((a) => a.token !== token)); }
 function switchAccount(a) { localStorage.setItem('cc_token', a.token); location.reload(); }
 function addAccount() { localStorage.removeItem('cc_token'); location.reload(); } // keeps this account's session for switching back
-function signedOut() { drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); forgetAccount(S.token); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
+function signedOut() { try { sessionStorage.removeItem(DRAFT_KEY()); } catch {} drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); forgetAccount(S.token); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
 async function showRecovery(code) {
   await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'Store this code securely to reset your password without email. There is no email recovery. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
 }
@@ -438,7 +438,7 @@ async function boot() {
   S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = true; $('#app').hidden = false;
-  try { await refresh(); if (location.hash.startsWith('#/chat/')) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
+  try { await refresh(); if (location.hash.startsWith('#/chat/') || location.hash.startsWith('#/invite/')) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
@@ -540,7 +540,7 @@ async function refresh() {
   runE2ee();
   if (!S.chan) {
     if (S.mode === 'dm') { if (S.dms[0]) openDm(S.dms[0]); else clearChat('No conversations yet'); }
-    else if (S.communities.length) pick((S.cur ?? S.communities[0]).id);
+    else if (S.communities.length) pick((S.cur ?? S.communities.find((c) => c.id === recalled('last', 'community')) ?? S.communities[0]).id);
     else clearChat('Welcome');
   }
 }
@@ -850,7 +850,7 @@ async function open(ch, title, dmId) {
   }
   $('#present').textContent = 'Jump to present ↓';
   threadTools(ch); switchDraft(ch.id); timelineStart = null; historical = false; $('#present').hidden = true;
-  if (S.cur && !ch.parentChannelId) remember('last', S.cur.id, ch.id);
+  if (S.cur && !ch.parentChannelId) { remember('last', S.cur.id, ch.id); remember('last', 'community', S.cur.id); }
   $('#msgs').replaceChildren();
   $('#forum').hidden = true; $('#msgs').hidden = false;
   if (ch.kind === 'forum' && !dmId) return showForum(ch);
@@ -1392,9 +1392,13 @@ async function navigate(channelId, messageId) {
   }
   if (messageId && S.chan?.id === channelId) await jumpTo(messageId);
 }
-function followLink() {
+async function followLink() {
   const [, ,channel, message] = location.hash.split('/');
   if (location.hash.startsWith('#/chat/')) return navigate(channel,message);
+  if (location.hash.startsWith('#/invite/') && S.me) {
+    const code = decodeURIComponent(channel ?? ''); history.replaceState(null, '', location.pathname);
+    if (code && await ask('Join this community?', [], { needsOk: true, ok: 'Join', content: el('p', { textContent: 'You opened an invite link. Joining shows you its channels and lets its members see you in the member list.' }) })) await joinByCode(code);
+  }
 }
 window.addEventListener('hashchange',followLink);
 async function copyLink(channel,message='') {
@@ -1561,6 +1565,21 @@ $('#recordNote').onclick = async () => {
 const field = $('#text');
 const drafts = new Map(), readTimers = new Map(), accepted = new Set();
 let draftChannel, uploadCount = 0;
+// Draft text (not attachments) is kept in this tab's session storage so a reload does not lose it.
+// Session storage is cleared when the tab closes and on sign-out, so drafts from encrypted chats do not linger on disk.
+const DRAFT_KEY = () => 'cc_drafts_' + (S.me?.id ?? '');
+function loadDrafts() { try { for (const [k, v] of Object.entries(JSON.parse(sessionStorage.getItem(DRAFT_KEY()) || '{}'))) if (!drafts.has(k) && typeof v?.text === 'string') drafts.set(k, { text: v.text.slice(0, 4000), files: [], reply: v.reply ?? null, pos: v.text.length }); } catch {} }
+let draftSaveTimer;
+function saveDrafts() {
+  clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => {
+    if (!S.me) return;
+    const all = Object.fromEntries([...drafts].filter(([, d]) => d.text).map(([k, d]) => [k, { text: d.text, reply: d.reply }]));
+    if (draftChannel && field.value) all[draftChannel] = { text: field.value, reply: S.replyTo };
+    else if (draftChannel) delete all[draftChannel];
+    try { if (Object.keys(all).length) sessionStorage.setItem(DRAFT_KEY(), JSON.stringify(all)); else sessionStorage.removeItem(DRAFT_KEY()); } catch {}
+  }, 300);
+}
 function sizeField() {
   field.style.height = 'auto';
   field.style.height = Math.min(190, field.scrollHeight) + 'px';
@@ -1570,7 +1589,7 @@ function switchDraft(id) {
     if (field.value || S.staged.length || S.replyTo) drafts.set(draftChannel, { text: field.value, files: S.staged, reply: S.replyTo, pos: field.selectionStart });
     else drafts.delete(draftChannel);
   }
-  draftChannel = id;
+  draftChannel = id; if (!drafts.size) loadDrafts();
   const d = drafts.get(id);
   field.value = d?.text ?? ''; field.setSelectionRange(d?.pos ?? 0, d?.pos ?? 0);
   $('#ac').hidden = true;
@@ -1578,7 +1597,7 @@ function switchDraft(id) {
   if (d?.reply) setReply({ ...d.reply, content: d.reply.snippet });
   requestAnimationFrame(sizeField);
 }
-field.addEventListener('input', sizeField);
+field.addEventListener('input', () => { sizeField(); saveDrafts(); });
 field.addEventListener('keydown', e => {
   if (e.isComposing || e.defaultPrevented || e.keyCode === 229) return;
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#composer').requestSubmit(); }
@@ -1651,7 +1670,7 @@ $('#composer').addEventListener('submit', async (ev) => {
       }
       try {
         await api('POST',`/channels/${channel.id}/commands`,{name:cmd.name,args:rest.join(' '),bot:cmd.bot,options});
-        if (channel === S.chan && field.value.trim() === raw) {field.value='';sizeField();}
+        if (channel === S.chan && field.value.trim() === raw) {field.value='';sizeField();saveDrafts();}
         toast(`Sent /${cmd.name} to ${cmd.bot}`);
       } catch(e) {toast(e.message);}
       return;
@@ -1661,7 +1680,7 @@ $('#composer').addEventListener('submit', async (ev) => {
   const content = pollText ?? $('#text').value.trim(); pollText = null;
   if ((!content && !S.staged.length) || !S.chan) return;
   const p = { nonce: crypto.randomUUID(), content, poll:pollOptions, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
-  S.pending.set(p.nonce, p); $('#text').value = ''; sizeField(); $('#ac').hidden = true; clearReply(); S.staged = []; drawStaged(); render();
+  S.pending.set(p.nonce, p); $('#text').value = ''; sizeField(); saveDrafts(); $('#ac').hidden = true; clearReply(); S.staged = []; drawStaged(); render();
   await trySend(p);
 });
 async function trySend(p) {
@@ -1746,7 +1765,12 @@ $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist b
 
 // ---------- community / DM actions ----------
 async function createCommunity() { const templates = (await api('GET', '/community-templates').catch(() => ({ templates: [] }))).templates; const v = await ask('Create a community', [{ name: 'name', label: 'Community name', max: 64 }, { name: 'template', label: 'Start from', type: 'select', options: [['', 'Blank: one #general channel'], ...templates.map((t) => [t.id, `${t.name}: ${t.description}`])] }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' }); if (!v) return; try { const c = await api('POST', '/communities', { name: v.name, encrypted: v.privacy !== 'open', ...(v.template ? { template: v.template } : {}) }); S.cur = null; S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
-async function joinCommunity() { const v = await ask('Join a community', [{ name: 'code', label: 'Invite code', max: 64 }], { ok: 'Join' }); if (!v) return; try { const c = await api('POST', `/invites/${encodeURIComponent(v.code.trim())}/join`); S.e2ee?.gone.delete(c.id); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
+const inviteLink = (code) => location.origin + BASE + '/app#/invite/' + encodeURIComponent(code);
+// Accepts a bare code, a vanity name or a full invite link.
+const inviteCode = (v) => { const t = String(v).trim(); const m = t.match(/#\/invite\/([\w-]+)/); return m ? decodeURIComponent(m[1]) : t.replace(/^.*\//, ''); };
+async function joinByCode(code) { try { const c = await api('POST', `/invites/${encodeURIComponent(code)}/join`); S.e2ee?.gone.delete(c.id); S.chan = null; await refresh(); pick(c.id); toast('Joined ' + c.name); } catch (e) { toast(e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message); } }
+async function joinCommunity() { const v = await ask('Join a community', [{ name: 'code', label: 'Invite link or code', max: 300, placeholder: 'https://… or a code' }], { ok: 'Join' }); if (v) await joinByCode(inviteCode(v.code)); }
+async function copyText(text, done = 'Copied') { try { await navigator.clipboard.writeText(text); toast(done); } catch { toast('Copy failed: select the text instead'); } }
 async function discover() {
   try {
     const d = await api('GET', '/discover');
@@ -1993,7 +2017,12 @@ $('#manage').onclick = async () => {
           if (v) { await api('PUT',path,v); toast('Join policy saved'); }
         } catch(e) {toast(e.message);}
       }));
-      box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite code', [], { content: el('div', {}, el('p', { textContent: 'Shown once. Expires in 7 days.' }), el('code', { className: 'blk', textContent: code })) }); } }, ''));
+      box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite link', [], { content: el('div', {}, el('p', { textContent: 'Anyone with this link can join for the next 7 days. It is shown once, so copy it now.' }), el('code', { className: 'blk', textContent: inviteLink(code) }), el('div', { className: 'row' }, btn('Copy link', () => copyText(inviteLink(code), 'Invite link copied'), ''), btn('Copy code only', () => copyText(code)))) }); } }, ''),
+        c.role === 'owner' ? el('div', { className: 'vanity' }, el('p', { className: 'fine', textContent: 'Custom invite link: a permanent, public link that never expires. Anyone who has it can join, subject to your join settings and bans.' }),
+          (() => { const inp = el('input', { 'aria-label': 'Custom invite name', maxLength: 32, placeholder: 'your-name', autocomplete: 'off' }); const shown = el('code', { className: 'vlink' });
+            const show = (v) => { inp.value = v ?? ''; shown.textContent = v ? inviteLink(v) : 'No custom link set'; };
+            api('GET', `/communities/${c.id}/vanity`).then((d) => show(d.vanity)).catch(() => show(null));
+            return el('div', {}, el('div', { className: 'row' }, inp, btn('Save link', async () => { try { const d = await api('PUT', `/communities/${c.id}/vanity`, { code: inp.value.trim() || null }); show(d.vanity); toast(d.vanity ? 'Custom link saved' : 'Custom link removed'); } catch (e) { toast(e.message); } }, ''), btn('Copy', () => inp.value && copyText(inviteLink(inp.value.trim()), 'Invite link copied'))), shown); })()) : null);
       const { reports } = await api('GET', `/communities/${c.id}/reports`);
       box.append(section(`Reports (${reports.length})`), ...(reports.length ? reports.map((r) => item(el('span', {}, el('b', { textContent: 'Reason: ' }), r.reason, el('div', { className: 'fine', textContent: 'Message: ' + r.snapshot.slice(0, 200) })),
         btn('Delete message', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'delete' }); fill(); }, 'danger'), btn('Dismiss', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'dismiss' }); fill(); }))) : [el('p', { className: 'fine', textContent: 'No open reports.' })]));

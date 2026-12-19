@@ -41,7 +41,7 @@ try {
   await signUp(A, 'alice'); await signUp(B, 'bobby');
   await A.click('button[title="Create community"]'); await dialog(A, 'Create a community', { name: 'Hall', privacy: 'open' }, 'Create'); await A.waitForSelector('#cname:has-text("Hall")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
-  const code = (await A.textContent('dialog[open] code.blk'))!.trim(); await A.keyboard.press('Escape');
+  const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*#\/invite\//, ''); await A.keyboard.press('Escape');
   await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a community', { code }, 'Join'); await B.waitForSelector('#cname:has-text("Hall")');
   await A.waitForTimeout(500);
 
@@ -166,6 +166,24 @@ try {
   for (const ch of ['announcements', 'looking-for-group', 'lobby', 'squad-2']) await B.waitForSelector(`#clist :text("${ch}")`);
   for (const cat of ['Info', 'Chat', 'Voice']) await B.waitForSelector(`#clist .fold:has-text("${cat}")`);
   console.log('community template: Gaming layout created');
+
+  // ---- custom invite link: the owner sets one; opening it asks to join and lands in the community
+  const vanity = await B.evaluate(async (base) => {
+    const h = { authorization: 'Bearer ' + localStorage.cc_token, 'content-type': 'application/json' };
+    const squad = (await (await fetch(base + '/api/communities', { headers: h })).json()).communities.find((c: any) => c.name === 'Squad');
+    return (await (await fetch(base + `/api/communities/${squad.id}/vanity`, { method: 'PUT', headers: h, body: JSON.stringify({ code: 'Squad-HQ' }) })).json()).vanity;
+  }, api);
+  assert.equal(vanity, 'squad-hq');
+  await C.goto(url + '#/invite/squad-hq'); await C.waitForSelector('dialog[open] h2:has-text("Join this community?")');
+  await C.click('dialog[open] button:has-text("Join")'); await C.waitForSelector('#cname:has-text("Squad")');
+  assert.ok(!(await C.evaluate(() => location.hash)).includes('invite'), 'invite hash cleared after use');
+  console.log('custom invite link: open, confirm, joined');
+
+  // ---- drafts survive a reload in the same tab
+  await C.fill('#text', 'half-written thought'); await C.waitForTimeout(500); await C.reload(); await C.waitForSelector('#conn.on');
+  await C.waitForFunction(() => (document.querySelector('#text') as HTMLTextAreaElement).value === 'half-written thought', null, { timeout: 5000 });
+  await C.fill('#text', ''); await C.waitForTimeout(400);
+  console.log('draft kept across reload');
 
   // ---- account switching: add a second account, switch back without a password, sign out only the current one
   await B.click('#settings'); await B.click('dialog[open] button:has-text("Add another account")');
