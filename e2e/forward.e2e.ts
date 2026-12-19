@@ -54,7 +54,14 @@ async function login(name:string) {
   return page;
 }
 async function receiving(page:Page,kind:string) {
-  await page.waitForFunction(async k => (await (window as any).__converune.forwardedStats()).some((s:any) => s.kind === k && s.bytes > 500 && (k !== 'video' || s.frames > 0)),kind);
+  let stats:{kind:string;bytes:number;frames:number}[] = [];
+  for (let i=0;i<100;i++) {
+    stats = await page.evaluate(() => (window as any).__converune.forwardedStats());
+    const matches = stats.filter(s => s.kind === kind && s.bytes > 500 && (kind === 'audio' || s.frames > 0));
+    if (matches.length >= (kind === 'outbound-camera' ? 2 : 1)) return;
+    await page.waitForTimeout(150);
+  }
+  assert.fail('Missing '+kind+' flow. Observed '+JSON.stringify(stats));
 }
 try {
   const host = await reg(base,'speaker'), listener = await reg(base,'listener');
@@ -69,7 +76,7 @@ try {
   assert.equal(await a.locator('#audio audio').count(),0);
   await a.click('#vcam');
   await receiving(b,'video');
-  await a.waitForFunction(async () => (await (window as any).__converune.forwardedStats()).filter((s:any) => s.kind === 'outbound-camera' && s.frames > 0).length === 2);
+  await receiving(a,'outbound-camera');
   console.log('Two simulcast layers encoded and forwarded camera frames decoded');
   assert.ok(selected.size >= 2,'SFU must observe both publisher and subscriber');
   if (turn) {
