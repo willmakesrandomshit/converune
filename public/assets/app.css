@@ -335,3 +335,86 @@ textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--p
 
 .visuallyHidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:700px){#channels:not(.open){visibility:hidden}}
+
+/* ---------- Site design language (matches wilbot.link/converune) ----------
+   Dark is the site's navy; the old neutral grey is kept as an opt-in "Graphite" theme. Headlines use the site's heavy
+   display face, section labels are sentence case, the signal cyan marks things that are live. */
+[data-theme=dark],[data-theme=midnight]{--bg:#0A0F22;--panel:#0D1330;--raise:#19224A;--ink:#EEF2FF;--mute:#9AA6D6;--ember:#5B86FF;--line:#222C58;--me:#1C2A66;--rail:#070B1A;--signal:#7CF2FF}
+@media(prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#0A0F22;--panel:#0D1330;--raise:#19224A;--ink:#EEF2FF;--mute:#9AA6D6;--ember:#5B86FF;--line:#222C58;--me:#1C2A66;--rail:#070B1A;--signal:#7CF2FF}}
+[data-theme=graphite]{--bg:#212228;--panel:#191a20;--raise:#303139;--ink:#f2f3f8;--mute:#b1b4c3;--ember:#839fff;--line:#373842;--me:#30395a;--on:#3DDC97;--onink:#06102E;--onv:#06102E;--v1:#FFB347;--v2:#3DDC97;--v3:#FF6B8B;--v4:#6FA0FF;--v5:#B58CFF;--v6:#FF8F5E;--rail:#141519;--signal:#7CF2FF}
+:root{--rail:var(--panel);--signal:#0B8FA8}
+:root{--display:"Avenir Next","SF Pro Display","Segoe UI",system-ui,sans-serif}
+
+/* community rail: deepest surface, rounded-square icons, a cyan bar for the open community */
+#communities{background:var(--rail);border-right:0;gap:8px;padding-top:14px}
+#communities button{border-radius:14px;font-family:var(--display);font-weight:800;letter-spacing:0;transition:border-radius .18s,background .18s,transform .12s}
+#communities button:hover{border-radius:11px}
+#communities button[aria-current=true],#communities button[aria-current=page]{border-radius:11px}
+#communities button[aria-current=true]::before{background:var(--signal);left:-10px;top:8px;bottom:8px}
+
+/* panel headers: the site's heavy headline face */
+#cname,#chtitle{font-family:var(--display);font-weight:800;letter-spacing:-.02em}
+#chtitle{font-size:1.12rem}
+.chead,#chat>header{border-bottom:1px solid var(--line);box-shadow:none}
+#conn{font-weight:650}
+#conn.on{color:var(--signal)}
+#conn.on:before{background:var(--signal);box-shadow:0 0 0 3px color-mix(in srgb,var(--signal) 22%,transparent)}
+
+/* channel list */
+#channels{background:var(--panel)}
+#clist button{border-radius:8px;transition:background .12s,color .12s}
+#clist button[aria-current=true],#clist button[aria-current=page]{background:color-mix(in srgb,var(--ember) 18%,transparent);color:var(--ink);font-weight:650}
+#clist .fold{text-transform:none;letter-spacing:0;font-size:.82rem;font-weight:750;color:var(--mute)}
+
+/* members: sentence-case headings, count in a quiet pill */
+#members{background:var(--panel);border-left:1px solid var(--line)}
+#members h3{text-transform:none;letter-spacing:0;font-size:.82rem;font-weight:750;display:flex;align-items:center;gap:6px}
+#members h3 .count{font-size:.72rem;font-weight:700;padding:0 7px;border-radius:999px;background:var(--raise);color:var(--mute);line-height:1.6}
+.rtag{text-transform:none;letter-spacing:0;font-size:.7rem;font-weight:750}
+
+/* user bar */
+.me{background:var(--rail);border-top:1px solid var(--line)}
+
+/* buttons: the site's shapes, consistent hit areas, visible focus */
+button{border-radius:8px;font-weight:750}
+button.ghost{box-shadow:inset 0 0 0 1.5px var(--line)}
+button.ghost:hover{box-shadow:inset 0 0 0 1.5px var(--mute);filter:none}
+button.icon,button.ghost.icon{box-shadow:none;border-radius:8px;min-width:34px;min-height:34px;display:inline-grid;place-items:center;color:var(--mute);transition:background .12s,color .12s}
+button.icon:hover,button.ghost.icon:hover{background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink);box-shadow:none}
+button.icon[aria-pressed=true]{color:var(--ember);background:color-mix(in srgb,var(--ember) 16%,transparent)}
+:is(#umute,#udeaf,#vmute,#vdeaf)[aria-pressed=true]{color:var(--v3);background:color-mix(in srgb,var(--v3) 14%,transparent)}
+button:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
+button:active{transform:translateY(1px)}
+
+/* composer: one calm field, the send button is the only filled thing */
+#composer{border:1.5px solid var(--line);background:var(--raise);border-radius:14px;box-shadow:none}
+#composer:focus-within{border-color:var(--ember);box-shadow:0 0 0 3px color-mix(in srgb,var(--ember) 22%,transparent)}
+#composer #send{border-radius:9px;padding:7px 16px;font-weight:800}
+#composer :is(#attach,#emobtn,#recordNote){box-shadow:none;border-radius:9px}
+
+/* messages */
+#msgs .head .who{font-weight:750}
+#msgs .head time{font-size:.74rem;color:var(--mute)}
+#msgs li.fresh:before{color:var(--v3);--line:var(--v3)}
+#msgs .fastActions{border:1px solid var(--line);box-shadow:0 6px 18px -8px #0008;border-radius:10px;padding:2px}
+.reacts button,#msgs .reacts button{border-radius:999px}
+
+/* dialogs and settings */
+dialog{border:1px solid var(--line);border-radius:16px;background:var(--panel);color:var(--ink)}
+dialog h2{font-family:var(--display);font-weight:800;letter-spacing:-.025em}
+dialog h3{font-family:var(--display);font-weight:800;letter-spacing:-.01em;color:var(--ink)}
+select{border-radius:9px;background-color:var(--bg)}
+input,select,textarea{border-radius:9px}
+
+/* phones: the per-message menu only shows for the message you touch, tabs are flat */
+@media(max-width:700px){
+  #msgs li .more{opacity:.38;box-shadow:none;background:transparent;transition:opacity .12s}
+  #msgs li:is(:hover,:focus-within) .more{opacity:1;background:var(--raise)}
+  #communities{padding-inline:6px}
+  #communities button{width:42px;height:42px;border-radius:12px}
+  #phoneNav{gap:0;background:var(--rail)}
+  #phoneNav button{border-radius:0;background:transparent;box-shadow:none;color:var(--mute);font-weight:750}
+  #phoneNav button:active{color:var(--ink)}
+  #chtitle{font-size:1.05rem}
+  #conn{margin-left:6px}
+}

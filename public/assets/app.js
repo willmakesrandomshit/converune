@@ -20,6 +20,7 @@ const prefs = Object.assign({ linkPreviews: false, vol: {}, theme: 'auto', accen
 function applyPrefs() {
   const h = document.documentElement;
   h.style.fontSize = prefs.scale + '%'; h.style.setProperty('--rail-width', prefs.sidebar + 'px');
+  if (prefs.theme === 'midnight') prefs.theme = 'dark'; // Midnight became the default dark theme
   h.dataset.theme = prefs.theme; h.dataset.density = prefs.density; h.dataset.font = prefs.font; h.dataset.motion = prefs.motion;
   if (prefs.accent && prefs.theme !== 'contrast') h.style.setProperty('--ember', prefs.accent); else h.style.removeProperty('--ember');
 }
@@ -715,8 +716,8 @@ function drawMembers() {
   };
   const online = sorted.filter(on), offline = sorted.filter((m) => !on(m));
   box.replaceChildren(...[el('h2', { textContent: S.mode === 'dm' ? 'In this conversation' : 'Members' }),
-    online.length ? el('h3', { textContent: 'Online · ' + online.length }) : null, ...online.map(row),
-    offline.length ? el('h3', { textContent: 'Offline · ' + offline.length }) : null, ...offline.map(row)].filter(Boolean));
+    online.length ? el('h3', {}, 'Online ', el('span', { className: 'count', textContent: String(online.length) })) : null, ...online.map(row),
+    offline.length ? el('h3', {}, 'Offline ', el('span', { className: 'count', textContent: String(offline.length) })) : null, ...offline.map(row)].filter(Boolean));
 }
 let memberTimer = 0; const refreshMembersSoon = (force) => { clearTimeout(memberTimer); memberTimer = setTimeout(() => refreshMembers(force), 250); };
 async function pick(id, target) {
@@ -2007,7 +2008,7 @@ $('#settings').onclick = async () => {
     const allChans = [...S.communities.flatMap((c) => c.channels.filter((x) => x.kind === 'text').map((x) => [x.id, `${c.name} › #${x.name}`])), ...S.dms.map((d) => [d.channelId, '✉ ' + dmName(d)])];
     box.replaceChildren(
       section('Appearance'),
-      lab('Theme', sel('theme', [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark'], ['midnight', 'Midnight'], ['contrast', 'High contrast']], prefs.theme)),
+      lab('Theme', sel('theme', [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark'], ['graphite', 'Graphite'], ['contrast', 'High contrast']], prefs.theme)),
       el('div', {}, el('span', { className: 'fine', textContent: 'Accent colour' }), el('div', { className: 'swatches' }, ...ACCENTS.map((a) => el('button', { type: 'button', 'aria-label': a ? 'Accent ' + a : 'Default accent', 'aria-pressed': prefs.accent === a, style: `background:${a || '#5B86FF'}`, onclick: () => { prefs.accent = a; savePrefs(); fill(); } })))),
       lab('Density', sel('density', [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['spacious', 'Spacious']], prefs.density)),
       lab('Text size', sel('scale', ['85','100','110','125','150'].map(n => [n,n+'%']), prefs.scale)),
