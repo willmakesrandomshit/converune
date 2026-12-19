@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
-import { readFile, writeFile, rm } from 'node:fs/promises';
+import { readFile, writeFile, rm, stat } from 'node:fs/promises';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
@@ -1834,6 +1834,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'microphone=(self), camera=(self), display-capture=(self), geolocation=()',
   };
+  const versions = new Map<string, { mtime: number; v: string }>();
+  async function assetVersion(rel: string): Promise<string | null> {
+    const file = resolve(publicDir, normalize(rel).replace(/^(\.\.[/\\])+/, ''));
+    if (!file.startsWith(resolve(publicDir) + sep)) return null;
+    const st = await stat(file).catch(() => null); if (!st) return null;
+    const hit = versions.get(file); if (hit && hit.mtime === st.mtimeMs) return hit.v;
+    const v = sha((await readFile(file)).toString('latin1')).slice(0, 10); versions.set(file, { mtime: st.mtimeMs, v }); return v;
+  }
   async function serveStatic(req: IncomingMessage, res: ServerResponse, p: string) {
     let rel: string;
     if (p === '' || p === '/') rel = 'index.html';
@@ -1853,7 +1861,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (rel.endsWith('.html') || rel.endsWith('.xml') || rel.endsWith('.txt') || rel.endsWith('.webmanifest')) {
       let html = data.toString('utf8');
       for (const [tag, f] of [['%NAV%', '_nav.html'], ['%FOOT%', '_foot.html']] as const) if (html.includes(tag)) html = html.replaceAll(tag, await readFile(join(publicDir, 'site', f), 'utf8').catch(() => ''));
-      data = Buffer.from(html.replaceAll('%BASE%', base));
+      html = html.replaceAll('%BASE%', base);
+      // Cache-busting: stamp each local stylesheet and script with a hash of its contents. Proxies such as Cloudflare
+      // may hold CSS and JS in browsers for hours regardless of our no-cache header; a new hash forces a fresh fetch.
+      const refs = [...html.matchAll(/(?:href|src)="([^"?#]+\.(?:css|js))"/g)].map((m) => m[1]).filter((u) => u.startsWith(base + '/assets/'));
+      for (const u of new Set(refs)) { const v = await assetVersion(u.slice(base.length + 1)); if (v) html = html.replaceAll(`"${u}"`, `"${u}?v=${v}"`); }
+      data = Buffer.from(html);
     }
     const etag = '"' + sha(data.toString('latin1')).slice(0, 16) + '"';
     const headers = { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', etag, ...SEC };
