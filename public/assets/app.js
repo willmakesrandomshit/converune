@@ -104,7 +104,7 @@ const item = (left, ...acts) => el('div', { className: 'item' }, left, el('span'
 const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', textContent: text, className: cls, onclick });
 
 // ---------- safe Markdown (DOM only) ----------
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)|(\|\|[^|\n]+\|\|)|(__[^_\n]+__)|(#[\w-]+)|(<t:\d{1,11}(?::[tTdDfFR])?>)/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)|(\|\|[^|\n]+\|\|)|(__[^_\n]+__)|(#[\w-]+)|(<t:\d{1,11}(?::[tTdDfFR])?>)|(<@&[\w-]{1,40}>)/g;
 function inline(s, parent) {
   let last = 0;
   for (const m of s.matchAll(INLINE)) {
@@ -134,6 +134,11 @@ function inline(s, parent) {
       const text = style === 'R' ? new Intl.RelativeTimeFormat(undefined,{numeric:'auto'}).format(Math.round(delta/scale),unit) :
         dt.toLocaleString(undefined,{dateStyle:style === 't' || style === 'T' ? undefined : style === 'd' ? 'short' : style === 'F' ? 'full' : 'long', timeStyle:style === 'd' || style === 'D' ? undefined : style === 'T' ? 'medium' : 'short'});
       parent.append(el('time',{className:'mention',dateTime:dt.toISOString(),title:dt.toLocaleString(),textContent:text}));
+    } else if (m[11]) {
+      const id = t.slice(3, -1), comm = S.mode === 'community' ? S.cur : null, ro = comm?.roles?.find((r) => r.id === id);
+      const sp = el('span', { className: 'mention role' + (ro && comm.roleIds?.includes(id) ? ' me' : ''), textContent: '@' + (ro ? ro.name : 'deleted-role') });
+      if (ro?.color) sp.style.setProperty('--role', ro.color);
+      parent.append(sp);
     } else if (m[8]) parent.append(el('u', { textContent: t.slice(2, -2) }));
     else parent.append(el('span', { className: t === '@' + S.me?.username || t === '@everyone' ? 'mention me' : 'mention', textContent: t }));
     last = m.index + t.length;
@@ -1108,6 +1113,8 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
       const names = tag[1] === '#' ? S.cur.channels.filter(c => c.kind !== 'thread').map(c => c.name) : roster.list.map(u => u.username);
       items = names.filter(n => n.toLowerCase().startsWith(tag[2].toLowerCase()) && n !== tag[2]).slice(0, 8)
         .map(n => ({ value: tag[1] + n, label: tag[1] + n, node: () => document.createTextNode(tag[1]) }));
+      if (tag[1] === '@') items.push(...(S.cur.roles ?? []).filter((ro) => ro.name.toLowerCase().startsWith(tag[2].toLowerCase())).slice(0, 8 - items.length)
+        .map((ro) => ({ value: `<@&${ro.id}>`, label: '@' + ro.name + ' (role)', node: () => document.createTextNode('@') })));
       if (!items.length) return hide();
       range = [before.length - tag[2].length - 1, before.length]; sel = 0; box.hidden = false; return draw();
     }
@@ -2103,7 +2110,8 @@ function onIncoming(m) {
   let list = S.dms.find((d) => d.channelId === m.channelId), isDm = !!list, ch = null;
   if (!list) for (const c of S.communities) { ch = c.channels.find((x) => x.id === m.channelId); if (ch) { list = ch; break; } }
   if (!list) return;
-  const mention = new RegExp(`@(${S.me.username}|everyone)\\b`, 'i').test(m.content);
+  const roleIds = S.communities?.find((c) => c.channels?.some((ch) => ch.id === m.channelId))?.roleIds ?? [];
+  const mention = new RegExp(`@(${S.me.username}|everyone)\\b`, 'i').test(m.content) || roleIds.some((id) => String(m.content).includes(`<@&${id}>`));
   list.unread += 1; if (mention) list.mentions += 1;
   drawNav(); drawSidebar(); updateTitle();
   if (S.me.presence === 'dnd' || isMuted(m.channelId) || prefs.notify === 'none' || inQuietHours() || (prefs.notify === 'mentions' && !mention && !isDm)) return;

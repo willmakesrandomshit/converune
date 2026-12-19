@@ -65,7 +65,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Markdown: bold, italic, strike, inline code | Yes | |
 | Code blocks, block quotes, headings, bullet lists, underline, spoilers | Yes | Rendered with DOM APIs, not innerHTML. Code blocks take a language tag, get approximate syntax highlighting from a small built-in tokenizer, and have a Copy button. |
 | Mentions (@user, @everyone) with unread badge | Yes | Detected on the client, so it also works for encrypted channels. |
-| Role mentions, channel links | Partial | Channel autocomplete and links for simple names. No role pings. |
+| Role mentions, channel links | Yes | Type @ to pick a role; holders are alerted and see it highlighted, and unread mention counts include it in unencrypted communities (in encrypted ones the mention is detected on your device). Any member can mention a role; there is no per-role "mentionable" switch yet, and auto-moderation's mention limit counts role mentions. Channel autocomplete and links for simple names. |
 | Pins | Yes | |
 | Typing indicators | Yes | |
 | Attachments / images (E2EE) | Yes | Up to four supported images, audio clips or videos. Encrypted in DMs and encrypted communities. |

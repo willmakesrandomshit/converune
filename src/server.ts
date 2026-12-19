@@ -233,7 +233,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0', ch.id, last, uid)!.n;
-      const mentions = unread ? one<{ n: number }>("SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%')", ch.id, last, uid, `%@${esc(uname)}%`)!.n : 0;
+      const roleLikes = roleIdsOf(cid, uid).map((id) => `%<@&${esc(id)}>%`);
+      const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')})`, ch.id, last, uid, `%@${esc(uname)}%`, ...roleLikes)!.n : 0;
       return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
     });
   }
@@ -411,7 +412,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const low = content.toLowerCase(); let hit = '';
       if (Array.isArray(am.words) && am.words.some((w: string) => w && low.includes(String(w).toLowerCase()))) hit = 'blocked word';
       else if (am.blockLinks && /(https?:\/\/|www\.)\S+/i.test(content)) hit = 'links are not allowed here';
-      else if (am.maxMentions > 0 && (content.match(/@[A-Za-z0-9_]{3,32}|@everyone/g)?.length ?? 0) > am.maxMentions) hit = 'too many mentions';
+      else if (am.maxMentions > 0 && (content.match(/<@&[\w-]{1,40}>|@[A-Za-z0-9_]{3,32}|@everyone/g)?.length ?? 0) > am.maxMentions) hit = 'too many mentions';
       if (hit) { audit(ch.community_id, user.id, 'automod.block', ch.id, hit); throw new HttpError(422, `blocked by auto-moderation: ${hit}`); }
     }
     let components: string | null = null;
@@ -1245,7 +1246,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- communities ----
     if (method === 'GET' && path === '/communities') {
       const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
-      return [200, { communities: cs.map((c) => ({ ...c, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)) })) }];
+      return [200, { communities: cs.map((c) => ({ ...c, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)), roleIds: roleIdsOf(c.id, user.id), roles: all('SELECT id, name, color FROM roles WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
     }
     if (method === 'GET' && path === '/community-templates') {
       return [200, { templates: COMMUNITY_TEMPLATES }];

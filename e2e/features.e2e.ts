@@ -55,6 +55,22 @@ try {
   assert.equal(await block.locator('b').count(), 0, 'markup in code is shown as text'); assert.match((await block.locator('code').textContent())!, /<b>not bold<\/b>/);
   await A.context().grantPermissions(['clipboard-read', 'clipboard-write']); await block.hover(); await block.locator('.copyCode').click();
   await A.waitForSelector('#msgs pre .copyCode:has-text("Copied")'); assert.match(await A.evaluate(() => navigator.clipboard.readText()), /^const answer = 42/);
+  // ---- role mentions: autocomplete inserts the role, holders see it highlighted as a mention of them
+  await A.evaluate(async (base) => {
+    const h = { authorization: 'Bearer ' + localStorage.cc_token, 'content-type': 'application/json' };
+    const get = async (p: string) => (await fetch(base + '/api' + p, { headers: h })).json();
+    const hall = (await get('/communities')).communities.find((c: any) => c.name === 'Hall');
+    const bob = (await get(`/communities/${hall.id}/members`)).members.find((m: any) => m.username === 'bobby');
+    const role = await (await fetch(base + `/api/communities/${hall.id}/roles`, { method: 'POST', headers: h, body: JSON.stringify({ name: 'Crew', color: '#3DDC97' }) })).json();
+    await fetch(base + `/api/communities/${hall.id}/members/${bob.id}/roles`, { method: 'PUT', headers: h, body: JSON.stringify({ roles: [role.id] }) });
+  }, api);
+  await A.waitForTimeout(800); await A.click('#text'); await A.keyboard.type('shift change @Cr');
+  await A.waitForSelector('#ac:not([hidden]) button:has-text("@Crew (role)")'); await A.keyboard.press('Tab'); await A.keyboard.type('please'); await A.press('#text', 'Enter');
+  const pill = B.locator('#msgs li', { hasText: 'shift change' }).last().locator('.mention.role');
+  await pill.waitFor(); assert.equal(await pill.textContent(), '@Crew'); assert.ok(await pill.evaluate((n) => n.classList.contains('me')), 'B holds the role');
+  assert.ok(await B.locator('#msgs li.mentioned', { hasText: 'shift change' }).count() > 0, 'the message is marked as mentioning B');
+  assert.equal(await A.locator('#msgs li', { hasText: 'shift change' }).last().locator('.mention.role.me').count(), 0, 'A does not hold the role');
+  console.log('role mention: autocomplete, pill and highlight OK');
   await signUp(C, 'carol'); await C.click('button[title="Join with invite code"]'); await dialog(C, 'Join a community', { code }, 'Join');
   await C.waitForSelector('dialog[open] h2:has-text("Welcome to Hall")'); await C.waitForSelector('dialog[open] .rules:has-text("Be kind")');
   await C.click('dialog[open] button:has-text("Read only for now")'); await C.waitForSelector('dialog[open]', { state: 'detached' });

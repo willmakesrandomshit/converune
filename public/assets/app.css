@@ -427,3 +427,6 @@ pre[data-lang]::before{content:attr(data-lang);display:block;font:700 .7rem/1 va
 pre:is(:hover,:focus-within) .copyCode{opacity:1}
 @media(hover:none){.copyCode{opacity:1}}
 .tk-k{color:var(--v5)}.tk-s{color:var(--v2)}.tk-n{color:var(--v1)}.tk-c{color:var(--mute);font-style:italic}.tk-f{color:var(--v4)}.tk-t{color:var(--v6)}
+/* role mentions take the role's colour */
+.mention.role{--role:var(--ember);color:var(--role);background:color-mix(in srgb,var(--role) 16%,transparent);border-radius:5px;padding:0 4px;font-weight:650}
+.mention.role.me{background:color-mix(in srgb,var(--role) 28%,transparent)}
