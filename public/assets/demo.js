@@ -3,7 +3,11 @@
 import { E2EE, memoryStore } from './e2ee.js';
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
-const form = $('#demoForm'), steps = $('#demoSteps'), out = $('#demoOut');
+const form = $('#demoForm'), steps = $('#demoSteps'), vault = $('#demo'), log = $('#demoLog');
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+$('#demoText')?.addEventListener('input', (e) => { $('#demoMirror').textContent = e.target.value || ' '; });
+// Prints the real ciphertext progressively (only after the person presses send); instant with reduced motion.
+function reveal(node, text) { if (calm) { node.textContent = text; return; } let i = 0; const step = Math.max(4, Math.ceil(text.length / 40)); const tick = () => { i = Math.min(text.length, i + step); node.textContent = text.slice(0, i); if (i < text.length) requestAnimationFrame(tick); }; tick(); }
 
 function client(token) {
   return async (method, path, body) => {
@@ -26,7 +30,7 @@ const sample = (b64) => b64.length > 260 ? b64.slice(0, 260) + '…' : b64;
 form?.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const text = $('#demoText').value.trim().slice(0, 140); if (!text) return;
-  const btn = form.querySelector('button'); btn.disabled = true; steps.replaceChildren(); out.hidden = true;
+  const btn = form.querySelector('button'); btn.disabled = true; steps.replaceChildren(); vault.dataset.state = 'running'; $('#demoMirror').textContent = text; $('#demoCipher').textContent = 'Encrypting and sending…'; $('#demoServerRow').textContent = ''; $('#demoPlain').textContent = 'Waiting for the message…';
   const made = [];
   let s;
   try {
@@ -52,11 +56,11 @@ form?.addEventListener('submit', async (ev) => {
     const bytes = Math.round(row.ciphertext.length * 3 / 4);
     const view = await cb.view(dm.id, messages);
     s.ok('The server returned ' + bytes + ' bytes of ciphertext and an empty content field.');
-    $('#demoCipher').textContent = sample(row.ciphertext);
+    reveal($('#demoCipher'), sample(row.ciphertext));
     $('#demoServerRow').textContent = 'content field: "' + (row.content ?? '') + '"   ciphertext: ' + bytes + ' bytes';
     $('#demoPlain').textContent = view[0]?.content ?? '(could not decrypt)';
-    out.hidden = false;
-  } catch (e) { (s ?? step('')).fail(e.message || String(e)); }
+    vault.dataset.state = 'done';
+  } catch (e) { (s ?? step('')).fail(e.message || String(e)); vault.dataset.state = 'failed'; $('#demoCipher').textContent = 'The demo stopped: ' + (e.message || String(e)); $('#demoPlain').textContent = 'Nothing was delivered.'; log.open = true; }
   finally {
     const c = step('Deleting both temporary accounts…');
     let deleted = 0;

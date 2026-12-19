@@ -7,68 +7,102 @@
 <meta property="og:title" content="Converune: connection without compromise"><meta property="og:description" content="Open-source community chat, end-to-end encrypted by default. No ads, no tracking, your data is yours."><meta property="og:type" content="website"><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
 <link rel="stylesheet" href="%BASE%/assets/site.css">
-</head><body>
+</head><body class="home">
 <a class="skip" href="#main">Skip to content</a>
 <header class="hero">
-<svg class="converge" viewBox="0 0 1440 760" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-<path d="M690 -20 C 900 160, 1040 250, 1090 340" stroke="#FFB347"/><path d="M820 -20 C 1000 120, 1060 260, 1090 340" stroke="#6FA0FF"/><path d="M1460 80 C 1300 120, 1140 240, 1090 340" stroke="#FF8F5E"/><path d="M1460 400 C 1300 400, 1150 370, 1090 340" stroke="#B58CFF"/><path d="M1300 780 C 1230 640, 1140 440, 1090 340" stroke="#FF6B8B"/><path d="M1000 780 C 1030 620, 1070 470, 1090 340" stroke="#3DDC97"/><path d="M1460 640 C 1300 560, 1160 440, 1090 340" stroke="#7CF2FF"/>
-<circle cx="1090" cy="340" r="13"/></svg>
 <div class="wrap">%NAV%
-<div class="hero-body">
+<div class="hero-grid">
+<div class="hero-copy">
 <h1>Connection without compromise.</h1>
-<p class="lede">Open-source community chat. Text, voice, DMs and groups, end-to-end encrypted by default. No ads. No tracking. Your data is yours.</p>
-<div class="cta"><a class="btn" href="%BASE%/app">Open Converune</a><a class="btn ghost" href="%BASE%/docs#self-host">Self-host it</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/converune">Read the source</a></div>
-<p class="fine">Public alpha, run by one person on one machine. Expect rough edges. Encryption uses the MLS protocol through an open-source library that has not been independently audited.</p>
+<p class="lede">Community chat with channels, threads, voice and video, where your messages are encrypted on your device before they leave it. Open source, no ads, no tracking.</p>
+<div class="cta"><a class="btn" href="%BASE%/app">Open Converune</a><a class="btn ghost" href="%BASE%/docs#self-host">Run your own server</a></div>
+<p class="fine">Public alpha, run by one person on one machine. Encryption uses MLS (RFC 9420) through an open-source library that has not been independently audited.</p>
 </div>
-<div class="shot"><img src="%BASE%/assets/img/desktop.png" width="1200" height="760" alt="Converune in the browser: an encrypted community with channels, a conversation with replies and reactions, and people in a voice channel"></div>
-</div></header>
+
+<div class="vault-wrap">
+<svg class="voices" viewBox="0 0 1600 1100" preserveAspectRatio="none" aria-hidden="true">
+<path d="M700 -20 C 760 200, 790 380, 800 550" stroke="#FFB347"/>
+<path d="M1180 -20 C 1050 200, 900 400, 800 550" stroke="#6FA0FF"/>
+<path d="M1620 260 C 1300 330, 1000 470, 800 550" stroke="#FF8F5E"/>
+<path d="M1620 820 C 1300 720, 1000 610, 800 550" stroke="#B58CFF"/>
+<path d="M1260 1120 C 1080 900, 920 700, 800 550" stroke="#FF6B8B"/>
+<path d="M760 1120 C 790 900, 800 720, 800 550" stroke="#3DDC97"/>
+</svg>
+<div class="vault" id="demo" data-state="idle">
+<div class="vault-head"><span class="pulse" aria-hidden="true"></span><b>Try it on this server</b><span>Two throwaway accounts, the real encryption code, both deleted afterwards.</span></div>
+<form id="demoForm"><label class="sr" for="demoText">Your message</label><input id="demoText" maxlength="140" value="Meet at the lighthouse at nine." autocomplete="off"><button class="btn" type="submit">Encrypt and send</button></form>
+<div class="lanes" id="demoOut">
+<div class="lane you"><h3>You type</h3><p id="demoMirror">Meet at the lighthouse at nine.</p></div>
+<div class="lane server"><h3>The server stores</h3><pre id="demoCipher">Nothing yet. Send a message to see the exact bytes this server keeps.</pre><p class="live-note" id="demoServerRow"></p></div>
+<div class="lane them"><h3>Your friend reads</h3><p id="demoPlain">Waiting for a message.</p></div>
+</div>
+<details class="log" id="demoLog"><summary>What happened, step by step</summary><ol class="steps" id="demoSteps" aria-live="polite"><li>Nothing has run yet.</li></ol></details>
+</div></div>
+</div></div></header>
 
 <main id="main">
-<section class="first"><div class="wrap cols">
-<div><h2>Check the encryption yourself.</h2>
-<p>This runs the real thing: it creates two temporary accounts on this server, encrypts your message in your browser, and shows you exactly what the server stored.</p>
-<p class="live-note">The demo uses this live service and the same code as the app. Both accounts are deleted when it finishes.</p></div>
-<div class="demo">
-<h3>Send a message the server cannot read</h3>
-<form id="demoForm"><label class="sr" for="demoText">Message</label><input id="demoText" maxlength="140" value="Meet at the lighthouse at nine." autocomplete="off"><button class="btn" type="submit">Encrypt and send</button></form>
-<ol class="steps" id="demoSteps" aria-live="polite"></ol>
-<div class="cipher" id="demoOut" hidden>
-<div><h3>What the server stored</h3><pre id="demoCipher"></pre><p class="live-note" id="demoServerRow"></p></div>
-<div class="read"><h3>What the other account reads</h3><pre id="demoPlain"></pre></div>
-</div></div></div></section>
-
-<section><div class="wrap cols">
-<div><h2>What works today.</h2><p>Filled dots have been run and tested. Hollow dots are not built yet.</p><p><a href="%BASE%/roadmap">Public roadmap</a> and <a href="%BASE%/changelog">changelog</a></p></div>
-<div>
-<ul class="score">
-<li><span class="dot"></span><span>Real-time text chat in communities and channels<small>Replies, reactions, edits, images, threads, forums, polls, stickers, custom emoji, unread counts, roles with private channels, bans, timeouts</small></span></li>
-<li><span class="dot"></span><span>End-to-end encryption by default<small>Communities, DMs, group chats and images. MLS (RFC 9420), unaudited library. The server still sees metadata.</small></span></li>
-<li><span class="dot"></span><span>Voice, camera, screen sharing and Stages<small>Peer-to-peer by default, up to 8 people. Optional server forwarding for Stages (tested with up to 25 synthetic participants on one machine). Encrypted in transit by WebRTC, not by our end-to-end layer, and an operator who turns forwarding on can access call media. Soundboard and calls in DMs.</small></span></li>
-<li><span class="dot"></span><span>Accounts you control<small>Authenticator-app 2FA, recovery code, session list, full data export, real account deletion</small></span></li>
-<li><span class="dot"></span><span>Moderation<small>Reports, audit log, platform admin, blocking</small></span></li>
-<li><span class="dot"></span><span>Community tools<small>Scheduled events, rules to accept, auto-moderation, bots, slash commands and webhooks. The last three only work in communities that choose not to encrypt, because the server must read messages.</small></span></li>
-<li><span class="dot"></span><span>Search that respects encryption<small>Encrypted history is searched on your device, with an optional local index. Nothing is sent to the server.</small></span></li>
-<li><span class="dot hollow"></span><span>Signed desktop and mobile releases<small>Desktop, Android and iOS shells exist in the source and build in CI, but have not been run on real devices and are not distributed.</small></span></li>
-<li><span class="dot hollow"></span><span>Push notifications on real devices<small>Built and tested against a stand-in push service, not on a phone.</small></span></li>
-<li><span class="dot hollow"></span><span>End-to-end encrypted calls</span></li>
-<li><span class="dot hollow"></span><span>Independent security audit</span></li>
-</ul></div></div></section>
-
-<section><div class="wrap">
-<h2>Why leave Discord for this.</h2>
-<div class="cols mt">
-<div><h3>Your messages are yours</h3><p>Text in Converune communities is encrypted before it leaves your device. Discord encrypts voice and video calls end to end but says text is not. The demo above is the proof, not a promise.</p></div>
-<div><h3>You can leave and take everything</h3><p>Export your data, export a community's structure, delete your account for real, or run the whole server yourself under the AGPL. Nothing sits behind a subscription.</p></div>
-</div>
-<p class="mt2"><a class="btn ghost" href="%BASE%/compare">Read the full comparison, including where Discord wins</a></p>
+<section class="showcase"><div class="wrap">
+<figure class="frame"><picture><source media="(max-width: 700px)" srcset="%BASE%/assets/img/mobile.png"><img src="%BASE%/assets/img/desktop.png" width="1200" height="760" alt="Converune in the browser: an encrypted community with channels, a conversation with replies and reactions, and the member list"></picture>
+<figcaption>A real screenshot of the app. The conversation was encrypted by real clients and decrypted by the browser that took the picture.</figcaption></figure>
 </div></section>
 
-<section><div class="wrap cols">
-<div><h2>Run it yourself.</h2><p>One Node process and one SQLite file. No Redis, no Postgres. One runtime dependency.</p><p><a href="%BASE%/docs#self-host">Self-hosting guide</a></p></div>
-<div><pre><code>git clone https://github.com/willmakesrandomshit/converune
+<section><div class="wrap">
+<h2 class="wide">Everything a community runs on, without handing over the conversation.</h2>
+<div class="verbs">
+<div><h3>Talk</h3><p>Text channels, threads and forums. Replies, reactions, polls, stickers and custom emoji. Direct messages and group chats. Voice, camera and screen sharing, Stages for talks, a soundboard and calls straight from a DM.</p></div>
+<div><h3>Organise</h3><p>Categories you can drag into order. Roles with colours and permissions, private channels, scheduled events, rules new members accept, auto-moderation, an audit log, and bots with slash commands for communities that choose not to encrypt.</p></div>
+<div><h3>Keep it yours</h3><p>Encrypted by default in communities, DMs and groups, including images. Search runs on your device. Export everything, delete your account for real, turn on two-factor sign-in, or move your community to a server you run.</p></div>
+</div>
+</div></section>
+
+<section><div class="wrap two">
+<div><h2>Where it stands today.</h2><p class="sub">Filled dots are built and tested. Hollow dots are not there yet. Nothing here is a promise.</p><p class="sub">Follow along on the <a href="%BASE%/roadmap">roadmap</a> and the <a href="%BASE%/changelog">changelog</a>.</p></div>
+<div class="ledger">
+<ul class="score">
+<li><span class="dot"></span><span>End-to-end encrypted text and images<small>MLS (RFC 9420), unaudited library. The server still sees who talks to whom and when.</small></span></li>
+<li><span class="dot"></span><span>Channels, threads, forums, polls, stickers and custom emoji</span></li>
+<li><span class="dot"></span><span>Roles, private channels, events, rules and moderation</span></li>
+<li><span class="dot"></span><span>Voice, video, screen sharing and Stages<small>Peer to peer for up to 8 people. Encrypted in transit by WebRTC, not by the end-to-end layer.</small></span></li>
+<li><span class="dot"></span><span>Search inside encrypted chats, on your device</span></li>
+<li><span class="dot"></span><span>Data export, real deletion and two-factor sign-in</span></li>
+<li><span class="dot hollow"></span><span>End-to-end encrypted calls</span></li>
+<li><span class="dot hollow"></span><span>Signed desktop and phone apps<small>Shells build in CI; not run on real devices or distributed.</small></span></li>
+<li><span class="dot hollow"></span><span>Push notifications tested on real phones</span></li>
+<li><span class="dot hollow"></span><span>Independent security audit</span></li>
+</ul></div>
+</div></section>
+
+<section><div class="wrap">
+<h2 class="wide">An honest comparison with Discord.</h2>
+<div class="versus">
+<div><h3>Where Converune is ahead</h3><ul>
+<li>Text is end-to-end encrypted by default. Discord's text is not.</li>
+<li>All of the source is public under the AGPL.</li>
+<li>You can run your own server from one Node process.</li>
+<li>Self-serve export and deletion, no ads, no ID or face checks.</li></ul></div>
+<div><h3>Where Discord is ahead</h3><ul>
+<li>Voice and video are end-to-end encrypted and scale to huge audiences.</li>
+<li>Polished apps on every platform, with push notifications.</li>
+<li>A large bot ecosystem and global infrastructure.</li>
+<li>Your friends are probably already there.</li></ul></div>
+</div>
+<p class="mt2"><a class="btn ghost" href="%BASE%/compare">Read the full comparison</a></p>
+</div></section>
+
+<section><div class="wrap two">
+<div><h2>Run it yourself.</h2><p class="sub">One Node process and one SQLite file by default. The hosted alpha runs this exact code.</p><p class="sub"><a href="%BASE%/docs#self-host">Self-hosting guide</a></p></div>
+<div><pre class="term"><code>git clone https://github.com/willmakesrandomshit/converune
 cd converune &amp;&amp; npm ci --omit=dev
 PORT=8080 DATA_DIR=./data node src/main.ts</code></pre>
-<p class="live-note">Needs Node 24 or newer. A Docker image and Compose file are in the repository. The hosted alpha runs this exact code.</p></div></div></section>
+<p class="live-note">Needs Node 24 or newer. A Docker image and Compose file are in the repository.</p></div>
+</div></section>
+
+<section class="closer"><div class="wrap">
+<svg class="closer-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 10 32 33M52 18 32 33M32 33V56"/><circle cx="32" cy="33" r="7.5"/></svg>
+<h2>Bring your people.</h2>
+<p class="sub">Start a community, then invite friends with a code.</p>
+<div class="cta center"><a class="btn" href="%BASE%/app">Open Converune</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/converune">Read the source</a></div>
+</div></section>
 </main>
 %FOOT%
 <script type="module" src="%BASE%/assets/demo.js"></script>
