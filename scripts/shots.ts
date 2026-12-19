@@ -46,5 +46,12 @@ await shot('desktop', 'dark', 1200, 760);
 await shot('desktop-light', 'light', 1200, 760);
 await shot('settings', 'dark', 1200, 760, async (pg) => { await pg.click('#settings'); await pg.waitForSelector('dialog[open] h2'); });
 await p.keyboard.press('Escape');
+await shot('menu', 'dark', 1200, 760, async (pg) => { const li = pg.locator('#msgs li', { hasText: 'Doors at 7' }).first(); const b = await li.boundingBox(); await pg.mouse.click(b!.x + 300, b!.y + 20, { button: 'right' }); await pg.waitForSelector('dialog[open].asMenu'); });
+await p.keyboard.press('Escape');
 await shot('mobile', 'dark', 390, 760, async (pg) => { await pg.reload(); await pg.waitForSelector('#conn.on'); await pg.waitForSelector('#msgs li'); });
+if (process.env.EXTRA) {
+  await shot('mobile-menu', 'dark', 390, 760, async (pg) => { await pg.locator('#msgs li', { hasText: 'Doors at 7' }).first().locator('.more').click({ force: true }); await pg.waitForSelector('dialog[open].asMenu'); });
+  await p.keyboard.press('Escape');
+  await shot('mobile-settings', 'dark', 390, 760, async (pg) => { await pg.evaluate(() => (document.querySelector('#settings') as HTMLElement).click()); await pg.waitForSelector('dialog[open] .setnav'); });
+}
 await browser.close(); await app.close(); console.log('screenshots written to', out);

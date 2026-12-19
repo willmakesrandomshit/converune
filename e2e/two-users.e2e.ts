@@ -257,6 +257,8 @@ try {
   console.log('desktop global push-to-talk event drives the mic');
   // device picker: switch microphone mid-call; audio must keep flowing to bob afterwards
   await A.click('#settings'); await A.waitForSelector('select[aria-label="Microphone"]');
+  // devices are listed asynchronously after the dialog opens
+  await A.waitForFunction(() => (document.querySelector('dialog[open] select[aria-label="Microphone"]') as HTMLSelectElement | null)?.options.length! >= 2, null, { timeout: 10000 }).catch(() => {});
   await A.selectOption('select[aria-label="Input mode"]', 'vad');
   const mics = await A.$$eval('select[aria-label="Microphone"] option', (o) => o.map((x) => [(x as HTMLOptionElement).value, x.textContent]));
   console.log('microphones offered:', JSON.stringify(mics));

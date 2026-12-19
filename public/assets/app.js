@@ -29,6 +29,14 @@ function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); a
 applyPrefs();
 // ---------- icons (inline SVG, drawn for this project; no icon font or third-party files) ----------
 const ICONS = {
+  reply: 'M10 9V5l-7 7 7 7v-4c5 0 8.5 1.5 11 5-1-5-4-10-11-11z', thread: 'M4 5h16v10H9l-5 4z M8 9h8M8 12h5',
+  forward: 'M14 9V5l7 7-7 7v-4c-5 0-8.5 1.5-11 5 1-5 4-10 11-11z', share: 'M12 3v12M7 8l5-5 5 5M5 13v6h14v-6',
+  link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1', bookmark: 'M6 3h12v18l-6-4-6 4z',
+  copy: 'M9 9h11v11H9zM5 15H4V4h11v1', edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
+  flag: 'M5 21V4M5 4h12l-2 4 2 4H5', smile: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01',
+  up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', folder: 'M3 6h6l2 2h10v11H3z',
+  bellOff: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-7-3.8M6.6 8.6A4.5 4.5 0 0 0 7.5 11v4L6 17M10 20a2 2 0 0 0 4 0M3 3l18 18', bell: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0',
+  check: 'M5 12l5 5 9-10', chat: 'M4 5h16v11H9l-5 4z', door: 'M14 4h5v16h-5M10 8l4 4-4 4M14 12H3',
   verified: 'M12 2l2.4 2 3.1-.3 1 3 2.7 1.7-1 3 1 3-2.7 1.7-1 3-3.1-.3L12 22l-2.4-2-3.1.3-1-3L2.8 15.6l1-3-1-3 2.7-1.7 1-3 3.1.3z M8.5 12.2l2.4 2.4 4.6-5',
   og: 'M4 4h8l8 8-8 8-8-8z M8.5 8.5h.01',
   pin: 'M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7',
@@ -102,6 +110,38 @@ const closeDlg = () => $('#dlg').close();
 const section = (title) => el('h3', { textContent: title });
 const item = (left, ...acts) => el('div', { className: 'item' }, left, el('span', { className: 'acts' }, ...acts));
 const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', textContent: text, className: cls, onclick });
+
+// ---------- menus ----------
+// Reshapes a box of buttons into a compact menu: each .row becomes a group, buttons get an icon picked from their label,
+// destructive buttons collect in a last group. On wide screens it opens next to the pointer; on phones it is a bottom sheet.
+let lastPointer = { x: 0, y: 0, t: 0 };
+document.addEventListener('pointerdown', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
+document.addEventListener('contextmenu', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
+const MENU_ICONS = [[/^reply/i, 'reply'], [/thread/i, 'thread'], [/^forward/i, 'forward'], [/share/i, 'share'], [/link/i, 'link'], [/save|unsave/i, 'bookmark'],
+  [/^copy/i, 'copy'], [/^edit|rename/i, 'edit'], [/pin/i, 'pin'], [/delete|remove|ban|kick/i, 'trash'], [/report/i, 'flag'], [/emoji|react/i, 'smile'],
+  [/move up/i, 'up'], [/move down/i, 'down'], [/folder/i, 'folder'], [/unmute/i, 'bell'], [/mute/i, 'bellOff'], [/read/i, 'check'], [/open/i, 'chat'],
+  [/leave/i, 'door'], [/settings|manage/i, 'gear'], [/invite/i, 'users'], [/profile/i, 'users'], [/call/i, 'phone']];
+function menu(title, box) {
+  const groups = [], danger = [];
+  const take = (b) => { if (b.classList.contains('danger')) danger.push(b); else return b; };
+  const rows = box.matches('.row') ? [box] : [...box.querySelectorAll(':scope > .row')];
+  const extras = [...box.children].filter((c) => !rows.includes(c));
+  for (const r of rows) { const g = [...r.querySelectorAll(':scope > button')].map(take).filter(Boolean); if (g.length) groups.push(g); }
+  const out = el('div', { className: 'menu', role: 'menu' }, ...extras);
+  for (const g of [...groups, danger].filter((g) => g.length)) out.append(el('div', { className: 'mgroup', role: 'group' }, ...g.map((b) => {
+    const label = b.textContent.trim(); b.classList.remove('ghost'); b.classList.add('mi'); b.setAttribute('role', 'menuitem');
+    const ic = MENU_ICONS.find(([re]) => re.test(label))?.[1]; if (ic && ICONS[ic]) b.prepend(icon(ic));
+    return b;
+  })));
+  const d = $('#dlg'); d.classList.add('asMenu');
+  const recent = Date.now() - lastPointer.t < 1500 && innerWidth > 700;
+  d.classList.toggle('at', recent);
+  if (recent) { d.style.setProperty('--mx', Math.min(lastPointer.x, innerWidth - 276) + 'px'); d.style.setProperty('--my', Math.max(8, Math.min(lastPointer.y, innerHeight - 420)) + 'px'); }
+  const outside = (e) => { if (e.target === d) d.close(); };
+  d.addEventListener('click', outside);
+  d.addEventListener('close', () => { d.classList.remove('asMenu', 'at'); d.removeEventListener('click', outside); }, { once: true });
+  return ask(title, [], { content: out, onOpen: () => { if (innerWidth > 700) out.querySelector('button')?.focus(); else document.activeElement?.blur(); } });
+}
 
 // ---------- safe Markdown (DOM only) ----------
 const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)|(\|\|[^|\n]+\|\|)|(__[^_\n]+__)|(#[\w-]+)|(<t:\d{1,11}(?::[tTdDfFR])?>)|(<@&[\w-]{1,40}>)/g;
@@ -578,7 +618,7 @@ function communityMenu(c) {
       try { for (const ch of c.channels.filter(ch => ch.unread)) await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); }
       catch(e) { toast(e.message); }
     }));
-  ask(c.name,[],{content:box});
+  menu(c.name,box);
 }
 function drawNav() {
   const nav = $('#communities'); nav.replaceChildren();
@@ -1366,11 +1406,11 @@ function channelMenu(ch) {
     prefs.muted = prefs.muted.includes(ch.id) ? prefs.muted.filter(x => x !== ch.id) : [...prefs.muted,ch.id];
     savePrefs(); drawSidebar(); drawNav(); updateTitle(); closeDlg();
   };
-  ask('# '+ch.name, [], { content: el('div',{className:'row'},
+  menu('# '+ch.name, el('div',{className:'row'},
     btn('Open chat', () => { closeDlg(); open(ch); }),
     btn('Copy channel link', () => { closeDlg(); copyLink(ch.id); }),
     btn(prefs.muted.includes(ch.id) ? 'Unmute' : 'Mute', toggle),
-    btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })) });
+    btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })));
 }
 setIcon($('#inbox'),'mail','Inbox');
 async function importTranscript() {
@@ -1456,7 +1496,7 @@ async function messageActions(m) {
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
-  await ask('Message', [], { content: box });
+  await menu('Message', box);
 }
 async function forwardTo(t, m) {
   if (S.chan?.e2ee && !t.encrypted && !await ask('Forward outside encryption?', [], {
@@ -2105,13 +2145,30 @@ $('#settings').onclick = async () => {
         btn('Suspend / unsuspend user', async () => { closeDlg(); const v = await ask('Suspend or unsuspend', [{ name: 'u', label: 'Username', max: 32 }, { name: 'act', label: 'Action', type: 'select', options: [['suspend', 'Suspend (signs them out everywhere)'], ['unsuspend', 'Unsuspend']] }], { ok: 'Apply' }); if (v) api('POST', `/admin/users/${encodeURIComponent(v.u)}/suspend`, { suspended: v.act === 'suspend' }).then(() => toast('Done'), (e) => toast(e.message)); }))] : []),
       section('About'),
       el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Direct messages and encrypted communities use end-to-end encryption (unaudited library). Open communities are server-readable.'),
-      section('Accounts'),
+      section('Switch accounts'),
       ...savedAccounts().filter((a) => a.id !== S.me.id).map((a) => item(el('span', { textContent: a.username }), btn('Switch', () => switchAccount(a)))),
       el('p', { className: 'fine', textContent: savedAccounts().length >= MAX_ACCOUNTS ? `Up to ${MAX_ACCOUNTS} accounts can stay signed in on this device.` : 'Accounts you add stay signed in on this device so you can switch without your password. Signing out removes only the current one.' }),
       el('div', { className: 'row' }, savedAccounts().length < MAX_ACCOUNTS ? btn('Add another account', addAccount) : null, btn('Sign out', () => { api('POST', '/logout').finally(signedOut); }, '')));
+    settingsLayout(box);
   }
+  const d = $('#dlg'); d.classList.add('settingsDlg');
+  d.addEventListener('close', () => d.classList.remove('settingsDlg'), { once: true });
+  box.append(el('p', { className: 'fine', textContent: 'Loading settings…' }));
   await ask('Settings', [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
 };
+// Two-pane settings: a section list that jumps to and tracks the section in view; every control stays in one scrolling pane.
+function settingsLayout(box) {
+  const pane = el('div', { className: 'setpane' }), panels = []; let panel = null;
+  for (const node of [...box.childNodes]) {
+    if (node.nodeType === 1 && node.tagName === 'H3') { panel = el('section', { className: 'setpanel' }); panels.push([node.textContent.replace(/ · .*/, ''), panel]); pane.append(panel); }
+    (panel ?? pane).append(node);
+  }
+  const links = panels.map(([t, p]) => el('button', { type: 'button', className: 'navitem', textContent: t, onclick: () => { pane.scrollTo({ top: p.offsetTop - pane.offsetTop - 4, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } }));
+  const mark = () => { const top = pane.scrollTop + 40; let cur = 0; panels.forEach(([, p], i) => { if (p.offsetTop - pane.offsetTop <= top) cur = i; }); links.forEach((l, i) => { const was = l.getAttribute('aria-current') === 'true'; l.setAttribute('aria-current', String(i === cur)); if (i === cur && !was && innerWidth <= 700) l.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); };
+  pane.addEventListener('scroll', mark, { passive: true });
+  box.replaceChildren(el('nav', { className: 'setnav', 'aria-label': 'Settings sections' }, ...links), pane);
+  box.classList.add('settings'); mark();
+}
 
 // ---------- notifications ----------
 const channelOwners = new Map();
