@@ -1,6 +1,13 @@
 # Engineering ledger
 
-Last updated 2026-12-18. Rule: nothing is listed as working unless it was run and observed. Evidence is named.
+## Current roadmap checks
+
+- [CI on e7609b7](https://github.com/willmakesrandomshit/converune/actions/runs/50439401198) passed server tests, type checking, dependency audit, Docker build, browser suites, Android debug and unsigned iOS simulator builds. Device behavior and production deployment remain unverified.
+- `e2e/forward.e2e.ts` verified forwarded audio, camera frames and speaker removal. The optional local Stage test exercised 2, 8 and 25 participants with synthetic streams. This was a local fan-out test.
+- `e2e/workspace.e2e.ts` checks paging, drafts, mobile navigation, synthetic touch replies and safe text import. `e2e/two-users.e2e.ts` exercises encrypted search reuse.
+- `node scripts/bench-history.ts` ran 1,500 real MLS DM sends in a local test server. One Windows run measured 887 ms for first recipient processing, 4 ms for a cached view and 2 ms for the newest 1,050 cached entries. This uses a memory store and excludes rendering, IndexedDB and network latency. During live chat the client trims above 1,200 rows to 1,050 at the latest position. Paging and search can exceed this.
+
+The following entries are historical snapshots. Their feature limits and test totals describe earlier builds.
 
 ## Verified (evidence)
 | Area | Evidence |

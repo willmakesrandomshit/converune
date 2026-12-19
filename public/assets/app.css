@@ -323,3 +323,12 @@ textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--p
 #forum .fhead select{width:auto;max-width:100%;margin:0}
 #forum .posts button{flex-wrap:wrap;gap:6px}
 .poll small{display:block}
+
+#phoneNav{display:none}
+#msgs li[data-id]{touch-action:pan-y pinch-zoom}
+#msgs li:focus-within .fastActions{opacity:1;display:flex}
+@media(max-width:700px) and (min-height:510px){
+  #phoneNav{display:flex;flex:none;border-top:1px solid var(--line);background:var(--panel);padding-bottom:env(safe-area-inset-bottom)}
+  #phoneNav button{flex:1;min-height:44px;padding:4px 0;font-size:.85rem}
+}
+.transcriptText{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}

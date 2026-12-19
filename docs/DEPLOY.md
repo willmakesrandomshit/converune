@@ -11,3 +11,13 @@ No secrets are stored in the repository or in these notes.
 - Platform admin: `cd ~/.wilbot_state/converune/app && DATA_DIR=~/.wilbot_state/converune/data node src/cli.ts make-admin <username>`.
 - Close sign-ups: add `<key>REGISTRATION</key><string>closed</string>` to the plist env and re-bootstrap.
 - Smoke test: `node e2e/live-smoke.ts` (creates and deletes two throwaway accounts).
+
+## Optional media forwarding
+
+The default remains peer-to-peer WebRTC with up to eight people per call. On a test machine, install optional dependencies with `npm ci`, then run `SFU_IP=127.0.0.1 SFU_PORT=44444 npm start`. Without the optional mediasoup worker, leave `SFU_IP` unset.
+
+For remote clients choose the local bind address and set `SFU_ANNOUNCED_ADDRESS` to the externally reachable address. Forward the same `SFU_PORT` over UDP and TCP through the firewall and container mapping. A web reverse proxy or tunnel alone does not expose these media ports. Use HTTPS for the app. Verify calls from outside your network. `SFU_STAGE_CAP` defaults to 8 and is clamped to 8–25 for Stages. Ordinary calls retain their limit.
+
+**Privacy** — The worker terminates WebRTC encryption. The operator can access forwarded audio, camera and screen streams, including calls in encrypted DMs. Notify members before enabling this. The client requests consent and labels forwarded calls. Mesh Stage permissions depend on client cooperation. Forwarded Stages enforce speaker permissions at the server. TURN and the SFU are separate settings.
+
+Run `npm run build:media` after changing the browser transport. Run `STAGE_LOAD=1 node e2e/forward.e2e.ts` with Chromium installed for a local fan-out check. This measures loopback delivery with synthetic sources, without real NATs or mobile devices.

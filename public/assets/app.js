@@ -182,9 +182,25 @@ $('#forgot').onclick = async () => {
 
 // ---------- end-to-end encrypted DMs (MLS; see docs/adr/0003-e2ee.md) ----------
 function idbStore(name) {
-  const open = new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+  const open = new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); }; r.onerror = () => rej(r.error); });
   const tx = async (mode, fn) => { const db = await open; return new Promise((res, rej) => { const t = db.transaction('kv', mode); const out = fn(t.objectStore('kv')); t.oncomplete = () => res(out.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
   return { clear: () => tx('readwrite',st => st.clear()), get: (k) => tx('readonly', (st) => st.get(k)), set: (k, v) => tx('readwrite', (st) => st.put(v, k)), del: (k) => tx('readwrite', (st) => st.delete(k)) };
+}
+async function eraseLocalData() {
+  closeDlg();
+  if (!await ask('Erase encrypted data', [], {needsOk:true, ok:'Erase',
+    content:el('p',{textContent:'Remove the local search index, keys and decrypted messages? You will lose access to existing encrypted history on this device. Close other Converune tabs first.'})})) return;
+  remember('search','enabled',null);
+  try {
+    await localIndex?.clear();
+    await Promise.all(['concord-e2ee-'+S.me.id,'converune-index:'+BASE+':'+S.me.id].map(name => new Promise((resolve,reject) => {
+      const deletion = indexedDB.deleteDatabase(name);
+      deletion.onsuccess = () => resolve();
+      deletion.onerror = () => reject(deletion.error);
+      deletion.onblocked = () => toast('Close other Converune tabs to finish erasing data');
+    })));
+    location.reload();
+  } catch { toast('Could not finish erasing local data. Reload and try again.'); }
 }
 async function initE2ee() {
   try {
@@ -603,9 +619,9 @@ async function pick(id, target) {
 async function quickSwitch(opts = {}) {
   if ($('#dlg').open || !S.me) return;
   const targets = [
-    ...S.communities.flatMap((c) => c.channels.filter((ch) => ch.kind !== 'voice').map((ch) => ({ label: `# ${ch.name}`, sub: c.name, go: () => { if (S.cur?.id !== c.id || S.mode !== 'community') { pick(c.id).then(() => open(ch)); } else open(ch); } }))),
-    ...S.communities.map((c) => ({ label: c.name, sub: 'Community', go: () => pick(c.id) })),
-    ...S.dms.map((d) => ({ label: (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), sub: 'Direct message', go: () => openDm(d) }))];
+    ...S.communities.flatMap((c) => c.channels.filter((ch) => ch.kind !== 'voice' && (!opts.onPick || (ch.kind !== 'forum' && ch.canSend !== false))).map((ch) => ({ id:ch.id, encrypted:c.e2ee, label: `# ${ch.name}`, sub: c.name, go: () => S.cur?.id !== c.id || S.mode !== 'community' ? pick(c.id,ch.id) : open(ch) }))),
+    ...(opts.onPick ? [] : S.communities).map((c) => ({ label: c.name, sub: 'Community', go: () => pick(c.id) })),
+    ...S.dms.map((d) => ({ id:d.channelId, encrypted:d.e2ee, label: (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), sub: 'Direct message', go: () => openDm(d) }))];
   const list = el('div', { className: 'qs' }); let sel = 0, shown = [];
   const input = el('input', { type: 'search', placeholder: 'Jump to a channel, community or person', 'aria-label': 'Jump to', maxlength: 60, autocomplete: 'off' });
   const draw = () => {
@@ -630,7 +646,7 @@ function showShortcuts() {
 function openDm(d) { if (!d) return messageRequests(); S.cur = null; S.mode = 'dm'; S.emoji = new Map(); drawNav(); return open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
 function clearChat(t) {
   threadTools(null); switchDraft(null); $('#present').hidden = true; $('#forum').hidden = true; $('#msgs').hidden = false;
-  S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); render(); $('#older').hidden = true; $('#composer').hidden = true;
+  S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); S.raw.clear(); render(); $('#older').hidden = true; $('#composer').hidden = true;
   if (S.mode === 'community' && !S.communities.length || S.mode === 'dm' && !S.dms.length) {
     const dm = S.mode === 'dm';
     $('#msgs').append(el('li', { className: 'welcome' },
@@ -687,6 +703,19 @@ async function open(ch, title, dmId) {
   } catch (e) { if (!e.status) toast('Offline: showing cached messages'); else toast(e.message); }
   $('#older').hidden = !S.hasOlder;
 }
+// Keep the most recent contiguous range. A manual scroll or an encrypted search
+// may temporarily extend it. Never evict the newer edits/reactions of an older page.
+function trimLiveHistory() {
+  const source = S.chan?.e2ee ? S.raw : S.msgs;
+  if (source.size <= 1200 || historical || loadingOlder || timelineStart !== null || !atPresent()) return;
+  const rows = [...source.values()].sort((a,b) => b.seq-a.seq);
+  for (const row of rows.slice(1050)) {
+    source.delete(row.id);
+    S.msgs.delete(row.id);
+  }
+  S.minSeq = rows[1049].seq;
+  S.hasOlder = true;
+}
 function ingest(m) {
   if (m.channelId !== S.chan?.id) return;
   if (S.chan.e2ee) { const o = S.raw.get(m.id); if (!o || m.rev >= o.rev) S.raw.set(m.id, m); S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq); scheduleRebuild(); return; }
@@ -695,6 +724,18 @@ function ingest(m) {
   S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq);
 }
 const imgCache = new Map();
+function pruneMedia() {
+  // Release detached media as the timeline moves. Keep active downloads and players usable.
+  if (imgCache.size >= 100) {
+    const visible = new Set([...timeline.children].flatMap(row => row.message?.attachments?.map(a => a.id) ?? []));
+    for (const [key,promise] of imgCache) {
+      if (visible.has(key)) continue;
+      imgCache.delete(key);
+      promise.then(url => URL.revokeObjectURL(url), () => {});
+      if (imgCache.size < 80) break;
+    }
+  }
+}
 function imageUrl(id, key, type) {
   if (!imgCache.has(id)) {
     const fetched = api('GET', `/files/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing'))));
@@ -731,7 +772,7 @@ function msgEl(m, cont) {
   const col = el('div', { className: 'col' });
   col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
-  const body = el('div', { className: 'body' });
+  const body = el('div', { className: 'body', dir:'auto' });
   { const poll = parsePoll(m.content), stk = stickerOf(m.content);
     if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
   if (m.components?.length) col.append(componentsEl(m));
@@ -758,9 +799,24 @@ function msgEl(m, cont) {
   const actions = el('div', { className:'fastActions' },
     btn('☺', () => openEmojiPicker(e => react(m,e,true), 'React with…')),
     btn('↩', () => setReply(m)));
-  actions.children[0].title = 'React'; actions.children[1].title = 'Reply';
+  for (const [i,name] of ['React','Reply'].entries()) {
+    actions.children[i].title = name;
+    actions.children[i].setAttribute('aria-label',name);
+  }
   li.append(actions);
-  li.oncontextmenu = e => { if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
+  let swipe;
+  li.onpointerdown = e => {
+    swipe = e.isPrimary && e.pointerType === 'touch' && !e.target.closest('a,button,img,input,video,audio,[role=button]')
+      ? {x:e.clientX,y:e.clientY,id:e.pointerId} : null;
+  };
+  li.onpointercancel = () => { swipe = null; };
+  li.onpointerup = e => {
+    const start = swipe;
+    swipe = null;
+    if (start?.id !== e.pointerId || $('#text').disabled || window.getSelection().toString()) return;
+    if (e.clientX-start.x >= 60 && Math.abs(e.clientY-start.y) < 32) setReply(m);
+  };
+  li.oncontextmenu = e => { swipe = null; if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
   for (const image of li.querySelectorAll('.atts img')) {
     image.tabIndex = 0; image.setAttribute('role','button');
     image.onclick = () => ask(image.alt || 'Image', [], { content: el('img',{src:image.src, alt:image.alt,className:'viewer'}) });
@@ -811,6 +867,7 @@ function render() {
   const keep = new Set(rows);
   for (const node of [...timeline.children]) if (!keep.has(node)) node.remove();
   rows.forEach((row,i) => { if (timeline.children[i] !== row) timeline.insertBefore(row, timeline.children[i] ?? null); });
+  pruneMedia();
   if (stick) timeline.scrollTop = timeline.scrollHeight;
   $('#present').hidden = !S.chan || atPresent();
   $('#older').hidden = !(start || S.hasOlder);
@@ -850,7 +907,7 @@ $('#older').onclick = async () => {
 $('#present').onclick = () => {
   const ch = S.chan;
   if (historical && ch) return open(ch, $('#chtitle').textContent, ch.dmId);
-  timelineStart = null; render(); timeline.scrollTop = timeline.scrollHeight; markRead();
+  timelineStart = null; timeline.scrollTop = timeline.scrollHeight; trimLiveHistory(); render(); timeline.scrollTop = timeline.scrollHeight; markRead();
 };
 timeline.onscroll = () => {
   if (!S.chan || loadingOlder || timeline.hidden) return;
@@ -1171,12 +1228,55 @@ function channelMenu(ch) {
     btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })) });
 }
 setIcon($('#inbox'),'mail','Inbox');
+async function importTranscript() {
+  closeDlg();
+  const file = el('input',{type:'file',accept:'.json,application/json','aria-label':'Discord messages.json'});
+  const query = el('input',{type:'search',placeholder:'Filter imported text',maxLength:100,disabled:true,'aria-label':'Filter imported text'});
+  const status = el('p',{role:'status'}), results = el('div',{}), more = btn('Show more',() => draw(limit+25));
+  let rows = [], limit = 25;
+  more.hidden = true;
+  function draw(n=25) {
+    limit = n;
+    const matches = rows.filter(row => row.text.toLowerCase().includes(query.value.trim().toLowerCase()));
+    status.textContent = `${matches.length} matching messages of ${rows.length}.`;
+    results.replaceChildren(...matches.slice(0,n).map(row => el('article',{},
+      el('small',{textContent:row.date}),el('p',{textContent:row.text,dir:'auto',className:'transcriptText'}),
+      btn('Copy text', async () => {
+        try { await navigator.clipboard.writeText(row.text); toast('Copied'); }
+        catch { toast('Clipboard unavailable'); }
+      }))));
+    more.hidden = matches.length <= n;
+  }
+  query.oninput = () => draw();
+  file.onchange = async () => {
+    const selected = file.files[0];
+    rows = []; query.value = ''; query.disabled = true; results.replaceChildren(); more.hidden = true;
+    if (!selected || selected.size > 8*1024*1024) { status.textContent = 'Choose a JSON transcript up to 8 MB.'; return; }
+    try {
+      const data = JSON.parse(await selected.text());
+      if (!file.isConnected || selected !== file.files[0]) return;
+      if (!Array.isArray(data) || data.length > 50000) throw Error();
+      rows = data.map(entry => {
+        const text = entry.Contents ?? entry.contents, date = entry.Timestamp ?? entry.timestamp;
+        if (typeof text !== 'string' || typeof date !== 'string' || date.length > 100) throw Error();
+        return {text,date};
+      }).filter(row => row.text.trim());
+      query.disabled = false; draw();
+    } catch { if (selected === file.files[0]) status.textContent = 'Choose a messages.json transcript with up to 50,000 entries.'; }
+  };
+  const box = el('div',{},
+    el('p',{textContent:'Choose one messages.json from your own unzipped Discord data package. Text stays in this dialog until you close it. Attachments are skipped. Nothing is posted.'}),
+    file,query,status,results,more);
+  await ask('Import a transcript',[],{content:box});
+  rows = []; file.value = ''; box.replaceChildren();
+}
 $('#inbox').onclick = () => {
   const channels = [...S.communities.flatMap(c => c.channels.map(ch => ({...ch, label:c.name+' / #'+ch.name}))), ...S.dms.map(d => ({...d,id:d.channelId,label:dmName(d)}))];
   const unread = channels.filter(c => c.unread);
   const prefix = `cv:${S.me.id}:saved:`;
   const saved = Object.keys(localStorage).filter(k => k.startsWith(prefix)).map(k => ({ id:k.slice(prefix.length), channel:channels.find(c => c.id === localStorage.getItem(k)) }));
   ask('Inbox',[],{ content:el('div',{},
+    btn('Import a transcript', importTranscript),
     section('Unread'), unread.length ? null : 'All caught up',
     ...unread.map(c => item(c.label, btn(c.unread+' unread', () => { closeDlg(); navigate(c.id); }))),
     section('Saved on this device'), saved.length ? null : 'Save a message from its actions menu.',
@@ -1192,6 +1292,11 @@ async function messageActions(m) {
       btn('Reply', () => { closeDlg(); setReply(m); }),
       !m.deleted && S.mode === 'community' && S.chan?.kind !== 'thread' ? btn(m.thread ? 'Open thread' : 'Start thread', () => { closeDlg(); m.thread ? openThread(m.thread.id) : startThread(m); }) : null,
       !m.deleted ? btn('Forward', () => { closeDlg(); quickSwitch({ title: 'Forward to…', onPick: (t) => forwardTo(t, m) }); }) : null,
+      navigator.share ? btn('Share link', async () => {
+        closeDlg();
+        try { await navigator.share({url:location.origin + location.pathname + '#/chat/' + S.chan.id + '/' + m.id}); }
+        catch (e) { if (e.name !== 'AbortError') toast('Sharing unavailable'); }
+      }) : null,
       btn('Copy message link', () => { closeDlg(); copyLink(S.chan.id, m.id); }),
       btn(recalled('saved',m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); remember('saved',m.id,recalled('saved',m.id) ? null : S.chan.id); toast(recalled('saved',m.id) ? 'Saved on this device' : 'Removed'); }),
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
@@ -1202,9 +1307,13 @@ async function messageActions(m) {
   await ask('Message', [], { content: box });
 }
 async function forwardTo(t, m) {
-  const before = S.chan?.id; t.go();
-  for (let i = 0; i < 40; i++) { await sleep(100); if (S.chan && S.chan.id !== before) break; if (t.label.startsWith('#') && S.chan?.name === t.label.slice(2)) break; }
-  await sleep(150);
+  if (S.chan?.e2ee && !t.encrypted && !await ask('Forward outside encryption?', [], {
+    needsOk:true, ok:'Continue', content:el('p',{textContent:'This destination is unencrypted. Its server can read the message if you send it.'})
+  })) return;
+  await t.go();
+  if (S.chan?.id !== t.id || $('#composer').hidden || $('#text').disabled) return;
+  if ($('#text').value && !await ask('Replace your draft?', [], {needsOk:true,ok:'Replace'})) return;
+  if (S.chan?.id !== t.id) return;
   const text = ('> ' + m.content.split('\n').join('\n> ') + `\n↪ forwarded from ${m.author}`).slice(0, 4000);
   $('#text').value = text; $('#text').focus(); toast('Forward ready: review it, then send');
 }
@@ -1436,6 +1545,9 @@ $('#searchForm').addEventListener('submit', async (ev) => {
   } else await page();
   if (channel === S.chan) await ask(`Results for “${q}”`, [], {content:box});
 });
+$('#phoneChannels').onclick = () => $('#menu').click();
+$('#phoneJump').onclick = () => quickSwitch();
+$('#phoneInbox').onclick = () => $('#inbox').click();
 $('#menu').onclick = () => { const o = $('#channels').classList.toggle('open'); $('#menu').setAttribute('aria-expanded', String(o)); };
 $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist button, .tools button')) { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); } });
 
@@ -1734,7 +1846,7 @@ $('#settings').onclick = async () => {
         btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
         user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
           : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
-      el('div', { className: 'row' }, btn('Erase encrypted data on this device', async () => { closeDlg(); const v = await ask('Erase encrypted data', [], { ok: 'Erase', content: el('p', { textContent: 'This removes the keys and decrypted messages stored in this browser. You will not be able to read your existing direct messages on this device again.' }) }); if (v) { indexedDB.deleteDatabase('concord-e2ee-' + S.me.id); toast('Erased. Reloading…'); setTimeout(() => location.reload(), 800); } }, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('converune-export.json', await r.text()); else toast('Export failed'); }),
+      el('div', { className: 'row' }, btn('Erase encrypted data on this device', eraseLocalData, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('converune-export.json', await r.text()); else toast('Export failed'); }),
         btn('Delete account', async () => { closeDlg(); const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) api('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
       section('Signed-in devices'),
       ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
@@ -1822,7 +1934,9 @@ function connect() {
       case 'message.create': case 'message.update': case 'message.delete':
         if (localIndex && e.type !== 'message.create') localIndex.forget(e.message.channelId).catch(() => {});
         if (e.type === 'message.create') stopTyping(e.message.channelId, e.message.authorId);
-        if (e.message.channelId === S.chan?.id && (!historical || S.msgs.has(e.message.id))) { ingest(e.message); render(); }
+        if (e.message.channelId === S.chan?.id && (!historical || S.msgs.has(e.message.id))) {
+          ingest(e.message); trimLiveHistory(); render();
+        }
         if (e.type === 'message.create') onIncoming(e.message);
         break;
       case 'channel.update': {

@@ -20,12 +20,12 @@ pages['compare'] = ("Converune compared with Discord", "An honest comparison: wh
 <div class="tablewrap"><table>
 <thead><tr><th>Area</th><th>Converune</th><th>Discord</th></tr></thead><tbody>
 <tr><th>Text messages</th><td class="y">End-to-end encrypted by default in communities, DMs and groups</td><td class="n">Not end-to-end encrypted. Discord has said it does not plan to change this for text.</td></tr>
-<tr><th>Voice calls</th><td class="p">Peer-to-peer mesh, up to 8 people. WebRTC transport encryption only; calls are not end-to-end encrypted by our own protocol.</td><td class="y">End-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
+<tr><th>Voice calls</th><td class="p">Default mesh supports eight participants. Optional server forwarding provides transport encryption and lets the operator access call media.</td><td class="y">End-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
 <tr><th>Voice controls</th><td class="p">Speaking indicators, mute, deafen, push-to-talk, microphone, speaker and camera pickers, echo, noise and gain toggles. Push-to-talk only works while the tab is focused; no per-person volume, soundboard or effects.</td><td class="y">All of these, plus global push-to-talk in the desktop app</td></tr>
-<tr><th>Video and screen sharing</th><td class="p">Camera and screen share work, peer to peer. Each stream is uploaded once per viewer, so it suits small groups; no relay for strict networks, no stream-quality choices, no "Go Live" audience or stage channels.</td><td class="y">Mature, scales to large audiences, end-to-end encrypted</td></tr>
-<tr><th>Server-side search</th><td class="p">Works in unencrypted communities only. Encrypted communities cannot be searched by the server, and an on-device index is not built.</td><td class="y">Full search</td></tr>
+<tr><th>Video and screen sharing</th><td class="p">Camera, screen share, Stages and optional TURN. Forwarded Stages allow up to 25 people, tested on loopback.</td><td class="y">Mature, scales to large audiences, end-to-end encrypted</td></tr>
+<tr><th>Server-side search</th><td class="p">Works in unencrypted communities only. Encrypted search runs on your device with an optional local index.</td><td class="y">Full search</td></tr>
 <tr><th>Bots and integrations</th><td class="p">Bot tokens and webhooks work in unencrypted communities. No bot library ecosystem yet.</td><td class="y">Large ecosystem</td></tr>
-<tr><th>Apps</th><td class="n">Browser only. Installable as a web app. No native desktop or mobile apps yet.</td><td class="y">Desktop, mobile, console</td></tr>
+<tr><th>Apps</th><td class="p">Installable web app and desktop, Android and iOS shells in source. No signed releases.</td><td class="y">Desktop, mobile, console</td></tr>
 <tr><th>Source code</th><td class="y">AGPL-3.0, all of it</td><td class="n">Closed source</td></tr>
 <tr><th>Self-hosting</th><td class="y">One Node process and one SQLite file</td><td class="n">Not possible</td></tr>
 <tr><th>Data export and deletion</th><td class="y">Self-serve export and real account deletion</td><td class="p">Data package on request</td></tr>
@@ -34,7 +34,7 @@ pages['compare'] = ("Converune compared with Discord", "An honest comparison: wh
 <tr><th>Community size</th><td class="n">Just starting</td><td class="y">Where your friends already are</td></tr>
 </tbody></table></div>
 <h2>The honest summary</h2>
-<p>If you need video, screen sharing, a huge bot ecosystem, mobile apps or your friends are already there, use Discord today. If you want private text, a codebase you can read and a server you can run, Converune is an alpha worth trying. We do not claim performance wins over Discord: no head-to-head benchmark has been run, and until one is, none is claimed. Our own load numbers are in the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/BENCHMARKS.md">benchmarks document</a> with their limits.</p>
+<p>If you need a large bot ecosystem, store-distributed mobile apps or your friends are already there, use Discord today. If you want private text, a codebase you can read and a server you can run, Converune is an alpha worth trying. We do not claim performance wins over Discord: no head-to-head benchmark has been run, and until one is, none is claimed. Our own load numbers are in the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/BENCHMARKS.md">benchmarks document</a> with their limits.</p>
 <p>Sources: <a href="https://discord.com/blog/every-voice-and-video-call-on-discord-is-now-end-to-end-encrypted">Discord on call encryption</a> · <a href="https://www.techrepublic.com/article/news-discord-dave-end-to-end-encryption/">TechRepublic on text chats</a></p>
 """)
 
@@ -49,7 +49,7 @@ pages['security'] = ("Privacy and security", "Exactly what Converune encrypts, w
 <h2>What the server can still see</h2>
 <ul><li>Who is in which community, DM or group, and when messages are sent and how large they are.</li>
 <li>Usernames, account creation time and, for voice, which accounts are connected.</li>
-<li>Voice, camera and screen sharing are peer-to-peer and encrypted in transit by WebRTC (DTLS-SRTP), but not end-to-end encrypted by an MLS-derived key. People in the call can see each other's network addresses, and the server sees who is in a channel and who is sharing.</li></ul>
+<li>WebRTC protects voice, camera and screen sharing in transit. Mesh calls can expose participant IP addresses to each other. On servers using optional media forwarding, the operator can access call media. The app asks before your first forwarded call.</li></ul>
 <h2>Known limits</h2>
 <ul><li><strong>Not audited.</strong> No independent security review of the MLS library or of Converune exists yet.</li>
 <li>New members read only messages sent after they join, and another member must be online to add them.</li>
@@ -105,14 +105,14 @@ pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordere
 <h1>Roadmap</h1>
 <p>One person is building this. Nothing here is a date. Items move when they are done and verified, and the <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/LEDGER.md">engineering ledger</a> records what has been tested.</p>
 <h2>Next</h2><ul>
-<li>TURN relay support so voice and video work behind strict networks</li><li>A media server (SFU) so video scales beyond a few people, with simulcast and quality choices</li><li>Voice and video end-to-end encryption with MLS-derived keys</li><li>Per-person volume, soundboard and voice effects; verifying the desktop app's global push-to-talk on real hardware</li>
-<li>Threads and forums</li><li>Stickers, animated emoji reactions and emoji in reactions</li>
+<li>Test relay-only calls behind strict networks and server-forwarded Stages across real networks</li>
+<li>Review call encryption independently and verify desktop push-to-talk on real hardware</li>
 <li>Adding devices and members to existing encrypted conversations; encrypted key backup</li>
 <li>Accessibility audit with real assistive technology</li>
 <li>Head-to-head benchmarks against other chat servers, published with method and limits</li></ul>
 <h2>Later</h2><ul>
-<li>Signed desktop installers for Windows, macOS and Linux, a mobile app, push notifications</li><li>On-device search for encrypted communities</li>
-<li>Importers that use only official, user-authorised exports (never account tokens or scraping)</li>
+<li>Signed desktop and mobile releases and physical-device push testing</li>
+<li>Expand the local Discord transcript importer to other authorised exports</li>
 <li>A WilBot integration as an optional bot, and tooling to help port Discord bots</li>
 <li>Optional Postgres backend; federation research; independent security audit</li></ul>
 <h2>Will not build</h2><ul><li>Ads, tracking, selling data, ID or face-scan age checks.</li></ul>

@@ -80,6 +80,28 @@ try {
   await page.waitForTimeout(300);
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('#send')!.getBoundingClientRect().right <= innerWidth));
   if (process.env.SHOTS_DIR) await page.screenshot({path:process.env.SHOTS_DIR+'/phone.png'});
+  await page.click('#phoneJump');
+  await page.waitForSelector('dialog .qsi');
+  await page.keyboard.press('Escape');
+  const lastBody = page.locator('#msgs li[data-id] .body').last();
+  for (const [type,clientX] of [['pointerdown',90],['pointerup',175]] as const) {
+    await lastBody.dispatchEvent(type,{pointerId:3,pointerType:'touch',isPrimary:true,clientX,clientY:140});
+  }
+  await page.waitForSelector('#replybar:has-text("Midnight")');
+  await page.click('#replycancel');
+  await page.click('#phoneInbox');
+  await page.click('dialog button:has-text("Import a transcript")');
+  const upload = page.locator('dialog input[type=file]');
+  const transcript = (data:unknown) => ({name:'messages.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
+  await upload.setInputFiles(transcript({account:'wrong file'}));
+  await page.waitForSelector('dialog [role=status]:has-text("Choose a messages.json")');
+  await upload.setInputFiles(transcript([{Timestamp:'2025',Contents:'<img src=/bad>'},{Timestamp:'2026',Contents:'Orchid'}]));
+  await page.waitForSelector('dialog article:has-text("Orchid")');
+  assert.equal(await page.locator('dialog article img').count(),0);
+  await page.fill('dialog input[type=search]','orch');
+  assert.equal(await page.locator('dialog article').count(),1);
+  await page.click('#dlgCancel');
+  await page.waitForSelector('dialog article',{state:'detached'});
   assert.deepEqual(errors,[]);
   console.log('Workspace OK: 421 messages, paging, drafts, filtered jumps, voice text, multiline, saved IDs, mobile composer');
 } finally {

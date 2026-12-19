@@ -59,3 +59,35 @@ The server stores and orders opaque blobs; it never sees keys or plaintext. All 
 - GET /communities/:id/search accepts space-separated terms in q, including from:, in:, mentions:, before:, after:, pinned: and has: with image, video, file, audio or link. Dates use UTC. Pass next as beforeSeq to retrieve older matches. Encrypted search stays in the browser.
 - Channel overrides accept user:<member ID> in roleId. Individual decisions override role and everyone decisions. A thread cannot grant access denied by the parent. Removing a member clears their individual overrides.
 - Additional role permissions are manage_events, manage_sounds, view_audit and post_announcements.
+
+## Community controls
+
+- `PATCH /threads/:id` accepts `{"archived":true}` or `false` in the archived field. Archived threads reject new posts. A forum post can include a `tags` array.
+- Event creation accepts `count` (1–26) and `everyDays` (1, 7, 14 or 28). Occurrences have separate IDs, RSVPs and fixed UTC intervals.
+- `PUT /communities/:id/join-policy` accepts `perMinute` (0–1000) and `pauseMinutes` (0, 15, 60 or 1440). Zero disables that restriction. `PUT /communities/:id/role-order` takes every role ID once in the `ids` array.
+- `POST /messages/:id/close-poll` closes an open-channel poll. The composer supports `/poll --multi --hours=24 Question | One | Two`. Voters are visible.
+- `GET /channels/:id/revision` checks access and returns the maximum message revision. Local encrypted search uses this to check cached results without sending a search term.
+
+## Bot helpers
+
+Use [JavaScript](../sdk/javascript/converune.mjs) or [Python](../sdk/python/converune.py) with a caller-supplied REST transport taking method, path and JSON body. Register commands through the bot owner's transport. Use the bot's own transport for dispatch and feed it parsed WebSocket events. A private reply is single-use within 30 seconds and is sent to the initiating account's connected clients. `send` posts publicly to the channel.
+
+```js
+const commands = new ConveruneBot(ownerRequest);
+await commands.register(botId, {name:'ping', description:'Check availability'});
+const bot = new ConveruneBot(botRequest);
+bot.on('command', 'ping', ({reply}) => reply('Online'));
+await bot.dispatch(event);
+```
+
+```python
+bot = ConveruneBot(bot_request)
+
+@bot.on("command", "ping")
+def ping(event, reply, send):
+    reply("Online")
+
+bot.dispatch(event)
+```
+
+Commands accept up to eight named `options` with `type` set to `string`, `integer` or `boolean`. A string option may include `choices`. For a button or select, register a `component` handler by custom ID and read the selected `value` from the event.

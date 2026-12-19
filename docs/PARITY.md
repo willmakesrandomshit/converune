@@ -27,17 +27,17 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Public discovery | Yes | |
 | Server icon / banner | Yes | Member-only artwork, server-readable. Folders and ordering stay on the device. |
 | Roles: owner / admin / member | Yes | |
-| Custom roles with colours and per-permission toggles | Yes | Pin, delete messages, timeout, kick, manage channels, manage events, manage sounds, post announcements and view audit log. No full custom hierarchy. |
+| Custom roles with colours and per-permission toggles | Yes | Pin, delete messages, timeout, kick, manage channels, manage events, manage sounds, post announcements and view audit log. Role order affects kicks and timeouts. |
 | Channel permission overrides / private channels | Partial | View and send for everyone, roles and individual members. Community encryption still uses one shared group. Channel restrictions are enforced by the server. |
 | Kick / ban / timeout | Yes | |
 | Audit log | Yes | |
 | Reports + moderation queue | Yes | |
-| Auto-moderation rules, raid protection | Partial | Blocked words, link blocking and mention-spam limits for members, in unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. No raid protection or spam heuristics. |
+| Auto-moderation rules, raid protection | Partial | Blocked words, link blocking and mention-spam limits for members, in unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. Join rate limits and temporary pauses are available. |
 | Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. No role-picking questions or verification levels. |
 | Server boosts, premium tiers | No | Out of scope (no payments). |
 | Server templates | No | |
 | Community export | Yes | |
-| Scheduled events | Yes | Admins schedule, members RSVP, optional channel. No recurring events and no reminders yet. |
+| Scheduled events | Yes | Admins schedule, members RSVP, optional channel. Fixed UTC intervals and in-app RSVP reminders. |
 | Vanity URLs | No | |
 
 ## Channels
@@ -48,9 +48,9 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Rename channel, topic, slowmode | Yes | Admins only; members are throttled, admins exempt. |
 | NSFW flag | Partial | Warning before entering a flagged chat. No identity or age verification. |
 | Categories and drag-reorder | Partial | Reorder by drag and drop. Collapse by category, with unread and active channel exceptions. |
-| Threads | Yes | Start from any message in a text or announcement channel. Inherit the parent channel's permissions. No auto-archive. |
-| Forum channels | Partial | Title filter and sorting. No tags. |
-| Stage channels | Partial | Speakers and audience with raise-hand. Speaking is cooperative: audience mics are muted by the client, not enforced by the server, and media is not MLS-encrypted. |
+| Threads | Yes | Start from any message in a text or announcement channel. Inherit the parent channel's permissions. Manual archive and reopen. |
+| Forum channels | Partial | Title and tag filters with sorting. |
+| Stage channels | Partial | Speakers and audience with raise-hand. The optional SFU enforces speaker status. Mesh clients cooperate. Media has transport encryption. |
 | Announcement channels | Partial | Only admins can post. No following or cross-posting to other communities. |
 | Voice channel text chat | Yes | Open the envelope beside a voice channel to chat without using the mic. |
 
@@ -74,11 +74,11 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Stickers | Yes | Large custom images (512 KB, 30 per community). Stored server-side, not end-to-end encrypted. No built-in sticker packs. |
 | GIF picker | No | Needs a third-party API key. |
 | Emoji picker / `:name:` autocomplete | Yes | About 110 built-in emoji plus the community's custom ones. Not the full Unicode set, no skin tones. |
-| Polls | Partial | `/poll Question \| option \| option` (up to 10). Votes are reactions, so voters are visible; no closing time. |
+| Polls | Partial | `/poll Question \| option \| option` (up to 10). Votes are visible. Open channels support deadlines and manual closure. Encrypted polls use reactions. |
 | Message forwarding | Partial | Opens a destination picker and pre-fills your composer with a quoted copy; you review and send. It is not a native forward object. |
 | Bookmarks, drafts | Partial | Saved message IDs on the device. Drafts are per conversation and last until reload. |
 | Search (unencrypted channels) | Yes | |
-| Search in encrypted channels | Partial | Runs on your device over messages it has decrypted; pages back through history first. No persistent index. |
+| Search in encrypted channels | Partial | Runs on your device over messages it has decrypted; pages back through history first. Opt-in local encrypted snapshots of up to 1,050 messages. |
 | Message history paging | Yes | |
 | Read state / unread badges | Yes | |
 | Slash commands / interactions / components | Partial | Bots register commands; `/name args` goes to the connected bot as an interaction, and bots can attach up to 5 buttons. Unencrypted communities only, and the bot must be online. Bots are exempt from the rules gate. No modals, select menus or option autocomplete. |
@@ -102,8 +102,8 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Per-user volume | Yes | 0 to 100% on your device (no boost above 100%). Click a person in the call. |
 | Noise suppression toggle | Yes | Browser audio constraint, dependent on device support. |
 | Soundboard, voice effects | Partial | Short clips (200 KB, 20 per community) played for everyone in your voice channel. No voice effects. Stored server-side. |
-| Go Live / stream to many viewers (SFU) | No | |
-| Direct voice/video calls in DMs | Partial | Call button rings the other person and opens a voice channel in the DM. Media is peer-to-peer DTLS-SRTP, not MLS. |
+| Go Live / stream to many viewers (SFU) | Partial | Optional forwarding, up to 25 Stage participants. Loopback only tested. |
+| Direct voice/video calls in DMs | Partial | Call button rings the other person and opens a voice channel in the DM. WebRTC transport encryption. Server forwarding is optional. |
 | TURN relay | Partial | Relay-only preference needs operator-provided TURN in ICE_SERVERS. Real network validation pending. |
 
 ## Notifications and UX
@@ -114,7 +114,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Quick switcher (Ctrl/Cmd+K), shortcut list (Ctrl/Cmd+/) | Yes | Search moved to Ctrl/Cmd+Shift+F. |
 | Themes / accent colour | Yes | |
 | Compact mode / font scaling | Yes | Three densities, text size, channel sidebar width and Midnight theme. |
-| Mobile app | No | Installable as a PWA where the browser supports it and responsive, but not verified on phones. Native iOS/Android apps need developer accounts and are not built. |
+| Mobile app | Partial | PWA, Android debug and iOS simulator shells. No physical phone tests or store releases. |
 | Push notifications when closed | Partial | Web Push with no content in the notification (VAPID, no payload), for offline members. Delivery to real devices not yet verified. |
 | Desktop app | Partial | Rust/Tauri shell builds and launches; unsigned, no installers. |
 | Accessibility audit | No | |
@@ -125,7 +125,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Bots with tokens | Yes | |
 | Incoming webhooks | Yes | |
 | Outgoing webhooks / gateway for bots | Partial | Bots use the same REST + WebSocket as users. |
-| Slash commands, OAuth2 apps, embeds | Partial | Commands and button interactions available. No full OAuth2 app ecosystem. |
+| Slash commands, OAuth2 apps, embeds | Partial | Typed commands, buttons, selects, private replies and SDK helpers available. No full OAuth2 app ecosystem. |
 | Public API docs | Yes | |
 
 ## Security and privacy (where Converune differs on purpose)

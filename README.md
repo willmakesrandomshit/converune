@@ -9,13 +9,14 @@ Hosted alpha: **https://wilbot.link/converune** (run by one person on one machin
 ![Converune on desktop](public/assets/img/desktop.png)
 
 ## What works (verified, see [docs/LEDGER.md](docs/LEDGER.md))
-Accounts with optional TOTP 2FA and recovery codes · communities, text and voice channels with camera and screen sharing (peer to peer, small groups), invites, roles, kick/ban/timeouts, audit log · realtime messages with edit, delete, replies, reactions, Markdown, search, unread and mention badges, offline resync · image uploads · DMs and group chats, blocking · presence and status · **WebRTC voice** (audio only, peer-to-peer mesh, ≤8 people) · reports and platform admin · bots and webhooks · public discovery (opt-in) · community structure export/import · personal data export and account deletion · automatic backups · themes, density, font, high-contrast, reduced-motion.
+Accounts with optional TOTP 2FA and recovery codes · communities, text and voice channels with camera and screen sharing (peer to peer, small groups), invites, roles, kick/ban/timeouts, audit log · realtime messages with edit, delete, replies, reactions, Markdown, search, unread and mention badges, offline resync · image uploads · DMs and group chats, blocking · presence and status · **WebRTC calls** (mesh by default, optional server forwarding) · reports and platform admin · bots and webhooks · public discovery (opt-in) · community structure export/import · personal data export and account deletion · automatic backups · themes, density, font, high-contrast, reduced-motion.
 
-## What does not exist yet
-independent audit of the encryption (it uses the **unaudited** `ts-mls` library); encrypted search/bots/webhooks (they only work in communities with encryption turned off), SFU for big video calls, TURN relay, native apps, push/email notifications, threads/forums/polls/events, passkeys, federation, importers, horizontal scaling, independent security or accessibility audits. See [ROADMAP.md](ROADMAP.md).
+Threads support manual archiving, forums have tags, and events can repeat. Open channels have timed polls. Search encrypted history locally, with an optional device index. Under **Inbox → Import a transcript**, browse and copy your own messages from one [Discord data package](https://support.discord.com/hc/en-us/articles/360004957991-Your-Discord-Data-Package) JSON transcript. Closing the dialog clears the import. No files or history are posted.
+
+See [mobile builds](mobile/README.md), [bot helpers](docs/API.md) and the [remaining roadmap](ROADMAP.md). MLS remains unaudited. Bots and webhooks require open communities. **An operator who enables server forwarding can access call media.** See [deployment instructions](docs/DEPLOY.md).
 
 ## Run it yourself
-Node 24+, one process, one SQLite file, one runtime dependency (`ws`).
+Node 24+, one process, one SQLite file, `ws` and optional `mediasoup`.
 ```
 git clone https://github.com/willmakesrandomshit/converune && cd converune
 npm ci

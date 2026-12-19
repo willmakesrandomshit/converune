@@ -67,11 +67,16 @@
     <form id="composer">
       <button type="button" id="attach" class="ghost" aria-label="Attach media">+</button>
       <input type="file" id="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,audio/webm,audio/mpeg,audio/ogg,audio/wav,video/webm,video/mp4" hidden>
-      <textarea rows="1" id="text" placeholder="Message (Markdown supported)" maxlength="4000" autocomplete="off" aria-label="Message"></textarea>
+      <textarea dir="auto" rows="1" id="text" placeholder="Message (Markdown supported)" maxlength="4000" autocomplete="off" aria-label="Message"></textarea>
       <button type="button" id="emobtn" class="ghost" aria-label="Emoji" title="Emoji">☺</button>
       <button id="recordNote" type="button" class="ghost icon" aria-label="Voice note"></button>
       <button id="send">Send</button>
     </form>
+    <nav id="phoneNav" aria-label="Chat shortcuts">
+      <button class="ghost" id="phoneChannels">Channels</button>
+      <button class="ghost" id="phoneJump">Jump to</button>
+      <button class="ghost" id="phoneInbox">Inbox</button>
+    </nav>
   </section>
   <aside id="members" aria-label="Members"></aside>
 </div>

@@ -18,7 +18,7 @@
 <h2>What the server can still see</h2>
 <ul><li>Who is in which community, DM or group, and when messages are sent and how large they are.</li>
 <li>Usernames, account creation time and, for voice, which accounts are connected.</li>
-<li>Voice, camera and screen sharing are peer-to-peer and encrypted in transit by WebRTC (DTLS-SRTP), but not end-to-end encrypted by an MLS-derived key. People in the call can see each other's network addresses, and the server sees who is in a channel and who is sharing.</li></ul>
+<li>WebRTC protects voice, camera and screen sharing in transit. Mesh calls can expose participant IP addresses to each other. On servers using optional media forwarding, the operator can access call media. The app asks before your first forwarded call.</li></ul>
 <h2>Known limits</h2>
 <ul><li><strong>Not audited.</strong> No independent security review of the MLS library or of Converune exists yet.</li>
 <li>New members read only messages sent after they join, and another member must be online to add them.</li>
