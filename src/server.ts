@@ -38,6 +38,7 @@ type Raw = { raw: true; status: number; headers: Record<string, string>; body: B
 // Starting layouts for a new community. Each section becomes a category (or uncategorised channels when it has none);
 // the first channel listed is the one the creator lands in.
 type ChannelKind = 'text' | 'voice' | 'announce' | 'stage' | 'forum';
+const SELF_ASSIGN_PERMS = 'roles members pick for themselves cannot grant permissions';
 export const COMMUNITY_TEMPLATES: { id: string; name: string; description: string; sections: { category: string | null; channels: [string, ChannelKind][] }[] }[] = [
   { id: 'friends', name: 'Friends', description: 'A small place to talk and hang out.', sections: [
     { category: null, channels: [['general', 'text'], ['photos', 'text'], ['plans', 'text']] },
@@ -667,13 +668,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- custom roles ----
     if (method === 'GET' && m(`/communities/${ID}/roles`)) {
       requireRole(r![1], user.id, 'member');
-      return [200, { roles: all<any>('SELECT id, name, color, perms, position FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map((x) => ({ ...x, perms: x.perms ? x.perms.split(',') : [] })), mine: roleIdsOf(r![1], user.id), perms: PERMS }];
+      return [200, { roles: all<any>('SELECT id, name, color, perms, position, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map(({ self_assign, ...x }) => ({ ...x, selfAssign: !!self_assign, perms: x.perms ? x.perms.split(',') : [] })), mine: roleIdsOf(r![1], user.id), perms: PERMS }];
     }
     if (method === 'POST' && m(`/communities/${ID}/roles`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM roles WHERE community_id = ?', r![1])!.n >= 25) throw new HttpError(400, 'role limit reached');
-      const b = await jbody(req), name = str(b.name, 1, 32, 'name'), color = roleColor(b.color), perms = rolePerms(b.perms), id = randomUUID();
-      run('INSERT INTO roles (id, community_id, name, color, perms, position) VALUES (?,?,?,?,?,?)', id, r![1], name, color, perms, 1e6);
+      const b = await jbody(req), name = str(b.name, 1, 32, 'name'), color = roleColor(b.color), perms = rolePerms(b.perms), id = randomUUID(), selfAssign = b.selfAssign === true;
+      if (selfAssign && perms) throw new HttpError(400, SELF_ASSIGN_PERMS);
+      run('INSERT INTO roles (id, community_id, name, color, perms, position, self_assign) VALUES (?,?,?,?,?,?,?)', id, r![1], name, color, perms, 1e6, selfAssign ? 1 : 0);
       audit(r![1], user.id, 'role.create', id, name); broadcast(r![1], { type: 'layout', communityId: r![1] });
       return [201, { id, name, color, perms: perms ? perms.split(',') : [] }];
     }
@@ -684,7 +686,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (method === 'DELETE') { run('DELETE FROM roles WHERE id = ?', ro.id); audit(ro.community_id, user.id, 'role.delete', ro.id, ro.name); }
       else {
         const b = await jbody(req);
-        run('UPDATE roles SET name = ?, color = ?, perms = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), b.perms === undefined ? ro.perms : rolePerms(b.perms), ro.id);
+        const perms = b.perms === undefined ? ro.perms : rolePerms(b.perms), selfAssign = b.selfAssign === undefined ? !!ro.self_assign : b.selfAssign === true;
+        if (selfAssign && perms) throw new HttpError(400, SELF_ASSIGN_PERMS);
+        run('UPDATE roles SET name = ?, color = ?, perms = ?, self_assign = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), perms, selfAssign ? 1 : 0, ro.id);
         audit(ro.community_id, user.id, 'role.update', ro.id, ro.name);
       }
       for (const peer of sockets) if (peer.voiceCommunity === ro.community_id && peer.userId && peer.voiceChannel && !chanAccess({id:peer.voiceChannel,community_id:ro.community_id},peer.userId,'view')) voiceLeave(peer);
@@ -731,7 +735,22 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
       const c = one<any>('SELECT rules, welcome, rules_required_at FROM communities WHERE id = ?', r![1])!;
       const mm = one<any>('SELECT joined_at, rules_accepted_at FROM members WHERE community_id = ? AND user_id = ?', r![1], user.id)!;
-      return [200, { rules: c.rules, welcome: c.welcome, required: !!c.rules_required_at, mustAccept: !!c.rules_required_at && mm.joined_at >= c.rules_required_at && !mm.rules_accepted_at && role(r![1], user.id) === 'member' }];
+      const picks = all<any>("SELECT id, name, color FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = '' ORDER BY position, rowid", r![1]);
+      const have = new Set(roleIdsOf(r![1], user.id));
+      return [200, { newMember: role(r![1], user.id) === 'member' && mm.joined_at > now() - 3600_000, pickRoles: picks.map((x) => ({ ...x, mine: have.has(x.id) })), rules: c.rules, welcome: c.welcome, required: !!c.rules_required_at, mustAccept: !!c.rules_required_at && mm.joined_at >= c.rules_required_at && !mm.rules_accepted_at && role(r![1], user.id) === 'member' }];
+    }
+    if (method === 'PUT' && m(`/communities/${ID}/my-roles`)) {
+      // Members choose among roles the admins marked as pickable. Those roles grant no permissions; channel overrides may still open channels to them.
+      requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
+      lim(`myroles:${user.id}`, 30, 60_000);
+      const b = await jbody(req);
+      const want = new Set<string>(Array.isArray(b.roles) ? b.roles.slice(0, 25).map(String) : []);
+      const pickable = new Set(all<{ id: string }>("SELECT id FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = ''", r![1]).map((x) => x.id));
+      if ([...want].some((x) => !pickable.has(x))) throw new HttpError(400, 'you cannot pick that role');
+      tx(() => { for (const id of pickable) { run('DELETE FROM member_roles WHERE community_id = ? AND user_id = ? AND role_id = ?', r![1], user.id, id); if (want.has(id)) run('INSERT INTO member_roles (community_id, user_id, role_id) VALUES (?,?,?)', r![1], user.id, id); } });
+      for (const peer of sockets) if (peer.userId === user.id && peer.voiceCommunity === r![1] && peer.voiceChannel && !chanAccess({ id: peer.voiceChannel, community_id: r![1] }, user.id, 'view')) voiceLeave(peer);
+      audit(r![1], user.id, 'member.self-roles', user.id, want.size + ' roles'); broadcast(r![1], { type: 'layout', communityId: r![1] });
+      return [200, { roles: roleIdsOf(r![1], user.id) }];
     }
     if (method === 'PUT' && m(`/communities/${ID}/onboarding`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');

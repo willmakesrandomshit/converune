@@ -94,6 +94,7 @@ const COLUMNS: [string, string, string][] = [
   ['communities', 'description', 'TEXT'],
   ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'vanity', 'TEXT'],
+  ['roles', 'self_assign', 'INTEGER NOT NULL DEFAULT 0'],
   ['channels', 'kind', "TEXT NOT NULL DEFAULT 'text'"],
   ['members', 'timeout_until', 'INTEGER'],
   ['messages', 'reply_to', 'TEXT'],

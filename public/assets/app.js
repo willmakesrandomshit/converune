@@ -613,6 +613,7 @@ function communityMenu(c) {
     btn(muted ? 'Unmute community' : 'Mute community',() => {
       closeDlg();remember('muted',c.id,muted ? null : '1'); drawNav();drawSidebar();updateTitle();
     }),
+    btn('Pick your roles', () => { closeDlg(); pickRoles(c.id); }),
     btn('Mark all as read',async () => {
       closeDlg();
       try { for (const ch of c.channels.filter(ch => ch.unread)) await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); }
@@ -783,7 +784,7 @@ function drawMembers() {
 let memberTimer = 0; const refreshMembersSoon = (force) => { clearTimeout(memberTimer); memberTimer = setTimeout(() => refreshMembers(force), 250); };
 async function pick(id, target) {
   S.cur = S.communities.find((c) => c.id === id); if (!S.cur) return;
-  S.mode = 'community'; S.chan = null; drawNav(); drawSidebar(); loadEmoji(); loadCommands(); checkOnboarding(id);
+  S.mode = 'community'; S.chan = null; drawNav(); drawSidebar(); loadEmoji(); loadCommands(); checkOnboarding(id).then(() => checkRolePicks(id));
   fetchMembers(id).then((l) => { drawSidebar(); if (S.cur?.id === id) { roster.id = id; roster.list = l; drawMembers(); } });
   const first = S.cur.channels.find(c => c.id === target) ?? S.cur.channels.find(c => c.id === recalled('last', id) && !c.nsfw && !c.parentChannelId) ?? S.cur.channels.find(c => c.kind === 'text' && !c.nsfw);
   if (first) return open(first); else clearChat('No text channels');
@@ -1306,6 +1307,23 @@ async function checkOnboarding(id) {
     const v = await ask('Welcome to ' + S.cur.name, [], { ok: 'I agree', needsOk: true, cancel: 'Read only for now', content: el('div', {}, o.welcome ? el('p', { textContent: o.welcome }) : null, el('h3', { textContent: 'Community rules' }), el('p', { className: 'rules', textContent: o.rules }), el('p', { className: 'fine', textContent: 'You need to agree before you can post.' })) });
     if (v) { await api('POST', `/communities/${id}/accept-rules`); toast('Thanks. You can post now.'); } else toast('You can read, but you cannot post until you agree to the rules.');
   } catch { /* not a member yet or no rules */ }
+}
+async function checkRolePicks(id) {
+  if (recalled('rolesAsked', id)) return;
+  try {
+    const o = await api('GET', `/communities/${id}/onboarding`);
+    if (S.cur?.id !== id || o.mustAccept || !o.newMember || !o.pickRoles?.length) return;
+    remember('rolesAsked', id, '1');
+    if (!o.pickRoles.some((r) => r.mine)) await pickRoles(id, o.pickRoles, true);
+  } catch { /* not a member */ }
+}
+async function pickRoles(id, list, first = false) {
+  if (!list) { try { list = (await api('GET', `/communities/${id}/onboarding`)).pickRoles ?? []; } catch (e) { toast(e.message); return; } }
+  if (!list.length) { toast('This community has no roles to pick'); return; }
+  const chips = list.map((r) => { const i = el('input', { type: 'checkbox', name: 'pick_' + r.id, checked: r.mine }); const l = el('label', { className: 'pickrole' }, i, el('span', { textContent: r.name })); if (r.color) l.style.setProperty('--role', r.color); return l; });
+  const v = await ask(first ? 'Pick your roles' : 'Your roles', [], { ok: 'Save', needsOk: true, cancel: first ? 'Skip' : 'Cancel', content: el('div', {}, el('p', { className: 'fine', textContent: 'Roles show next to your name and can open channels made for them. Change them any time from the community menu.' }), el('div', { className: 'pickroles' }, ...chips)) });
+  if (!v) return;
+  try { await api('PUT', `/communities/${id}/my-roles`, { roles: list.filter((r) => v['pick_' + r.id] === 'on').map((r) => r.id) }); toast('Roles saved'); await refresh(); } catch (e) { toast(e.message); }
 }
 // events
 async function eventsDialog() {
@@ -1972,13 +1990,15 @@ $('#manage').onclick = async () => {
       const roleForm = async (ro) => {
         closeDlg();
         const boxes = perms.map((p) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'perm_' + p, checked: !!ro?.perms.includes(p) }), ' ' + p.replace('_', ' ')));
-        const v = await ask(ro ? 'Edit role' : 'New role', [{ name: 'name', label: 'Name', value: ro?.name ?? '', max: 32 }, { name: 'color', label: 'Colour', type: 'color', value: ro?.color || '#5b86ff' }], { ok: 'Save', content: el('fieldset', {}, el('legend', { textContent: 'Permissions (owners and admins always have all of them)' }), ...boxes) });
+        const pick = el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'selfAssign', checked: !!ro?.selfAssign }), ' Members can pick this role themselves (when they join, or later from the community menu). A pickable role cannot grant permissions.');
+        const v = await ask(ro ? 'Edit role' : 'New role', [{ name: 'name', label: 'Name', value: ro?.name ?? '', max: 32 }, { name: 'color', label: 'Colour', type: 'color', value: ro?.color || '#5b86ff' }], { ok: 'Save', content: el('div', {}, pick, el('fieldset', {}, el('legend', { textContent: 'Permissions (owners and admins always have all of them)' }), ...boxes)) });
         if (!v) return;
-        const body = { name: v.name, color: v.color, perms: perms.filter((p) => v['perm_' + p] === 'on') };
+        const body = { name: v.name, color: v.color, perms: perms.filter((p) => v['perm_' + p] === 'on'), selfAssign: v.selfAssign === 'on' };
+        if (body.selfAssign && body.perms.length) { toast('A role members can pick cannot grant permissions. Untick the permissions or the pick option.'); return; }
         try { await (ro ? api('PATCH', `/roles/${ro.id}`, body) : api('POST', `/communities/${c.id}/roles`, body)); } catch (e) { toast(e.message); }
       };
       box.append(section(`Roles (${roles.length}/25)`), el('p', { className: 'fine', textContent: 'Order from highest to lowest. Moderators with custom roles can act only on lower ranks. Assign roles from a profile.' }),
-        ...roles.map((ro,i) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : '')), i>0 && btn('Move up',()=>reorder(i,-1)), i<roles.length-1 && btn('Move down',()=>reorder(i,1)), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
+        ...roles.map((ro,i) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : ''), ro.selfAssign ? el('span', { className: 'rtag', textContent: 'members pick' }) : null), i>0 && btn('Move up',()=>reorder(i,-1)), i<roles.length-1 && btn('Move down',()=>reorder(i,1)), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
         btn('New role', () => roleForm(null)));
       for (const sw of box.querySelectorAll('.swatch')) { const ro = roles[[...box.querySelectorAll('.swatch')].indexOf(sw)]; if (ro?.color) sw.style.setProperty('background', ro.color); }
       { const ob = await api('GET', `/communities/${c.id}/onboarding`).catch(() => ({})), am = await api('GET', `/communities/${c.id}/automod`).catch(() => ({ words: [], encrypted: false }));

@@ -34,7 +34,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Audit log | Yes | |
 | Reports + moderation queue | Yes | |
 | Auto-moderation rules, raid protection | Partial | Blocked words, link blocking and mention-spam limits for members, in unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. Join rate limits and temporary pauses are available. |
-| Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. No role-picking questions or verification levels. |
+| Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. Admins can mark roles as pickable; members who joined in the last hour are offered them once, and anyone can change them from the community menu. Pickable roles cannot grant permissions (channel overrides can still open channels to them). No custom questions or verification levels. |
 | Server boosts, premium tiers | No | Out of scope (no payments). |
 | Server templates | Partial | Four built-in starting layouts (Friends, Gaming, Study group, Club or creators) with categories and text, voice, announcement, forum and stage channels. You cannot save your own community as a shareable template yet. |
 | Community export | Yes | |

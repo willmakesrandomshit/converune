@@ -174,10 +174,22 @@ try {
     return (await (await fetch(base + `/api/communities/${squad.id}/vanity`, { method: 'PUT', headers: h, body: JSON.stringify({ code: 'Squad-HQ' }) })).json()).vanity;
   }, api);
   assert.equal(vanity, 'squad-hq');
+  await B.evaluate(async (base) => {
+    const h = { authorization: 'Bearer ' + localStorage.cc_token, 'content-type': 'application/json' };
+    const squad = (await (await fetch(base + '/api/communities', { headers: h })).json()).communities.find((c: any) => c.name === 'Squad');
+    for (const [name, color] of [['Raider', '#ff6b8a'], ['Builder', '#3ddc97']]) await fetch(base + `/api/communities/${squad.id}/roles`, { method: 'POST', headers: h, body: JSON.stringify({ name, color, selfAssign: true }) });
+  }, api);
   await C.goto(url + '#/invite/squad-hq'); await C.waitForSelector('dialog[open] h2:has-text("Join this community?")');
   await C.click('dialog[open] button:has-text("Join")'); await C.waitForSelector('#cname:has-text("Squad")');
   assert.ok(!(await C.evaluate(() => location.hash)).includes('invite'), 'invite hash cleared after use');
   console.log('custom invite link: open, confirm, joined');
+  // ---- onboarding role picks: offered once after joining, saved, and shown on the member
+  await C.waitForSelector('dialog[open] h2:has-text("Pick your roles")');
+  await C.click('dialog[open] label.pickrole:has-text("Builder")'); await C.click('dialog[open] button:has-text("Save")');
+  await C.waitForFunction(() => document.querySelector('#toast')?.textContent?.includes('Roles saved'));
+  const cRoles = await C.evaluate(async (base) => { const h = { authorization: 'Bearer ' + localStorage.cc_token }; const squad = (await (await fetch(base + '/api/communities', { headers: h })).json()).communities.find((c: any) => c.name === 'Squad'); return squad.roles.filter((r: any) => squad.roleIds.includes(r.id)).map((r: any) => r.name); }, api);
+  assert.deepEqual(cRoles, ['Builder']);
+  console.log('onboarding role picks: offered, picked, saved');
 
   // ---- drafts survive a reload in the same tab
   await C.fill('#text', 'half-written thought'); await C.waitForTimeout(500); await C.reload(); await C.waitForSelector('#conn.on');
