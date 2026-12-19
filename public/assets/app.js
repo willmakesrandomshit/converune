@@ -225,6 +225,14 @@ function idbStore(name) {
   const open = new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); }; r.onerror = () => rej(r.error); });
   const tx = async (mode, fn) => { const db = await open; return new Promise((res, rej) => { const t = db.transaction('kv', mode); const out = fn(t.objectStore('kv')); t.oncomplete = () => res(out.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
   return {
+    getMany: keys => tx('readonly',st => {
+      const out = {result:new Map()};
+      for (const key of keys) {
+        const request = st.get(key);
+        request.onsuccess = () => out.result.set(key,request.result);
+      }
+      return out;
+    }),
     history: () => tx('readonly',st => {
       const out = {result:[]};
       const cursor = st.openCursor(IDBKeyRange.bound('pt:', 'pt:~'));
@@ -800,7 +808,7 @@ async function open(ch, title, dmId) {
     if (S.chan?.id !== ch.id || historical) return;
     // keep anything the live socket delivered while this request was in flight (encrypted chats merge; plaintext resets its cache)
     if (!ch.e2ee) { for (const [id,m] of S.msgs) if (m.seq <= (messages.at(-1)?.seq ?? 0)) S.msgs.delete(id); S.minSeq = Infinity; }
-    messages.forEach(ingest); S.hasOlder = messages.length >= 50;
+    messages.forEach(m => ingest(m,true)); S.hasOlder = messages.length >= 50;
     if (ch.e2ee) await rebuild(); else render();
     markRead();
   } catch (e) { if (!e.status) toast('Offline: showing cached messages'); else toast(e.message); }
@@ -828,9 +836,9 @@ function trimLiveHistory() {
   S.minSeq = rows[1049].seq;
   S.hasOlder = true;
 }
-function ingest(m) {
+function ingest(m, defer = false) {
   if (m.channelId !== S.chan?.id) return;
-  if (S.chan.e2ee) { const o = S.raw.get(m.id); if (!o || m.rev >= o.rev) S.raw.set(m.id, m); S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq); scheduleRebuild(); return; }
+  if (S.chan.e2ee) { const o = S.raw.get(m.id); if (!o || m.rev >= o.rev) S.raw.set(m.id, m); S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq); if (defer !== true) scheduleRebuild(); return; }
   const old = S.msgs.get(m.id);
   if (!old || m.rev >= old.rev) S.msgs.set(m.id, m);
   S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq);
@@ -999,7 +1007,7 @@ async function loadOlder() {
     const { messages } = await api('GET', `/channels/${channel.id}/messages?before=${S.minSeq}&limit=50`);
     if (channel !== S.chan) return;
     const anchor = timelineStart === null ? null : ordered()[timelineStart]?.id;
-    messages.forEach(ingest); S.hasOlder = messages.length === 50;
+    messages.forEach(m => ingest(m,true)); S.hasOlder = messages.length === 50;
     trimArchive();
     if (channel.e2ee) await rebuild();
     if (channel !== S.chan) return;
@@ -1055,7 +1063,7 @@ async function jumpTo(id) {
       const page = await api('GET', `/channels/${ch.id}/messages?around=${encodeURIComponent(id)}`);
       if (ch !== S.chan) return;
       historical = true; S.msgs.clear(); S.minSeq = Infinity;
-      page.messages.forEach(ingest); S.hasOlder = page.older;
+      page.messages.forEach(m => ingest(m)); S.hasOlder = page.older;
     }
     for (let i=0; ch === S.chan && ch.e2ee && !S.msgs.has(id) && S.hasOlder && i<20; i++) await loadOlder();
     if (ch !== S.chan) return;
@@ -1594,7 +1602,7 @@ $('#composer').addEventListener('submit', async (ev) => {
 });
 async function trySend(p) {
   if (p.e2ee) {
-    try { const m = await e2eeSend(p.chObj, { t: 'm', text: p.content, reply: p.reply, files: p.files }, p.attachmentIds); if (S.chan?.id === p.chan) { ingest(m); await rebuild(); } S.pending.delete(p.nonce); render(); }
+    try { const m = await e2eeSend(p.chObj, { t: 'm', text: p.content, reply: p.reply, files: p.files }, p.attachmentIds); if (S.chan?.id === p.chan) { ingest(m,true); await rebuild(); } S.pending.delete(p.nonce); render(); }
     catch (e) { p.status = 'failed'; p.error = e.message; render(); }
     return;
   }
@@ -2110,13 +2118,16 @@ function connect() {
     switch (e.type) {
       case 'ready':
         S.retry = 0; $('#conn').textContent = 'live'; $('#conn').className = 'on';
+        // During first open the latest-page request already covers history.
+        // A zero cursor would otherwise download the entire channel on sign-in.
         if (S.chan && !historical && S.chan.kind !== 'forum') {
           const current = S.chan;
           let cursor = S.maxRev;
           while (current === S.chan && !historical) {
-            const page = await api('GET', `/channels/${current.id}/messages?since=${cursor}`).catch(() => null);
+            const page = await api('GET', `/channels/${current.id}/messages` + (cursor ? '?since='+cursor : '')).catch(() => null);
             if (!page || current !== S.chan || historical) break;
-            page.messages.forEach(ingest); trimLiveHistory(); render();
+            if (!cursor && page.messages.length >= 50) S.hasOlder = true;
+            page.messages.forEach(m => ingest(m)); trimLiveHistory(); render();
             const next = page.messages.at(-1)?.rev;
             if (page.messages.length < 500 || !(next > cursor)) break;
             cursor = next;

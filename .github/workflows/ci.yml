@@ -30,6 +30,7 @@ jobs:
           sudo apt-get install -y coturn
           TEST_RELAY=1 node e2e/forward.e2e.ts
       - run: npm run e2e
+      - run: npm run bench:phone
 
   android:
     runs-on: ubuntu-latest

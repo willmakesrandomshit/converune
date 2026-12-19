@@ -472,10 +472,12 @@ export class E2EE {
   /** Decrypt everything (in order) and fold edits, reactions and replies into display messages. */
   async view(dmId, rawMessages, { community = false } = {}) {
     const raw = [...rawMessages].sort((a, b) => a.seq - b.seq);
+    const cached = this.store.getMany ? await this.store.getMany(raw.map(m => 'pt:'+m.id)) : null;
     const out = new Map();
     for (const m of raw) {
       const fresh = Date.now() - m.createdAt < 30_000;
-      let p = community ? await this.store.get('pt:' + m.id) : await this.decrypt(dmId, m);
+      let p = cached?.get('pt:'+m.id);
+      if (!p && (!community || !cached)) p = community ? await this.store.get('pt:'+m.id) : await this.decrypt(dmId,m);
       // our own just-sent message is cached a moment after the server broadcasts it; do not flash an error meanwhile
       if (!p || (p.t === 'lost' && m.authorId === this.userId && fresh)) p = m.authorId === this.userId && fresh ? { t: 'pending' } : { t: 'lost', reason: m.authorId === this.userId ? 'it was sent from another device' : 'it was sent before you joined' };
       if (m.deleted) { out.set(m.id, { ...m, content: '', ciphertext: undefined, reactions: [], attachments: [], replyTo: null }); continue; }
