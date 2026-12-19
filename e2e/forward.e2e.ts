@@ -43,7 +43,8 @@ try {
   assert.equal(await a.locator('#audio audio').count(),0);
   await a.click('#vcam');
   await receiving(b,'video');
-  console.log('Forwarded camera frames decoded');
+  await a.waitForFunction(async () => (await (window as any).__converune.forwardedStats()).filter((s:any) => s.kind === 'outbound-camera' && s.frames > 0).length === 2);
+  console.log('Two simulcast layers encoded and forwarded camera frames decoded');
   if (process.env.STAGE_LOAD) {
     // Independent WebRTC transports in one renderer to keep the test host's memory cost low.
     for (const size of [8,25]) {

@@ -52,7 +52,12 @@ export function forward(channelId, send, options, hooks) {
         sending.delete(source); old.close(); await rpc('stop',{source});
       } else if (current && old && old.track !== current) await old.replaceTrack({track:current});
       else if (current && !old) {
-        const producer = await up.produce({track:current,stopTracks:false,disableTrackOnPause:false,appData:{source}});
+        // VP8 camera simulcast lets the router forward a lower layer to constrained receivers.
+        const encodings = source === 'camera' ? [
+          {scaleResolutionDownBy:2,maxBitrate:220000},
+          {scaleResolutionDownBy:1,maxBitrate:1000000}
+        ] : undefined;
+        const producer = await up.produce({track:current,encodings,stopTracks:false,disableTrackOnPause:false,appData:{source}});
         sending.set(source,producer);
       }
     });
@@ -73,6 +78,10 @@ export function forward(channelId, send, options, hooks) {
     set,
     async stats() {
       const out = [];
+      const camera = sending.get('camera');
+      if (camera) for (const r of (await camera.getStats()).values()) {
+        if (r.type === 'outbound-rtp' && r.kind === 'video') out.push({kind:'outbound-camera',bytes:r.bytesSent,frames:r.framesEncoded});
+      }
       for (const {sub} of receiving.values()) for (const r of (await sub.getStats()).values()) {
         if (r.type === 'inbound-rtp') out.push({kind:r.kind,bytes:r.bytesReceived,frames:r.framesDecoded,loss:r.packetsLost});
       }

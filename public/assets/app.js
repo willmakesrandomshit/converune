@@ -159,7 +159,47 @@ function md(text) {
 // ---------- auth ----------
 function signedOut() { drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
 async function showRecovery(code) {
-  await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'This is the only way to get back in if you forget your password. There is no email recovery. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
+  await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'Store this code securely to reset your password without email. There is no email recovery. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
+}
+const supportsKeys = !!globalThis.PublicKeyCredential?.parseCreationOptionsFromJSON && !!globalThis.PublicKeyCredential?.parseRequestOptionsFromJSON;
+if (supportsKeys && !S.token) api('GET','/config').then(c => { $('#keyLogin').hidden = !c.passkeys; }).catch(() => {});
+$('#keyLogin').onclick = async () => {
+  try {
+    const options = await api('POST','/passkeys/options',{});
+    const response = await navigator.credentials.get({publicKey:PublicKeyCredential.parseRequestOptionsFromJSON(options)});
+    const d = await api('POST','/passkeys/login',{challenge:options.challenge,response:response.toJSON(),totp:$('#totpRow input').value});
+    S.token = d.token; localStorage.setItem('cc_token',d.token); boot();
+  } catch (e) {
+    if (e.data?.totp) { $('#totpRow').hidden = false; $('#totpRow input').focus(); }
+    $('#authErr').textContent = e.message;
+  }
+};
+async function manageKey(action,id) {
+  closeDlg();
+  const fields = [{name:'password',label:'Current password',type:'password'}];
+  if (S.me.totpEnabled) fields.push({name:'totp',label:'Fresh two-factor code',max:6});
+  const v = await ask(action,fields,{ok:'Continue',content:action === 'Replace recovery code' ? el('p',{textContent:'Your previous code will immediately stop working.'}) : null});
+  if (!v) return;
+  try {
+    if (action === 'Replace recovery code') return showRecovery((await api('POST','/me/recovery-code',v)).recoveryCode);
+    if (id) await api('POST','/me/passkeys/remove',{...v,id});
+    else {
+      const options = await api('POST','/me/passkeys/options',v);
+      const response = await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(options)});
+      await api('POST','/me/passkeys/register',{challenge:options.challenge,response:response.toJSON()});
+    }
+    await showPasskeys();
+  } catch (e) { toast(e.message); }
+}
+async function showPasskeys() {
+  closeDlg();
+  try {
+    const {keys} = await api('GET','/me/passkeys');
+    await ask('Passkeys',[],{content:el('div',{},
+      el('p',{textContent:'Sign in with a device or security key. Passkeys do not transfer encrypted chat history. Account recovery removes all registered passkeys.'}),
+      ...keys.map(k => item(fmtTime(k.createdAt)+' · '+k.id.slice(-6),btn('Remove',() => manageKey('Remove passkey',k.id)))),
+      supportsKeys && keys.length < 10 ? btn('Add passkey',() => manageKey('Add passkey')) : null)});
+  } catch (e) { toast(e.message); }
 }
 $('#authForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -214,6 +254,9 @@ async function syncE2ee() {
   if (!S.e2ee) return;
   try { await S.e2ee.syncWelcomes(); } catch (e) { toast(e.message); }
   for (const d of S.dms) {
+    if (d.e2ee && d.epoch > 1 && await S.e2ee.hasGroup(d.id)) {
+      try { await S.e2ee.syncDm(d.id); } catch (e) { toast(e.message); }
+    }
     if (!d.e2ee || !d.owner || d.ready || S.settingUp.has(d.id)) continue;
     S.settingUp.add(d.id);
     try { await S.e2ee.setupGroup(d); d.ready = true; } catch (e) { toast(e.message); } finally { S.settingUp.delete(d.id); }
@@ -251,6 +294,10 @@ async function rebuild() {
   const gid = gidOf(ch);
   if (!(await S.e2ee.hasGroup(gid))) { S.msgs.clear(); render(); return; }
   if (ch.cid) await S.e2ee.syncCommunity(gid).catch((e) => { toast(e.message); });
+  if (ch.dmId && [...S.raw.values()].some(m => m.epoch > 1)) {
+    await S.e2ee.ensureDmEpoch(gid,Math.max(...[...S.raw.values()].map(m => m.epoch || 1))).catch(e => toast(e.message));
+    if (gen !== rebuildGen || S.chan !== ch) return;
+  }
   const view = await S.e2ee.view(gid, [...S.raw.values()], { community: !!ch.cid });
   if (gen !== rebuildGen || S.chan !== ch) return;
   S.msgs = new Map(view.map((m) => [m.id, m])); render();
@@ -1651,6 +1698,24 @@ $('#people').onclick = async () => {
   const id = S.cur?.id ?? S.chan?.dmId; if (!id) return;
   const canMod = S.mode === 'community' && isAdminRole(S.cur?.role), isOwner = S.cur?.role === 'owner';
   const box = el('div'), verBox = el('div');
+  if (S.mode === 'dm' && S.chan?.e2ee && S.e2ee) {
+    const dm = S.dms.find(d => d.id === id);
+    const add = async device => {
+      closeDlg();
+      const v = await ask(device ? 'Link my other device' : 'Add a friend to this group',
+        [{name:'target',label:device ? 'Device ID from Settings on your other device' : 'Friend username',max:64}],
+        {ok:'Add',content:el('p',{textContent:'Only add a device or friend you trust. They can read future messages and see past message metadata. Everyone should compare safety codes again.'})});
+      if (!v) return;
+      try {
+        await S.e2ee.addToDm(id,device ? S.me.username : v.target.trim(),device ? v.target.trim() : undefined);
+        await refresh();
+        toast('Added. Compare the updated safety code in People.');
+      } catch (e) { toast(e.message); }
+    };
+    if (await S.e2ee.hasGroup(id)) verBox.append(el('div',{className:'row'},
+      btn('Link my other device',() => add(true)),
+      dm?.kind === 'group' && dm.owner ? btn('Add a friend',() => add(false)) : null));
+  }
   if (S.mode === 'dm' && S.chan?.e2ee && S.e2ee) S.e2ee.fingerprint(S.chan.dmId).then((fp) => verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Everyone in this conversation should see the same code. Compare it in person or over a call you trust; if it differs, someone is not who they appear to be.' }), el('code', { className: 'blk', textContent: fp }))).catch(() => verBox.append(el('p', { className: 'fine', textContent: 'No encryption code is available on this device.' })));
   if (S.mode === 'community' && S.cur?.e2ee && S.e2ee) S.e2ee.memberCodes(S.cur.id).then((codes) => { verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Each person has a code for their keys. Compare yours with theirs in person or on a call you trust. If a code ever differs, they are not who they appear to be. Codes change when someone adds a new device.' }), ...[...codes].map(([u, c]) => el('div', { className: 'fine' }, `${S.names.get(u) ?? u}: `, el('code', { textContent: c }))), ); }).catch(() => {});
   async function fill() {
@@ -1843,6 +1908,9 @@ $('#settings').onclick = async () => {
         S.cur && S.mode === 'community' ? btn('Nickname here', async () => { closeDlg(); const cur = roster.list.find((m) => m.id === S.me.id)?.nickname ?? ''; const v = await ask('Nickname in ' + S.cur.name, [{ name: 'nickname', label: 'Nickname (blank to clear)', value: cur, max: 32, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', `/communities/${S.cur.id}/nickname`, { nickname: v.nickname || null }); toast('Nickname saved'); } catch (x) { toast(x.message); } } }) : null),
       el('div', { className: 'row' }, btn('Upload avatar', () => pickImage('avatar')), btn('Upload banner', () => pickImage('banner')), btn('Remove images', async () => { try { await api('DELETE', '/me/image?kind=avatar'); await api('DELETE', '/me/image?kind=banner'); avatars.delete(S.me.username); drawMe(); toast('Images removed'); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Set status', async () => { closeDlg(); const v = await ask('Status', [{ name: 'status', label: 'What are you up to? (blank to clear)', value: user.status ?? '', max: 80, required: false }], { ok: 'Save' }); if (v) await api('PUT', '/me/status', v).catch((e) => toast(e.message)); }),
+        S.e2ee ? btn('Encryption device ID',() => ask('Encryption device ID',[],{content:el('div',{},el('p',{textContent:'On a device already in your encrypted DM, open People and select Link my other device. Only use IDs from your own devices.'}),el('code',{className:'blk',textContent:S.e2ee.deviceId}))})) : null,
+        S.config.passkeys ? btn('Passkeys',showPasskeys) : null,
+        btn('Replace recovery code',() => manageKey('Replace recovery code')),
         btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
         user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
           : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
@@ -1948,6 +2016,10 @@ function connect() {
       case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else toast('Your friends list changed'); break;
       case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); if (S.chan) render(); } break; }
       case 'layout': refreshMembersSoon(true); // fall through to refresh the channel list too
+      case 'dm.changed':
+        toast('Encrypted chat membership changed. Compare safety codes in People.');
+        await refresh();
+        break;
       case 'channel.create': case 'channel.delete': case 'dm.request': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
       case 'community.removed': for (const ch of S.communities.find(c => c.id === e.communityId)?.channels ?? []) forgetChannel(ch.id); S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'typing': onTyping(e); break;

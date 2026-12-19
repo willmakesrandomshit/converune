@@ -25,6 +25,7 @@
     <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="10" maxlength="200"></label>
     <label id="totpRow" hidden>Two-factor code <input name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
     <div class="row"><button value="login">Sign in</button><button value="register" class="ghost">Create account</button></div>
+    <button type="button" id="keyLogin" hidden>Sign in with a passkey</button>
     <p id="authErr" role="alert"></p>
     <p class="fine"><button type="button" id="forgot" class="link">Forgot password? Use a recovery code</button></p>
     <p class="fine">By creating an account you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>. Alpha software. Messages, images and files are end-to-end encrypted by default using an unaudited implementation.</p>

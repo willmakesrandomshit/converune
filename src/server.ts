@@ -21,7 +21,9 @@ const MAX_UPLOAD = 5 * 1024 * 1024;
 const USER_QUOTA = 100 * 1024 * 1024;
 const SESSION_TTL = 30 * 24 * 3600_000;
 
+import {passkeys} from './passkeys.ts';
 export interface AppOptions {
+  passkeyOrigin?: string;
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string;
   basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
@@ -34,9 +36,9 @@ type Raw = { raw: true; status: number; headers: Record<string, string>; body: B
 
 export async function createApp(opts: AppOptions = {}): Promise<App> {
   const stageCap = opts.media ? Math.min(25,Math.max(VOICE_CAP,Math.floor(opts.media.stageCap || VOICE_CAP))) : VOICE_CAP;
-  const sfu = opts.media ? await (await import('./sfu.ts')).createForwarder(opts.media) : null;
   const db = new DatabaseSync(opts.dbPath ?? ':memory:');
   initDb(db);
+  const keys = opts.passkeyOrigin ? passkeys(db,opts.passkeyOrigin) : null;
   const base = (opts.basePath ?? '').replace(/\/+$/, '');
   const legacy = (opts.legacyBasePath ?? '').replace(/\/+$/, ''); // pre-rename URL prefix, redirected to the new one
   const trustProxy = !!opts.trustProxy;
@@ -141,11 +143,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     for (const c of sockets) if (c.userId && role(communityId, c.userId) && (!guarded || chanAccess({ id: chId!, community_id: communityId }, c.userId, 'view'))) send(c.ws, event); // membership (and channel access) rechecked per delivery
   }
   const notifyUser = (uid: string, event: unknown) => { for (const c of sockets) if (c.userId === uid) send(c.ws, event); };
+  const media = opts.media ? await (await import('./sfu.ts')).superviseMedia(opts.media,() => {
+    for (const peer of sockets) if (peer.voiceChannel) {
+      voiceLeave(peer);
+      send(peer.ws,{type:'error',error:'Media server restarted. Rejoin the call when ready.'});
+    }
+  }) : null;
   const voiceUsers = (ch: string) => [...(voice.get(ch)?.keys() ?? [])];
-  // who has a camera or screen share live in a voice channel (the media itself is peer-to-peer and never touches the server)
+  // who has a camera or screen share live in a voice channel
   const voiceMedia = (ch: string) => Object.fromEntries([...(voice.get(ch)?.entries() ?? [])].filter(([, e]) => e.media.camera || e.media.screen || e.media.muted || e.media.deaf).map(([id, e]) => [id, e.media]));
   function voiceLeave(c: Entry) {
-    sfu?.leave(c);
+    media?.current?.leave(c);
     const ch = c.voiceChannel, comm = c.voiceCommunity;
     if (!ch) return;
     const room = voice.get(ch);
@@ -209,8 +217,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function dmShape(c: any, uid: string) {
     const ch = one<{ id: string }>("SELECT id FROM channels WHERE community_id = ? AND kind = 'text'", c.id)!;
     const cs = channelsOf(c.id, uid).find((x) => x.id === ch.id);
-    const row = one<any>('SELECT owner_id, e2ee, mls_ready FROM communities WHERE id = ?', c.id);
-    return { id: c.id, kind: c.kind, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
+    const row = one<any>('SELECT owner_id, e2ee, mls_ready, mls_epoch FROM communities WHERE id = ?', c.id);
+    return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
   const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
@@ -253,6 +261,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM members WHERE user_id = ?', uid);
     run('DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?', uid, uid);
     run('DELETE FROM channel_reads WHERE user_id = ?', uid);
+    run('DELETE FROM passkeys WHERE user_id=?',uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
   }
@@ -341,7 +350,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ct = typeof b.ciphertext === 'string' ? b.ciphertext : '';
       if (!ct || ct.length > 140_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(ct)) throw new HttpError(400, 'invalid ciphertext');
       if (b.content || b.replyTo) throw new HttpError(400, 'encrypted conversations carry their content inside the ciphertext');
-      const epochClaim = comm.kind === 'community' ? Number(b.epoch) : null;
+      const epochClaim = comm.kind === 'community' ? Number(b.epoch) : (b.epoch ?? 1);
+      if (comm.kind !== 'community' && epochClaim !== (one('SELECT mls_epoch FROM communities WHERE id=?',ch.community_id).mls_epoch || 1))
+        throw new HttpError(409,'DM membership changed. Refresh and retry.');
       if (comm.kind === 'community') {
         const cur = one<{ mls_epoch: number }>('SELECT mls_epoch FROM communities WHERE id = ?', ch.community_id)!.mls_epoch;
         if (!Number.isInteger(epochClaim)) throw new HttpError(400, 'epoch required');
@@ -436,7 +447,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const auth = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined;
     lim(`api:${ip}`, 600, 60_000);
 
-    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, sfu:!!sfu, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
+    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, passkeys:!!keys, sfu:!!media, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
 
     if (method === 'POST' && path === '/register') {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
@@ -450,6 +461,24 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const id = randomUUID(), recoveryCode = newRecoveryCode();
       run('INSERT INTO users (id, username, pw_hash, created_at, recovery_hash, ephemeral) VALUES (?,?,?,?,?,?)', id, username, await hashPassword(pw), now(), sha(recoveryCode.replace(/-/g, '')), demo ? 1 : 0);
       return [201, { token: newSession(id, req.headers['user-agent']), user: { id, username }, recoveryCode }];
+    }
+    if (keys && method === 'POST' && path === '/passkeys/options') {
+      lim(`auth:${ip}`,20,60000);
+      return [200,await keys.loginOptions()];
+    }
+    if (keys && method === 'POST' && path === '/passkeys/login') {
+      lim(`auth:${ip}`,20,60000);
+      const b = await jbody(req);
+      const id = await keys.verify(b);
+      const u = one('SELECT * FROM users WHERE id=? AND deleted_at IS NULL AND is_bot=0 AND suspended=0',id);
+      if (!u) throw new HttpError(401,'Account unavailable');
+      if (u.totp_enabled) {
+        lim('second:'+id,10,600000);
+        const step = totpVerify(u.totp_secret,String(b.totp ?? ''));
+        if (step === null || step <= u.totp_last_step) throw new HttpError(401,'Enter your current two-factor code, then use your passkey again',{totp:true});
+        run('UPDATE users SET totp_last_step=? WHERE id=?',step,id);
+      }
+      return [200,{token:newSession(id,req.headers['user-agent'])}];
     }
     if (method === 'POST' && path === '/login') {
       lim(`auth:${ip}`, 20, 60_000);
@@ -480,7 +509,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const real = Buffer.from(u?.recovery_hash ?? '0'.repeat(64));
       if (!u || !u.recovery_hash || given.length !== real.length || !timingSafeEqual(given, real)) { limiter.add(failKey); throw new HttpError(401, 'invalid recovery details'); }
       const recoveryCode = newRecoveryCode();
-      run('UPDATE users SET pw_hash = ?, totp_enabled = 0, totp_secret = NULL, recovery_hash = ? WHERE id = ?', await hashPassword(pw), sha(recoveryCode.replace(/-/g, '')), u.id);
+      const changed = run('UPDATE users SET pw_hash = ?, totp_enabled = 0, totp_secret = NULL, recovery_hash = ? WHERE id = ? AND recovery_hash=? AND deleted_at IS NULL AND suspended=0', await hashPassword(pw), sha(recoveryCode.replace(/-/g, '')), u.id,u.recovery_hash);
+      if (!changed.changes) throw new HttpError(401,'invalid recovery details');
+      run('DELETE FROM passkeys WHERE user_id=?',u.id);
       run('DELETE FROM sessions WHERE user_id = ?', u.id); dropUserSockets(u.id);
       return [200, { token: newSession(u.id, req.headers['user-agent']), user: { id: u.id, username: u.username }, recoveryCode }];
     }
@@ -501,6 +532,34 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
 
     // ---- account ----
+    if (keys && method === 'GET' && path === '/me/passkeys') return [200,{keys:keys.list(user.id)}];
+    if (method === 'POST' && (path === '/me/recovery-code' || (keys && ['/me/passkeys/options','/me/passkeys/register','/me/passkeys/remove'].includes(path)))) {
+      lim('manage-keys:'+user.id,12,600000);
+      const b = await jbody(req), u = fullUser();
+      const valid = () => authUser(auth)?.id === u.id && !u.is_bot;
+      if (keys && path === '/me/passkeys/register') {
+        await keys.enroll(user.id,user.token_hash,b,valid);
+        return [201,{ok:true}];
+      }
+      if (!await verifyPassword(String(b.password ?? ''),u.pw_hash) || !valid()) throw new HttpError(401,'Invalid password');
+      const current = fullUser();
+      if (current.pw_hash !== u.pw_hash) throw new HttpError(401,'Sign in again');
+      if (current.totp_enabled) {
+        const step = totpVerify(current.totp_secret,String(b.totp ?? ''));
+        if (step === null || step <= current.totp_last_step) throw new HttpError(401,'Enter a fresh two-factor code');
+        run('UPDATE users SET totp_last_step=? WHERE id=?',step,user.id);
+      }
+      if (path === '/me/recovery-code') {
+        const recoveryCode = newRecoveryCode();
+        run('UPDATE users SET recovery_hash=? WHERE id=?',sha(recoveryCode.replace(/-/g,'')),user.id);
+        return [200,{recoveryCode}];
+      }
+      if (path === '/me/passkeys/remove') {
+        run('DELETE FROM passkeys WHERE user_id=? AND id=?',user.id,String(b.id));
+        return [200,{ok:true}];
+      }
+      return [200,await keys!.enrollment(user.id,u.username,user.token_hash)];
+    }
     if (method === 'POST' && path === '/logout') { run('DELETE FROM sessions WHERE token_hash = ?', user.token_hash); dropSessionSockets(user.token_hash); return [200, { ok: true }]; }
     if (method === 'GET' && path === '/me') return [200, { user: me(fullUser()) }];
     if (method === 'PUT' && path === '/me/status') {
@@ -1545,6 +1604,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const packages: { deviceId: string; keyPackage: string }[] = [];
       tx(() => {
         for (const d of all<{ id: string }>('SELECT id FROM devices WHERE user_id = ?', tu.id)) {
+          if (url.searchParams.has('device') && url.searchParams.get('device') !== d.id) continue;
           const kp = one<{ id: number; data: Uint8Array }>('SELECT id, data FROM key_packages WHERE device_id = ? AND used = 0 ORDER BY id LIMIT 1', d.id);
           if (!kp) continue;
           run('UPDATE key_packages SET used = 1 WHERE id = ?', kp.id);
@@ -1552,6 +1612,45 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         }
       });
       return [200, { userId: tu.id, packages }];
+    }
+    if (method === 'GET' && m(`/dms/${ID}/changes`)) {
+      const cid = r![1];
+      requireRole(cid,user.id,'member');
+      const c = one("SELECT kind,owner_id,mls_epoch FROM communities WHERE id=? AND kind!='community' AND e2ee=1",cid);
+      if (!c) throw new HttpError(404,'No encrypted DM');
+      const epoch = Number(url.searchParams.get('epoch'));
+      if (!Number.isSafeInteger(epoch) || epoch < 1) throw new HttpError(400,'Invalid epoch');
+      const change = one('SELECT author_id,data FROM mls_commits WHERE community_id=? AND epoch=?',cid,epoch);
+      const rows = change ? all(`SELECT m.id,m.seq,m.author_id,m.ciphertext FROM messages m JOIN channels ch ON ch.id=m.channel_id
+        WHERE ch.community_id=? AND COALESCE(m.epoch,1)=? AND m.seq>? AND m.deleted=0 ORDER BY m.seq LIMIT 200`,cid,epoch,Number(url.searchParams.get('after') || 0)) : [];
+      return [200,{epoch:c.mls_epoch || 1,owner:c.owner_id,kind:c.kind,
+        members:all('SELECT user_id AS id FROM members WHERE community_id=?',cid),
+        messages:rows.map(row => ({id:row.id,seq:row.seq,authorId:row.author_id,ciphertext:Buffer.from(row.ciphertext).toString('base64')})),
+        change:change && {author:change.author_id,data:Buffer.from(change.data).toString('base64')}}];
+    }
+    if (method === 'POST' && m(`/dms/${ID}/changes`)) {
+      const cid = r![1], b = await jbody(req);
+      lim('dm-changes:'+user.id,20,3600000);
+      requireRole(cid,user.id,'member');
+      const c = one("SELECT * FROM communities WHERE id=? AND kind!='community' AND e2ee=1 AND mls_ready=1",cid);
+      if (!c || dmRequest(cid,user.id)) throw new HttpError(403,'Unavailable DM');
+      if ((c.mls_epoch || 1) !== b.epoch) throw new HttpError(409,'Refresh membership and retry');
+      const target = one('SELECT user_id AS id FROM devices WHERE id=?',String(b.device));
+      if (!target || ![b.commit,b.welcome].every(x => typeof x === 'string' && x.length && /^[a-zA-Z0-9+/]+={0,2}$/.test(x))) throw new HttpError(400,'Invalid change');
+      const members = all('SELECT user_id AS id FROM members WHERE community_id=?',cid);
+      const adding = target.id !== user.id;
+      if (adding && (c.kind !== 'group' || c.owner_id !== user.id || members.length >= 10 ||
+          members.some(u => u.id === target.id || blocked(u.id,target.id)) ||
+          !one("SELECT 1 FROM friendships WHERE user_a=? AND user_b=? AND status='accepted'",...pair(user.id,target.id))))
+        throw new HttpError(403,'Only the group creator can add an unblocked friend');
+      tx(() => {
+        if (adding) run("INSERT INTO members (community_id,user_id,role,joined_at,dm_join_epoch) VALUES (?,?,'member',?,?)",cid,target.id,now(),b.epoch+1);
+        run('INSERT INTO mls_commits (community_id,epoch,author_id,data,created_at) VALUES (?,?,?,?,?)',cid,b.epoch,user.id,Buffer.from(b.commit,'base64'),now());
+        run('INSERT INTO welcomes (community_id,device_id,data,created_at,dm_epoch) VALUES (?,?,?,?,?)',cid,b.device,Buffer.from(b.welcome,'base64'),now(),b.epoch+1);
+        run('UPDATE communities SET mls_epoch=? WHERE id=?',b.epoch+1,cid);
+      });
+      for (const id of new Set([...members.map(m => m.id),target.id])) notifyUser(id,{type:'dm.changed',dmId:cid});
+      return [200,{ok:true}];
     }
     if (method === 'POST' && m(`/dms/${ID}/mls`)) {
       const c = one<any>("SELECT * FROM communities WHERE id = ? AND kind != 'community'", r![1]);
@@ -1576,10 +1675,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const did = url.searchParams.get('deviceId') ?? '';
       const dev = one<any>('SELECT * FROM devices WHERE id = ?', did);
       if (!dev || dev.user_id !== user.id) throw new HttpError(404, 'unknown device');
-      return [200, { welcomes: all<any>('SELECT id, community_id, data FROM welcomes WHERE device_id = ? ORDER BY id LIMIT 50', did).map((w) => ({
+      return [200, { welcomes: all<any>('SELECT id, community_id, data, dm_epoch FROM welcomes WHERE device_id = ? ORDER BY id LIMIT 50', did).map((w) => ({
         id: w.id, communityId: w.community_id, welcome: Buffer.from(w.data).toString('base64'),
         kind: commKind(w.community_id), roster: all<any>('SELECT user_id FROM mls_roster WHERE community_id = ?', w.community_id).map((x) => x.user_id),
-        members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ?', w.community_id) })) }];
+        members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND m.dm_join_epoch <= ?', w.community_id,w.dm_epoch) })) }];
     }
     if (method === 'DELETE' && m('/e2ee/welcomes/(\\d+)')) {
       const w = one<any>('SELECT w.id, d.user_id FROM welcomes w JOIN devices d ON d.id = w.device_id WHERE w.id = ?', Number(r![1]));
@@ -1915,6 +2014,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           return;
         }
         if (!c.userId) return;
+        const sfu = media?.current;
+        if (m.type === 'voice.join' && media && !sfu) throw new HttpError(503,'Media server restarting. Try again shortly.');
         if (m.type === 'sfu.request' && sfu && c.voiceChannel) {
           channelFor(c.voiceChannel,c.userId);
           sfu.request(c,m);
@@ -2018,7 +2119,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   return {
     server, port,
     close: () => new Promise<void>((done) => {
-      sfu?.close(); clearInterval(hb); clearInterval(sweepTimer); if (backupTimer) clearInterval(backupTimer);
+      media?.close(); clearInterval(hb); clearInterval(sweepTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       wss.close(() => server.close(() => { db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),

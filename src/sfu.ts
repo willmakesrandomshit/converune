@@ -9,6 +9,36 @@ type Endpoint = {
 };
 export interface MediaOptions { stageCap?:number; ip:string; port?:number; announcedAddress?:string }
 
+// A failed worker invalidates every DTLS transport. Require an explicit rejoin
+// after recovery so microphones never reopen automatically.
+export async function superviseMedia(options:MediaOptions, disconnect:()=>void, start = createForwarder) {
+  let closed = false, delay = 500;
+  let timer:ReturnType<typeof setTimeout> | undefined;
+  let active:Awaited<ReturnType<typeof createForwarder>> | undefined;
+  function retry() {
+    if (closed) return;
+    timer = setTimeout(() => { launch().catch(retry); },delay);
+    delay = Math.min(delay*2,30000);
+  }
+  async function launch() {
+    const instance = await start(options);
+    if (closed) return instance.close();
+    active = instance;
+    instance.onDeath(() => {
+      if (closed || active !== instance) return;
+      active = undefined;
+      disconnect();
+      retry();
+    });
+    delay = 500;
+  }
+  await launch();
+  return {
+    get current() { return active; },
+    close() { closed = true; clearTimeout(timer); active?.close(); active = undefined; }
+  };
+}
+
 export async function createForwarder(options: MediaOptions) {
   const worker = await createWorker();
   const server = await worker.createWebRtcServer({
@@ -107,5 +137,7 @@ export async function createForwarder(options: MediaOptions) {
     }
     c.chain = c.chain.then(() => run(c)).then(data => respond(data),() => respond(null,'Media request denied or unavailable'));
   }
-  return { join, leave, silence, request, close:() => worker.close() };
+  return { join, leave, silence, request,
+    onDeath(callback:()=>void) { worker.once('died',callback); if (worker.closed) callback(); },
+    close:() => worker.close() };
 }

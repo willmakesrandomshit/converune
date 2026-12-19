@@ -128,6 +128,7 @@ export class E2EE {
         } catch { /* not the key package this Welcome was made for */ }
       }
       if (!state) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
+      if (td.decode(state.groupContext.groupId) !== w.communityId) throw Error('Welcome belongs to another chat');
       const problem = isComm ? this._checkRoster(state, new Set([...w.roster, ...w.members.map((m) => m.id)])) : this._checkMembers(state, w.members);
       if (problem) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); throw new Error('rejected group: ' + problem); }
       kps.splice(used, 1); await this.store.set('kps', kps);
@@ -292,6 +293,75 @@ export class E2EE {
     throw last;
   }
 
+  // Membership changes share the send lock. Drain the preceding epoch before adopting
+  // an add-only commit. Keep the creator's provisional state for interrupted responses.
+  async ensureDmEpoch(id,epoch) {
+    if (Number((await this._load(id)).groupContext.epoch) < epoch) await this.syncDm(id);
+  }
+  syncDm(id) { return this._lock(id, () => this._syncDm(id)); }
+  async _syncDm(id) {
+    let after = 0;
+    for (;;) {
+      let state = await this._load(id);
+      const epoch = Number(state.groupContext.epoch);
+      const log = await this.api('GET', `/dms/${id}/changes?epoch=${epoch}&after=${after}`);
+      if (!log.change) {
+        if (log.epoch !== epoch) throw Error('Missing DM membership change');
+        return;
+      }
+      for (const m of log.messages) {
+        after = m.seq;
+        if (await this.store.get('pt:'+m.id)) continue;
+        try {
+          const x = await processMessage({context:this.ctx,state,message:decode(mlsMessageDecoder,base64ToBytes(m.ciphertext))});
+          if (x.kind !== 'applicationMessage' || uidOf(state.ratchetTree[x.senderLeafIndex*2].leaf) !== m.authorId) continue;
+          state = x.newState;
+          await this.store.set('pt:'+m.id,sanitizePayload(JSON.parse(td.decode(x.message))) ?? {t:'bad'});
+        } catch { /* unavailable past ciphertext must not prevent a later commit */ }
+      }
+      await this._save(id,state);
+      if (log.messages.length === 200) continue;
+      const pending = await this.store.get('dm-pending:'+id);
+      if (pending?.commit === log.change.data) {
+        await this.store.set('grp:'+id,pending.state);
+      } else {
+        const x = await processMessage({context:this.ctx,state,message:decode(mlsMessageDecoder,base64ToBytes(log.change.data))});
+        const sender = state.ratchetTree[x.senderLeafIndex*2]?.leaf;
+        if (!sender || uidOf(sender) !== log.change.author || x.kind !== 'newState' || Number(x.newState.groupContext.epoch) !== epoch+1) throw Error('Invalid DM commit');
+        const identities = st => E2EE.leaves(st).map(l => td.decode(l.credential.identity));
+        const old = identities(state), next = identities(x.newState);
+        const added = next.filter(i => !old.includes(i));
+        const account = added[0]?.split('.')[0];
+        if (added.length !== 1 || next.length !== old.length+1 || old.some(i => !next.includes(i)) ||
+          !log.members.some(m => m.id === account) ||
+          (account !== log.change.author && (log.kind !== 'group' || log.owner !== log.change.author || old.some(i => i.startsWith(account+'.')))))
+          throw Error('Rejected unexpected DM roster change');
+        await this._save(id,x.newState);
+      }
+      await this.store.del('dm-pending:'+id);
+      after = 0;
+    }
+  }
+
+  addToDm(id,username,device) {
+    return this._lock(id,async () => {
+      await this._syncDm(id);
+      const state = await this._load(id), epoch = Number(state.groupContext.epoch);
+      const {userId,packages} = await this.api('GET',`/e2ee/users/${encodeURIComponent(username)}/keypackages`+(device?'?device='+encodeURIComponent(device):''));
+      const p = packages[0];
+      if (!p || (device && (device !== p.deviceId || this.userId !== userId))) throw Error('No matching encryption device');
+      const msg = decode(mlsMessageDecoder,base64ToBytes(p.keyPackage));
+      const ident = userId+'.'+p.deviceId;
+      if (td.decode(msg.keyPackage.leafNode.credential.identity) !== ident || E2EE.leaves(state).some(l => td.decode(l.credential.identity) === ident)) throw Error('Invalid or existing device');
+      const proposal = await processKeyPackage({context:this.ctx,state,keyPackage:msg.keyPackage});
+      const r = await createCommit({context:this.ctx,state,extraProposals:[proposal],ratchetTreeExtension:true});
+      const commit = bytesToBase64(encode(mlsMessageEncoder,r.commit));
+      await this.store.set('dm-pending:'+id,{commit,state:encode(clientStateEncoder,r.newState)});
+      await this.api('POST',`/dms/${id}/changes`,{epoch,device:p.deviceId,commit,welcome:bytesToBase64(encode(mlsMessageEncoder,r.welcome))});
+      await this._syncDm(id);
+    });
+  }
+
   /** Short code both people can compare out of band (any difference means someone is not who they appear to be). */
   async fingerprint(dmId) {
     const st = await this._load(dmId);
@@ -305,16 +375,16 @@ export class E2EE {
   async send(dmId, channelId, payload, attachmentIds = []) {
     const clean = sanitizePayload(payload);
     if (!clean) throw new Error('invalid message');
-    const { bytes, nonce } = await this._lock(dmId, async () => {
+    const { bytes, nonce, epoch } = await this._lock(dmId, async () => {
       const st = await this._load(dmId);
       const x = await createApplicationMessage({ context: this.ctx, state: st, message: te.encode(JSON.stringify(clean)) });
       await this._save(dmId, x.newState); x.consumed?.forEach(zeroOutUint8Array);
-      return { bytes: bytesToBase64(encode(mlsMessageEncoder, x.message)), nonce: crypto.randomUUID() };
+      return { bytes: bytesToBase64(encode(mlsMessageEncoder, x.message)), nonce: crypto.randomUUID(), epoch:Number(st.groupContext.epoch) };
     });
     let last;
     for (let i = 0; i < 5; i++) {
       try {
-        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, nonce, attachmentIds });
+        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, nonce, attachmentIds, epoch });
         await this.store.set('pt:' + m.id, { ...clean, _mine: true });
         return m;
       } catch (e) { last = e; if (e.status && e.status < 500 && e.status !== 429) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i)); }
@@ -327,17 +397,19 @@ export class E2EE {
     const hit = await this.store.get('pt:' + m.id);
     if (hit) return hit;
     if (m.deleted || !m.ciphertext) return { t: 'gone' };
-    if (m.authorId === this.userId) return { t: 'lost', reason: 'it was sent from another device' };
+
     return this._lock(dmId, async () => {
       const again = await this.store.get('pt:' + m.id); if (again) return again;
       let res;
       try {
         const st = await this._load(dmId);
         const x = await processMessage({ context: this.ctx, state: st, message: decode(mlsMessageDecoder, base64ToBytes(m.ciphertext)) });
+        if (x.kind !== 'applicationMessage' || uidOf(st.ratchetTree[x.senderLeafIndex*2].leaf) !== m.authorId) throw Error('Unexpected sender');
         await this._save(dmId, x.newState); x.consumed?.forEach(zeroOutUint8Array);
         if (x.kind === 'newState') res = { t: 'ctl' };
         else res = sanitizePayload(JSON.parse(td.decode(x.message))) ?? { t: 'bad' };
       } catch (e) { res = { t: 'lost', reason: 'cannot be decrypted on this device' }; }
+      if (res.t === 'lost' && (m.authorId === this.userId || m.epoch > 1)) return (await this.store.get('pt:'+m.id)) ?? res;
       await this.store.set('pt:' + m.id, res);
       return res;
     });

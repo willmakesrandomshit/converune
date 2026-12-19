@@ -167,3 +167,35 @@ test('e2ee: setup rules, idempotent sends, blocking, account deletion wipes ciph
   assert.equal((db.prepare('SELECT COUNT(*) n FROM key_packages WHERE user_id = ?').get(alice.id) as any).n, 0, 'key packages cascade-deleted');
   db.close(); rmSync(dir, { recursive: true, force: true });
 });
+
+test('DM changes: verified device, private history, stale sends, group friend and sender on two devices', async () => {
+  const {app,base} = await setup();
+  try {
+    const [a,b,c,d] = await Promise.all(['alice','bob','carol','dave'].map(name => reg(base,name)));
+    const [A,B,C,D] = await Promise.all([a,b,c,d].map(u => e2eeClient(base,u)));
+    const dm = await newDm(base,a,A,['bob','carol']);
+    await B.c.syncWelcomes(); await C.c.syncWelcomes();
+    const old = await B.c.send(dm.id,dm.channelId,{t:'m',text:'before'});
+    const other = await e2eeClient(base,b);
+    await B.c.addToDm(dm.id,'bob',other.c.deviceId);
+    assert.deepEqual(await other.c.syncWelcomes(),[dm.id]);
+    assert.equal((await other.c.decrypt(dm.id,old)).t,'lost');
+    await assert.rejects(A.c.send(dm.id,dm.channelId,{t:'m',text:'stale'}),/membership/);
+    await A.c.syncDm(dm.id);
+    assert.equal((await A.c.decrypt(dm.id,old)).text,'before');
+    const mid = await other.c.send(dm.id,dm.channelId,{t:'m',text:'linked'});
+    assert.equal((await B.c.decrypt(dm.id,mid)).text,'linked');
+    await assert.rejects(A.c.addToDm(dm.id,'dave'),/friend/);
+    await A.api('POST','/friends',{username:'dave'});
+    await D.api('POST','/friends',{username:'alice'});
+    await A.c.addToDm(dm.id,'dave');
+    assert.deepEqual(await D.c.syncWelcomes(),[dm.id]);
+    assert.equal((await D.c.decrypt(dm.id,mid)).t,'lost');
+    const latest = await D.c.send(dm.id,dm.channelId,{t:'m',text:'joined'});
+    for (const client of [A,B,other,C]) {
+      await client.c.syncDm(dm.id);
+      assert.equal((await client.c.decrypt(dm.id,latest)).text,'joined');
+      assert.equal(await client.c.fingerprint(dm.id),await D.c.fingerprint(dm.id));
+    }
+  } finally {await app.close();}
+});
