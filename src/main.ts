@@ -11,6 +11,10 @@ if (process.env.ICE_SERVERS) {
   try { iceServers = JSON.parse(process.env.ICE_SERVERS); } catch { console.error('ICE_SERVERS is not valid JSON; using defaults'); }
 }
 const app = await createApp({
+  media: process.env.SFU_IP ? {
+    stageCap:Number(process.env.SFU_STAGE_CAP ?? 8), ip:process.env.SFU_IP, port:Number(process.env.SFU_PORT ?? 44444),
+    announcedAddress:process.env.SFU_ANNOUNCED_ADDRESS || undefined,
+  } : undefined,
   port: Number(process.env.PORT ?? 8080),
   host: process.env.HOST ?? '127.0.0.1',
   dbPath: process.env.DB_PATH ?? defaultDbPath(dataDir),

@@ -1,4 +1,6 @@
 // Converune web client. No framework, no external requests. All user text is rendered with DOM text nodes (never innerHTML).
+import { createIndex } from './search-index.js';
+let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -182,13 +184,14 @@ $('#forgot').onclick = async () => {
 function idbStore(name) {
   const open = new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
   const tx = async (mode, fn) => { const db = await open; return new Promise((res, rej) => { const t = db.transaction('kv', mode); const out = fn(t.objectStore('kv')); t.oncomplete = () => res(out.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
-  return { get: (k) => tx('readonly', (st) => st.get(k)), set: (k, v) => tx('readwrite', (st) => st.put(v, k)), del: (k) => tx('readwrite', (st) => st.delete(k)) };
+  return { clear: () => tx('readwrite',st => st.clear()), get: (k) => tx('readonly', (st) => st.get(k)), set: (k, v) => tx('readwrite', (st) => st.put(v, k)), del: (k) => tx('readwrite', (st) => st.delete(k)) };
 }
 async function initE2ee() {
   try {
     const lib = await import(BASE + '/assets/e2ee.js'); S.e2eeLib = lib; const { E2EE } = lib;
     S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store: idbStore('concord-e2ee-' + S.me.id) /* legacy name kept so existing keys survive the rename */, userId: S.me.id });
     await S.e2ee.init();
+    localIndex = createIndex(idbStore('converune-index:'+BASE+':'+S.me.id));
   } catch (e) { S.e2ee = null; S.e2eeError = e.message; console.warn('end-to-end encryption unavailable', e); }
 }
 async function syncE2ee() {
@@ -220,6 +223,7 @@ async function composerState(ch) {
   }
   if (S.chan?.id !== ch.id) return;
   if (ok && ch.kind === 'announce' && !hasPerm('post_announcements')) { ok = false; why = 'Only admins and authorized roles can publish announcements'; }
+  if (ok && ch.archived) { ok = false; why = 'Archived thread • read only'; }
   if (ok && ch.canSend === false) { ok = false; why = 'You can read this channel but not post in it'; }
   $('#text').disabled = !ok; $('#send').disabled = !ok; if (!ok) $('#text').placeholder = why;
 }
@@ -232,7 +236,7 @@ async function rebuild() {
   if (!(await S.e2ee.hasGroup(gid))) { S.msgs.clear(); render(); return; }
   if (ch.cid) await S.e2ee.syncCommunity(gid).catch((e) => { toast(e.message); });
   const view = await S.e2ee.view(gid, [...S.raw.values()], { community: !!ch.cid });
-  if (gen !== rebuildGen || S.chan?.id !== ch.id) return;
+  if (gen !== rebuildGen || S.chan !== ch) return;
   S.msgs = new Map(view.map((m) => [m.id, m])); render();
 }
 const gidOf = (ch) => ch.dmId ?? ch.cid;
@@ -247,7 +251,7 @@ async function boot() {
   S.names.set(S.me.id, S.me.username);
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = true; $('#app').hidden = false;
-  try { await refresh(); if (location.hash.startsWith('#/chat/')) await followLink(); connect(); window.__converuneReady = true; }
+  try { await refresh(); if (location.hash.startsWith('#/chat/')) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
@@ -343,7 +347,7 @@ async function refresh() {
   if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
   if (S.chan && S.cur) {
     const live = S.cur.channels.find(ch => ch.id === S.chan.id);
-    if (live) { S.chan.canSend = live.canSend; composerState(S.chan); }
+    if (live) { S.chan.canSend = live.canSend; S.chan.archived = live.archived; threadTools(S.chan); if (live.kind === 'forum') drawForum(); else composerState(S.chan); }
   }
   drawNav(); drawSidebar(); updateTitle();
   runE2ee();
@@ -368,7 +372,7 @@ async function runE2ee() { // encryption housekeeping runs in the background, on
       if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
   if (S.chan && S.cur) {
     const live = S.cur.channels.find(ch => ch.id === S.chan.id);
-    if (live) { S.chan.canSend = live.canSend; composerState(S.chan); }
+    if (live) { S.chan.canSend = live.canSend; S.chan.archived = live.archived; threadTools(S.chan); if (live.kind === 'forum') drawForum(); else composerState(S.chan); }
   }
     } while (e2eeAgain);
   } finally { e2eeRunning = false; }
@@ -625,7 +629,7 @@ function showShortcuts() {
 }
 function openDm(d) { if (!d) return messageRequests(); S.cur = null; S.mode = 'dm'; S.emoji = new Map(); drawNav(); return open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
 function clearChat(t) {
-  switchDraft(null); $('#present').hidden = true; $('#forum').hidden = true; $('#msgs').hidden = false;
+  threadTools(null); switchDraft(null); $('#present').hidden = true; $('#forum').hidden = true; $('#msgs').hidden = false;
   S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); render(); $('#older').hidden = true; $('#composer').hidden = true;
   if (S.mode === 'community' && !S.communities.length || S.mode === 'dm' && !S.dms.length) {
     const dm = S.mode === 'dm';
@@ -656,7 +660,7 @@ async function open(ch, title, dmId) {
     if (!ok) return;
     accepted.add(restricted.id);
   }
-  switchDraft(ch.id); timelineStart = null; historical = false; $('#present').hidden = true;
+  threadTools(ch); switchDraft(ch.id); timelineStart = null; historical = false; $('#present').hidden = true;
   if (S.cur && !ch.parentChannelId) remember('last', S.cur.id, ch.id);
   $('#msgs').replaceChildren();
   $('#forum').hidden = true; $('#msgs').hidden = false;
@@ -858,6 +862,7 @@ timeline.onscroll = () => {
 };
 function forgetChannel(id) {
   clearTimeout(readTimers.get(id)); readTimers.delete(id);
+  localIndex?.forget(id).catch(() => {});
   drafts.delete(id); accepted.delete(id); localStorage.removeItem(cacheKey(id));
 }
 function markRead() {
@@ -928,7 +933,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     }
     const sl = /^\/([a-z0-9_-]*)$/.exec(input.value);
     if (sl && S.mode === 'community') {
-      items = [{ name: 'poll', description: 'Ask the channel a question' }, ...S.commands].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
+      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, ...S.commands].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
       if (!items.length) return hide(); range = [0, input.value.length]; sel = 0; box.hidden = false; return draw();
     }
     const pos = input.selectionStart ?? input.value.length, m = /(?:^|\s):([A-Za-z0-9_]{2,})$/.exec(input.value.slice(0, pos));
@@ -956,19 +961,39 @@ function parsePoll(text) {
   return opts.every(Boolean) ? { question: lines[0].slice(3), opts } : null;
 }
 function pollEl(m, poll) {
+  const ended = m.poll && m.poll.endsAt <= Date.now();
+  const selected = o => !!m.reactions.find(r => r.emoji === o.emoji)?.users.includes(S.me.id);
   const total = poll.opts.reduce((n, o) => n + (m.reactions.find((r) => r.emoji === o.emoji)?.users.length ?? 0), 0);
   const mineNow = poll.opts.find((o) => m.reactions.find((r) => r.emoji === o.emoji)?.users.includes(S.me.id));
   return el('div', { className: 'poll', role: 'group', 'aria-label': 'Poll: ' + poll.question }, el('b', { textContent: poll.question }),
     ...poll.opts.map((o) => {
       const n = m.reactions.find((r) => r.emoji === o.emoji)?.users.length ?? 0, pct = total ? Math.round((n / total) * 100) : 0;
       const bar = el('i', { className: 'pbar' }); bar.style.setProperty('width', pct + '%');
-      return el('button', { type: 'button', className: 'popt' + (mineNow === o ? ' mine' : ''), 'aria-pressed': String(mineNow === o), onclick: async () => { if (mineNow && mineNow !== o) await react(m, mineNow.emoji, false); await react(m, o.emoji, mineNow !== o); } }, bar, el('span', { className: 'ptxt', textContent: `${o.emoji} ${o.label}` }), el('span', { className: 'pn', textContent: `${n} · ${pct}%` }));
-    }), el('small', { textContent: `${total} vote${total === 1 ? '' : 's'}. Votes are reactions, so everyone in the channel can see who voted.` }));
+      return el('button', { type: 'button', disabled:!!ended, className: 'popt' + (selected(o) ? ' mine' : ''), 'aria-pressed': String(selected(o)), onclick: async () => { if (!m.poll && mineNow && mineNow !== o) await react(m, mineNow.emoji, false); await react(m, o.emoji, !selected(o)); } }, bar, el('span', { className: 'ptxt', textContent: `${o.emoji} ${o.label}` }), el('span', { className: 'pn', textContent: `${n} · ${pct}%` }));
+    }), el('small', { textContent: `${total} vote${total === 1 ? '' : 's'}. Votes are reactions, so everyone in the channel can see who voted.` }),
+    m.poll && el('small',{textContent:(m.poll.multiple ? 'Multiple choices' : 'One choice')+' · '+(ended ? 'Final results' : 'Closes '+new Date(m.poll.endsAt).toLocaleString())}),
+    m.poll && !ended && (m.authorId === S.me.id || hasPerm('delete_messages')) && btn('End poll', async () => {
+      try { await api('POST',`/messages/${m.id}/close-poll`,{}); } catch(e) { toast(e.message); }
+    }));
 }
+setInterval(() => {
+  for (const row of timeline.children) {
+    const m = row.message;
+    if (m?.poll && m.poll.endsAt <= Date.now() && row.querySelector('.popt:enabled')) row.querySelector('.poll').replaceWith(pollEl(m,parsePoll(m.content)));
+  }
+},5000);
 const stickerOf = (text) => { const n = emojiName(String(text ?? '').trim()); return n && S.stickerNames.has(n) ? n : null; };
 function stickerEl(n) { const i = emojiImg(n, S.emoji.get(n)); i.className = 'sticker'; return i; }
 function componentsEl(m) {
-  return el('div', { className: 'comps' }, ...m.components.map((c) => el('button', { type: 'button', className: 'comp ' + c.style, textContent: c.label, onclick: async () => { try { await api('POST', `/messages/${m.id}/components/${encodeURIComponent(c.id)}`); } catch (e) { toast(e.message); } } })));
+  return el('div',{className:'comps'},...m.components.map(c => {
+    const invoke = async value => {
+      try { await api('POST',`/messages/${m.id}/components/${encodeURIComponent(c.id)}`,{value}); }
+      catch(e) { toast(e.message); }
+    };
+    if (c.choices) return el('select',{'aria-label':c.label,onchange:e => {invoke(e.target.value);e.target.selectedIndex=0;}},
+      el('option',{textContent:c.label,disabled:true,selected:true}),...c.choices.map(x => el('option',{textContent:x,value:x})));
+    return el('button',{type:'button',className:'comp '+c.style,textContent:c.label,onclick:()=>invoke()});
+  }));
 }
 const previews = new Map();
 function previewEl(m, col) {
@@ -979,10 +1004,22 @@ function previewEl(m, col) {
   col.append(card);
 }
 const threadBtn = (m) => el('button', { type: 'button', className: 'threadbtn', textContent: `💬 ${m.thread.count} ${m.thread.count === 1 ? 'reply' : 'replies'} in thread`, onclick: () => openThread(m.thread.id) });
+function threadTools(ch) {
+  const bar = $('#threadTools'); bar.replaceChildren(); bar.hidden = ch?.kind !== 'thread';
+  if (bar.hidden) return;
+  const parent = S.cur?.channels.find(c => c.id === ch.parentChannelId);
+  if (parent) bar.append(btn('← '+parent.name, () => open(parent)));
+  if (ch.archived) bar.append(el('strong',{textContent:'Archived'}));
+  for (const tag of ch.tags ?? []) bar.append(el('span',{className:'tagchip',textContent:tag}));
+  if (hasPerm('manage_channels') || hasPerm('manage_threads')) bar.append(btn(ch.archived ? 'Reopen' : 'Archive',async () => {
+    try { await api('PATCH',`/threads/${ch.id}`,{archived:!ch.archived}); await refresh(); }
+    catch(e) { toast(e.message); }
+  }));
+}
 function openThread(id) {
   const ch = S.cur?.channels.find((c) => c.id === id); if (!ch) return toast('That thread is not available');
   const parent = S.cur.channels.find((c) => c.id === ch.parentChannelId);
-  open(ch, `↳ ${ch.name}` + (parent ? ` · #${parent.name}` : ''));
+  return open(ch, `↳ ${ch.name}` + (parent ? ` · #${parent.name}` : ''));
 }
 async function startThread(m) {
   try {
@@ -1000,17 +1037,26 @@ function drawForum() {
   const ch = S.chan; if (!ch || ch.kind !== 'forum') return;
   const posts = S.cur.channels.filter((c) => c.parentChannelId === ch.id).reverse();
   const filter = el('input',{type:'search',placeholder:'Filter posts', 'aria-label':'Filter posts'});
-  filter.oninput = () => { for (const row of document.querySelectorAll('#forum .posts li')) row.hidden = !row.textContent.toLowerCase().includes(filter.value.toLowerCase()); };
+  const tags = [...new Set(posts.flatMap(post => post.tags ?? []))].sort();
+  const facet = el('select',{'aria-label':'Filter by tag'},el('option',{textContent:'All tags',value:''}),...tags.map(t => el('option',{textContent:t,value:t})));
+  const status = el('select',{'aria-label':'Post status'},...['Active','Archived','All posts'].map(t => el('option',{textContent:t})));
+  filter.oninput = facet.onchange = status.onchange = () => {
+    for (const row of document.querySelectorAll('#forum .posts li')) {
+      const post = posts[row.order]; if (!post) continue;
+      row.hidden = !row.textContent.toLowerCase().includes(filter.value.toLowerCase()) ||
+        (facet.value && !post.tags.includes(facet.value)) || (status.value !== 'All posts' && post.archived !== (status.value === 'Archived'));
+    }
+  };
   const sort = el('select',{'aria-label':'Sort posts'}, ...['Newest','Oldest','Title','Unread'].map(name => el('option',{textContent:name})));
   sort.onchange = () => {
     const list = $('#forum .posts'), rows = [...list.children];
     rows.sort((a,b) => sort.value === 'Title' ? a.textContent.localeCompare(b.textContent) : sort.value === 'Unread' ? Number(!!b.querySelector('.pill'))-Number(!!a.querySelector('.pill')) : (sort.value === 'Oldest' ? -1 : 1)*(a.order-b.order));
     list.append(...rows);
   };
-  $('#forum').replaceChildren(el('div', { className: 'fhead' }, el('h2', { textContent: ch.name }), filter, sort, btn('New post', async () => {
-    const v = await ask('New post', [{ name: 'title', label: 'Title', max: 100 }, { name: 'body', label: 'What do you want to discuss?', max: 2000 }], { ok: 'Post' }); if (!v) return;
-    try { const t = await api('POST', `/channels/${ch.id}/posts`, { title: v.title }); await refresh(); openThread(t.id); await sleep(400); $('#text').value = v.body; $('#composer').requestSubmit(); } catch (e) { toast(e.message); }
-  }, 'btn')), el('ul', { className: 'posts' }, ...(posts.length ? posts.map((c,order) => el('li', {order}, el('button', { type: 'button', onclick: () => openThread(c.id) }, el('b', { textContent: c.title ?? c.name }), c.unread ? el('span', { className: 'pill', textContent: num(c.unread) }) : null))) : [el('li', { className: 'fine', textContent: 'No posts yet. Start the first one.' })])));
+  $('#forum').replaceChildren(el('div', { className: 'fhead' }, el('h2', { textContent: ch.name }), filter, facet, status, sort, btn('New post', async () => {
+    const v = await ask('New post', [{ name: 'title', label: 'Title', max: 100 }, { name: 'body', label: 'What do you want to discuss?', max: 2000 }, {name:'tags',label:'Up to five tags, separated by commas. Titles and tags are visible to the server.',max:124,required:false}], { ok: 'Post' }); if (!v) return;
+    try { const t = await api('POST', `/channels/${ch.id}/posts`, { title: v.title, tags:v.tags.split(',').map(tag => tag.trim()).filter(Boolean) }); await refresh(); await openThread(t.id); if (S.chan?.id !== t.id) return; $('#text').value = v.body; $('#composer').requestSubmit(); } catch (e) { toast(e.message); }
+  }, 'btn')), el('ul', { className: 'posts' }, ...(posts.length ? posts.map((c,order) => el('li', {order,hidden:c.archived}, el('button', { type: 'button', onclick: () => openThread(c.id) }, el('b', { textContent: c.title ?? c.name }), ...(c.tags ?? []).map(t => el('span',{className:'tagchip',textContent:t})), c.unread ? el('span', { className: 'pill', textContent: num(c.unread) }) : null))) : [el('li', { className: 'fine', textContent: 'No posts yet. Start the first one.' })])));
 }
 async function checkOnboarding(id) {
   try {
@@ -1029,13 +1075,30 @@ async function eventsDialog() {
       e.channelId && c.channels.some((x) => x.id === e.channelId) ? btn('Open channel', () => { closeDlg(); const ch = c.channels.find((x) => x.id === e.channelId); (isVoice(ch.kind) ? joinVoice(ch) : open(ch)); }) : null,
       admin ? btn('Delete', async () => { try { await api('DELETE', `/events/${e.id}`); eventsDialog(); } catch (x) { toast(x.message); } }, 'danger') : null))) : [el('p', { textContent: 'No upcoming events.' })]),
     admin ? btn('New event', async () => {
-      closeDlg(); const v = await ask('New event', [{ name: 'title', label: 'Title', max: 100 }, { name: 'description', label: 'Details (optional)', max: 500, required: false }, { name: 'when', label: 'Starts', type: 'datetime-local' }, { name: 'channelId', label: 'Where', type: 'select', options: [['', 'Anywhere'], ...c.channels.filter((x) => x.kind !== 'thread').map((x) => [x.id, x.name])] }], { ok: 'Schedule' }); if (!v) return;
-      try { await api('POST', `/communities/${c.id}/events`, { title: v.title, description: v.description || null, startsAt: new Date(v.when).getTime(), channelId: v.channelId || null }); } catch (x) { toast(x.message); }
+      closeDlg(); const v = await ask('New event', [{ name: 'title', label: 'Title', max: 100 }, { name: 'description', label: 'Details (optional)', max: 500, required: false }, { name: 'when', label: 'Starts', type: 'datetime-local' },
+      {name:'count',label:'Occurrences (1–26)',type:'number',value:'1'},
+      {name:'everyDays',label:'Repeat interval (fixed UTC time)',type:'select',options:[['7','Weekly'],['1','Daily'],['14','Every two weeks'],['28','Every four weeks']]}, { name: 'channelId', label: 'Where', type: 'select', options: [['', 'Anywhere'], ...c.channels.filter((x) => x.kind !== 'thread').map((x) => [x.id, x.name])] }], { ok: 'Schedule' }); if (!v) return;
+      try { await api('POST', `/communities/${c.id}/events`, { title: v.title, description: v.description || null, startsAt: new Date(v.when).getTime(), count:Number(v.count), everyDays:Number(v.everyDays), channelId: v.channelId || null }); } catch (x) { toast(x.message); }
       eventsDialog();
     }, 'btn') : null);
   await ask('Events', [], { content: box });
 }
 $('#eventsbtn').onclick = eventsDialog;
+const reminded = new Set();
+async function checkEvents() {
+  if (!S.me || !S.token || S.me.presence === 'dnd' || prefs.notify === 'none' || inQuietHours() || !navigator.onLine) return;
+  try {
+    const {events} = await api('GET','/me/reminders');
+    for (const event of events) {
+      if (reminded.has(event.id)) continue;
+      reminded.add(event.id);
+      const text = event.title+' starts at '+fmtTime(event.startsAt);
+      if (document.hidden && window.Notification?.permission === 'granted') new Notification('Converune',{body:'An event you joined starts soon.',tag:event.id});
+      else toast(text);
+    }
+  } catch { /* retry on the next interval */ }
+}
+setInterval(checkEvents,60000);
 // soundboard
 const soundUrls = new Map();
 async function playSound(id) {
@@ -1132,7 +1195,7 @@ async function messageActions(m) {
       btn('Copy message link', () => { closeDlg(); copyLink(S.chan.id, m.id); }),
       btn(recalled('saved',m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); remember('saved',m.id,recalled('saved',m.id) ? null : S.chan.id); toast(recalled('saved',m.id) ? 'Saved on this device' : 'Removed'); }),
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
-      mine && !m.bot ? btn('Edit', () => editMessage(m)) : null,
+      mine && !m.bot && !m.poll ? btn('Edit', () => editMessage(m)) : null,
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
@@ -1256,19 +1319,46 @@ let pollText = null;
 $('#composer').addEventListener('submit', async (ev) => {
   if (historical) { ev.preventDefault(); toast('Jump to present to send your draft'); return; }
   if (uploadCount || field.disabled || $('#composer').hidden) { ev.preventDefault(); if (uploadCount) toast('Wait for the files to finish uploading'); return; }
+  let pollOptions;
   const raw = $('#text').value.trim();
   if (raw.startsWith('/poll ')) {
-    const parts = raw.slice(6).split('|').map((x) => x.trim()).filter(Boolean);
+    let question = raw.slice(6);
+    if (!S.chan.e2ee) {
+      pollOptions = {hours:24,multiple:false};
+      while (/^--(?:multi|hours=\d+)\s/.test(question)) {
+        const [flag] = question.split(/\s+/); question = question.slice(flag.length).trimStart();
+        if (flag === '--multi') pollOptions.multiple = true;
+        else pollOptions.hours = Number(flag.slice(8));
+      }
+    }
+    const parts = question.split('|').map((x) => x.trim()).filter(Boolean);
     if (parts.length < 3 || parts.length > 11) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('Use /poll Question | option | option (2 to 10 options)'); }
     pollText = ['📊 ' + parts[0], ...parts.slice(1).map((o, i) => `${POLL_NUM[i]} ${o}`)].join('\n'); // the input strips newlines, so carry the poll text separately
   } else if (raw.startsWith('/') && S.mode === 'community' && S.chan && !isVoice(S.chan.kind)) {
     const [name, ...rest] = raw.slice(1).split(/\s+/), cmd = S.commands.find((c) => c.name === name.toLowerCase());
-    if (cmd) { ev.preventDefault(); ev.stopImmediatePropagation(); $('#text').value = ''; try { await api('POST', `/channels/${S.chan.id}/commands`, { name: cmd.name, args: rest.join(' '), bot: S.commands.filter((c) => c.name === cmd.name).length > 1 ? cmd.bot : undefined }); toast(`Sent /${cmd.name} to ${cmd.bot}`); } catch (e) { toast(e.message); } return; }
+    if (cmd) {
+      ev.preventDefault(); ev.stopImmediatePropagation();
+      const channel = S.chan, options = {};
+      if (cmd.options?.length) {
+        const values = await ask('/'+cmd.name+' · '+cmd.bot,cmd.options.map(o => ({
+          name:o.name,label:o.name,type:o.type === 'boolean' || o.choices?.length ? 'select' : o.type === 'integer' ? 'number' : 'text',
+          required:o.required,max:400,options:[['','Choose…'],...(o.type === 'boolean' ? ['true','false'] : o.choices ?? []).map(x=>[x,x])],
+        })),{ok:'Run command'});
+        if (!values || channel !== S.chan) return;
+        for (const o of cmd.options) if (values[o.name]) options[o.name] = o.type === 'integer' ? Number(values[o.name]) : o.type === 'boolean' ? values[o.name] === 'true' : values[o.name];
+      }
+      try {
+        await api('POST',`/channels/${channel.id}/commands`,{name:cmd.name,args:rest.join(' '),bot:cmd.bot,options});
+        if (channel === S.chan && field.value.trim() === raw) {field.value='';sizeField();}
+        toast(`Sent /${cmd.name} to ${cmd.bot}`);
+      } catch(e) {toast(e.message);}
+      return;
+    }
   }
   ev.preventDefault();
   const content = pollText ?? $('#text').value.trim(); pollText = null;
   if ((!content && !S.staged.length) || !S.chan) return;
-  const p = { nonce: crypto.randomUUID(), content, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
+  const p = { nonce: crypto.randomUUID(), content, poll:pollOptions, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
   S.pending.set(p.nonce, p); $('#text').value = ''; sizeField(); $('#ac').hidden = true; clearReply(); S.staged = []; drawStaged(); render();
   await trySend(p);
 });
@@ -1280,7 +1370,7 @@ async function trySend(p) {
   }
   for (let i = 0; i < 5; i++) {
     try { // safe to retry: the server dedupes by nonce
-      const m = await api('POST', `/channels/${p.chan}/messages`, { content: p.content, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
+      const m = await api('POST', `/channels/${p.chan}/messages`, { content: p.content, poll:p.poll, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
       S.pending.delete(p.nonce); if (S.chan?.id === p.chan) ingest(m); render(); return;
     } catch (e) {
       if (e.status && e.status < 500 && e.status !== 429) { p.status = 'failed'; p.error = e.message; render(); return; }
@@ -1306,10 +1396,30 @@ $('#searchForm').addEventListener('submit', async (ev) => {
   }
   if (S.cur?.e2ee && channel.kind === 'forum') return toast('Open a post to search encrypted messages on this device');
   if (channel.e2ee) {
-    for (let i=0; i<20 && channel === S.chan && S.hasOlder; i++) await loadOlder();
+    const persist = localIndex && recalled('search','enabled');
+    let pool = null, revision;
+    if (persist) {
+      try {
+        // A fresh channel access check also invalidates snapshots on edits and deletions.
+        revision = (await api('GET',`/channels/${channel.id}/revision`)).revision;
+        pool = await localIndex.candidates(channel.id,revision,q);
+      } catch { /* fall back to live messages */ }
+    }
     if (channel !== S.chan) return;
-    box.append(el('p',{className:'fine',textContent:'Searched on this device only, within loaded history.'}));
-    const hits = ordered().reverse().filter(m => !m.deleted && !m.lost && q.toLowerCase().split(/\s+/).every(term => {
+    const cached = !!pool;
+    if (!pool) {
+      for (let i=0; i<20 && channel === S.chan && S.hasOlder; i++) await loadOlder();
+      if (channel !== S.chan) return;
+      if (S.e2ee) await rebuild();
+      if (channel !== S.chan) return;
+      pool = ordered().reverse();
+      if (persist && revision && revision === S.maxRev && !historical && recalled('search','enabled')) {
+        try { await localIndex.put(channel.id,revision,pool.slice(0,1050)); }
+        catch { toast('Could not save the local search index'); }
+      }
+    }
+    box.append(el('p',{className:'fine',textContent:'Searched on this device only, '+(cached ? 'within the saved index (up to 1,050 messages).' : 'within loaded history.')}));
+    const hits = pool.filter(m => !m.deleted && !m.lost && q.toLowerCase().split(/\s+/).every(term => {
       const [key,val] = term.split(':');
       if (val && key === 'from') return m.author?.toLowerCase() === val.replace(/^@/,'');
       if (val && key === 'in') return channel.name.toLowerCase() === val.replace(/^#/,'');
@@ -1446,6 +1556,12 @@ $('#people').onclick = async () => {
   }
   await ask('People', [], { content: el('div', {}, verBox, box), onOpen: fill });
 };
+function auditList(entries) {
+  const search = el('input',{type:'search',placeholder:'Filter by action, person or date','aria-label':'Filter moderation log'});
+  const rows = entries.map(e => el('p',{className:'fine',textContent:[new Date(e.created_at).toLocaleString(), S.names.get(e.actor_id) ?? 'unknown',e.action,S.names.get(e.target) ?? e.target?.slice(0,8),e.detail].filter(Boolean).join(' · ')}));
+  search.oninput = () => { for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(search.value.toLowerCase()); };
+  return el('div',{},section('Moderation log'),search,el('div',{className:'auditList'},...rows));
+}
 $('#manage').onclick = async () => {
   const c = S.cur; if (!c) return;
   const admin = isAdminRole(c.role), owner = c.role === 'owner';
@@ -1463,10 +1579,16 @@ $('#manage').onclick = async () => {
           btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
     if (!admin && hasPerm('view_audit')) {
       const {entries} = await api('GET',`/communities/${c.id}/audit`);
-      box.append(section('Moderation log'), ...entries.map(e => el('p',{className:'fine',textContent:new Date(e.created_at).toLocaleString()+' · '+e.action+' · '+(S.names.get(e.actor_id) ?? 'unknown')})));
+      box.append(auditList(entries));
     }
     if (admin) {
       const { roles, perms } = await api('GET', `/communities/${c.id}/roles`).catch(() => ({ roles: [], perms: [] }));
+      async function reorder(index,step) {
+        const ids = roles.map(r => r.id);
+        const [selected] = ids.splice(index,1); ids.splice(index+step,0,selected);
+        try { await api('PUT',`/communities/${c.id}/role-order`,{ids}); await fill(); }
+        catch(e) { toast(e.message); }
+      }
       const roleForm = async (ro) => {
         closeDlg();
         const boxes = perms.map((p) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'perm_' + p, checked: !!ro?.perms.includes(p) }), ' ' + p.replace('_', ' ')));
@@ -1475,8 +1597,8 @@ $('#manage').onclick = async () => {
         const body = { name: v.name, color: v.color, perms: perms.filter((p) => v['perm_' + p] === 'on') };
         try { await (ro ? api('PATCH', `/roles/${ro.id}`, body) : api('POST', `/communities/${c.id}/roles`, body)); } catch (e) { toast(e.message); }
       };
-      box.append(section(`Roles (${roles.length}/25)`), el('p', { className: 'fine', textContent: 'Roles add a colour and optional permissions. Give them to people from their profile card.' }),
-        ...roles.map((ro) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : '')), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
+      box.append(section(`Roles (${roles.length}/25)`), el('p', { className: 'fine', textContent: 'Order from highest to lowest. Moderators with custom roles can act only on lower ranks. Assign roles from a profile.' }),
+        ...roles.map((ro,i) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : '')), i>0 && btn('Move up',()=>reorder(i,-1)), i<roles.length-1 && btn('Move down',()=>reorder(i,1)), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
         btn('New role', () => roleForm(null)));
       for (const sw of box.querySelectorAll('.swatch')) { const ro = roles[[...box.querySelectorAll('.swatch')].indexOf(sw)]; if (ro?.color) sw.style.setProperty('background', ro.color); }
       { const ob = await api('GET', `/communities/${c.id}/onboarding`).catch(() => ({})), am = await api('GET', `/communities/${c.id}/automod`).catch(() => ({ words: [], encrypted: false }));
@@ -1489,6 +1611,16 @@ $('#manage').onclick = async () => {
           btn('Add sticker', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sticker name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}&sticker=1`, file); await loadEmoji(); toast('Sticker added'); } catch (e) { toast(e.message); } }; f.click(); }),
           ...sounds.map((x) => item(el('span', { textContent: '🔊 ' + x.name }), btn('Remove', async () => { try { await api('DELETE', `/sounds/${x.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
           btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
+      box.append(section('Join protection'),btn('Set join limits',async () => {
+        try {
+          const path = `/communities/${c.id}/join-policy`, policy = await api('GET',path);
+          const v = await ask('Join protection',[
+            {name:'perMinute',label:'New members per minute (0 disables limit)',type:'number',value:String(policy.rate)},
+            {name:'pauseMinutes',label:'Apply to invites and public joins'+(policy.until>Date.now() ? ' · paused until '+new Date(policy.until).toLocaleString() : ''),type:'select',options:[['0','Allow joins'],['15','Pause 15 minutes'],['60','Pause 1 hour'],['1440','Pause 1 day']]}
+          ],{ok:'Apply'});
+          if (v) { await api('PUT',path,v); toast('Join policy saved'); }
+        } catch(e) {toast(e.message);}
+      }));
       box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite code', [], { content: el('div', {}, el('p', { textContent: 'Shown once. Expires in 7 days.' }), el('code', { className: 'blk', textContent: code })) }); } }, ''));
       const { reports } = await api('GET', `/communities/${c.id}/reports`);
       box.append(section(`Reports (${reports.length})`), ...(reports.length ? reports.map((r) => item(el('span', {}, el('b', { textContent: 'Reason: ' }), r.reason, el('div', { className: 'fine', textContent: 'Message: ' + r.snapshot.slice(0, 200) })),
@@ -1501,7 +1633,7 @@ $('#manage').onclick = async () => {
           try { const w = await api('POST', `/communities/${c.id}/webhooks`, v); await ask('Webhook URL', [], { content: el('div', {}, el('p', { textContent: 'POST JSON {"content": "..."} to this URL. Shown once; treat it like a password.' }), el('code', { className: 'blk', textContent: location.origin + BASE + w.path }))}); } catch (e) { toast(e.message); }
         }));
       const { entries } = await api('GET', `/communities/${c.id}/audit`);
-      box.append(section('Moderation log'), ...entries.slice(0, 15).map((e) => el('p', { className: 'fine', textContent: `${new Date(e.created_at).toLocaleString()} · ${S.names.get(e.actor_id) ?? 'someone'} · ${e.action}${e.target ? ' · ' + (S.names.get(e.target) ?? e.target.slice(0, 8)) : ''}` })));
+      box.append(auditList(entries));
       box.append(section('Community artwork'),el('p',{className:'fine',textContent:'Members can see these images. Stored on this server without end-to-end encryption.'}),
         el('div',{className:'row'},...['icon','banner'].flatMap(kind => [btn('Upload '+kind,() => changeArt(c,kind)),c.art?.[kind] ? btn('Remove '+kind,() => changeArt(c,kind,true)) : null])));
       box.append(section('Community'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit community', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
@@ -1576,6 +1708,11 @@ $('#settings').onclick = async () => {
       lab('Motion', sel('motion', [['auto', 'Follow system'], ['reduce', 'Reduce motion']], prefs.motion)),
       ...voiceSettings(sel, lab),
       section('Privacy'),
+      el('label',{className:'check'},el('input',{type:'checkbox',checked:!!recalled('search','enabled'),onchange:async e => {
+        remember('search','enabled',e.target.checked ? '1' : null);
+        if (!e.target.checked) await localIndex?.clear();
+      }}),' Remember an encrypted search index on this browser for chats I search. The browser stores the key locally. Turn off to erase the index.'),
+      btn('Clear local search index',async () => { await localIndex?.clear(); toast('Local index cleared'); }),
       el('label',{className:'check'},el('input',{type:'checkbox',checked:!!user.screenDms,onchange:async e => {
         try { const result = await api('PUT','/me/dm-settings',{screenDms:e.target.checked}); S.me.screenDms = result.screenDms; drawSidebar(); }
         catch(error) { e.target.checked = !e.target.checked; toast(error.message); }
@@ -1606,7 +1743,20 @@ $('#settings').onclick = async () => {
       btn('Block a user…', async () => { closeDlg(); const v = await ask('Block a user', [{ name: 'u', label: 'Username', max: 32 }], { ok: 'Block' }); if (v) { try { const u = await api('GET', '/users/' + encodeURIComponent(v.u)); await api('POST', '/blocks/' + u.id); toast('Blocked ' + u.username); } catch (er) { toast(er.message); } } }),
       section('Developers'),
       el('p', { className: 'fine', textContent: 'Bot accounts use the same REST API and WebSocket as people. See docs/API.md in the repository.' }),
-      ...bots.map((b) => item(el('span', { textContent: b.username }), btn('New token', async () => { const t = await api('POST', `/bots/${b.id}/token`); closeDlg(); await ask('Bot token', [], { content: el('div', {}, el('p', { textContent: 'Shown once. The old token stopped working.' }), el('code', { className: 'blk', textContent: t.token })) }); }), btn('Delete', async () => { await api('DELETE', '/bots/' + b.id); fill(); }, 'danger'))),
+      ...bots.map((b) => item(el('span', { textContent: b.username }), btn('Commands',async () => {
+        closeDlg();
+        const path = '/bots/'+b.id+'/commands';
+        try {
+          const {commands} = await api('GET',path);
+          const content = el('div',{},...commands.map(c => item('/'+c.name+' · '+c.description,btn('Remove',async () => {
+            try {await api('DELETE',path+'/'+c.name);closeDlg();await loadCommands();toast('Command removed');}catch(e){toast(e.message);}
+          }))),btn('Register command',async () => {
+            const v = await ask('New command',[{name:'name',label:'Name',max:32},{name:'description',label:'Description',max:100}],{ok:'Register'});
+            if (v) try { await api('POST',path,v); await loadCommands();toast('Registered /'+v.name); } catch(e){toast(e.message);}
+          }));
+          await ask('Commands · '+b.username,[],{content});
+        } catch(e) {toast(e.message);}
+      }),btn('New token', async () => { const t = await api('POST', `/bots/${b.id}/token`); closeDlg(); await ask('Bot token', [], { content: el('div', {}, el('p', { textContent: 'Shown once. The old token stopped working.' }), el('code', { className: 'blk', textContent: t.token })) }); }), btn('Delete', async () => { await api('DELETE', '/bots/' + b.id); fill(); }, 'danger'))),
       btn('Create bot account', async () => { closeDlg(); const v = await ask('New bot', [{ name: 'name', label: 'Bot username', max: 32 }], { ok: 'Create' }); if (!v) return; try { const b = await api('POST', '/bots', v); await ask('Bot token', [], { content: el('div', {}, el('p', { textContent: `Token for ${b.username}. Shown once. Keep it secret.` }), el('code', { className: 'blk', textContent: b.token })) }); } catch (e) { toast(e.message); } }),
       ...(user.isAdmin ? [section('Platform admin'), el('div', { className: 'row' },
         btn('Instance stats', async () => { closeDlg(); try { const t = await api('GET', '/admin/stats'); await ask('Instance stats', [], { content: el('div', {}, ...Object.entries(t).map(([k, v]) => el('p', { textContent: `${k}: ${v}` }))) }); } catch (e) { toast(e.message); } }),
@@ -1670,6 +1820,7 @@ function connect() {
         await refresh().catch(() => {});
         break;
       case 'message.create': case 'message.update': case 'message.delete':
+        if (localIndex && e.type !== 'message.create') localIndex.forget(e.message.channelId).catch(() => {});
         if (e.type === 'message.create') stopTyping(e.message.channelId, e.message.authorId);
         if (e.message.channelId === S.chan?.id && (!historical || S.msgs.has(e.message.id))) { ingest(e.message); render(); }
         if (e.type === 'message.create') onIncoming(e.message);
@@ -1690,15 +1841,26 @@ function connect() {
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembers(); break;
       case 'member.join': case 'member.leave': refreshMembersSoon(true); break;
       case 'stage.state': if (S.voice?.ch === e.channelId) { S.voice.speakers = new Set(e.speakers); S.voice.hands = new Set(e.hands); S.voice.hand = S.voice.hands.has(S.me.id); applyMic(); drawStageBar(); } break;
+      case 'interaction.reply': toast('Only you · '+e.bot+' · '+e.content); break;
       case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
       case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
       case 'events': if ($('#dlg').open && $('#dlgTitle').textContent === 'Events') eventsDialog(); break;
+      case 'voice.left': if (S.voice?.ch === e.channelId && S.voice.joined) leaveVoice(true); break;
       case 'voice.state': {
         for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) { ch.voiceUsers = e.users; ch.voiceMedia = e.media ?? {}; }
         if (S.voice?.ch === e.channelId) for (const id of [...S.voice.peers.keys()]) if (!e.users.includes(id)) dropPeer(id);
         drawSidebar(); drawPeople(); break;
       }
-      case 'voice.peers': if (S.voice?.ch === e.channelId) for (const id of e.peers) makePeer(id); break;
+      case 'sfu.response': case 'sfu.event':
+        if (S.voice?.ch === e.channelId) S.voice.forwarder?.handle(e);
+        break;
+      case 'voice.peers':
+        if (S.voice?.ch === e.channelId) {
+          S.voice.joined = true;
+          if (e.sfu) startForwarding(S.voice);
+          else for (const id of e.peers) makePeer(id);
+        }
+        break;
       case 'voice.signal': handleSignal(e.from, e.data); break;
       case 'error': toast(e.error); if (S.voice && !S.voice.joined) leaveVoice(true); break;
     }
@@ -1724,22 +1886,64 @@ async function getMic() {
   return navigator.mediaDevices.getUserMedia({ audio: base });
 }
 function setSink(a) { if (prefs.speakerId && a.setSinkId) a.setSinkId(prefs.speakerId).catch(() => {}); a.volume = Math.max(0, Math.min(1, prefs.volume / 100)); }
+const mediaCounter = {value:0};
+function updateForwarding(v) {
+  if (!v.forwarder) return;
+  const allowed = !v.stage || v.speakers.has(S.me.id);
+  v.forwarder.set('mic',allowed && v.stream.getAudioTracks()[0]);
+  v.forwarder.set('camera',allowed && v.local.camera?.getVideoTracks()[0]);
+  v.forwarder.set('screen',allowed && v.local.screen?.getVideoTracks()[0]);
+  v.forwarder.set('screenAudio',allowed && v.local.screen?.getAudioTracks()[0]);
+}
+function adjustForwardAudio(v) {
+  for (const [audio,id] of v?.receivers ?? []) {
+    setSink(audio); audio.volume *= userVol(id); audio.muted = S.mic.deaf;
+  }
+}
+async function startForwarding(v) {
+  const fail = e => { if (S.voice === v) { toast(e.message); leaveVoice(); } };
+  try {
+    const {forward} = await import('./forward.js');
+    if (S.voice !== v) return;
+    v.receivers = new Map();
+    v.forwarder = forward(v.ch,wsSend,{iceServers:S.config.iceServers,iceTransportPolicy:prefs.route === 'relay' ? 'relay' : 'all'},{
+      counter:mediaCounter,fail,warn:e => toast(e.message),
+      receive(id,source,stream) {
+        if (source === 'mic' || source === 'screenAudio') {
+          const audio = el('audio',{autoplay:true,srcObject:stream});
+          v.receivers.set(audio,id); adjustForwardAudio(v); $('#audio').append(audio);
+          if (source === 'mic') watch(id,stream);
+          return () => { audio.remove(); audio.srcObject = null; v.receivers.delete(audio); if (source === 'mic' && S.voice === v) unwatch(id); };
+        }
+        addTile(id,S.names.get(id) ?? 'Member',source,stream,false);
+        return () => { if (S.voice === v) removeTile(stream.id); };
+      },
+    });
+    updateForwarding(v);
+    await v.forwarder.start();
+  } catch(e) { fail(e); }
+}
 async function joinVoice(ch) {
   if (S.voice?.ch === ch.id) return;
+  if (S.config.sfu && !recalled('media','consent')) {
+    const accepted = await ask('Server-forwarded call',[],{needsOk:true,ok:'Join',cancel:'Cancel',content:el('p',{textContent:'This server forwards audio and video. The operator can access call media. Text chat encryption is unchanged. Remember this choice on this browser?'})});
+    if (!accepted) return;
+    remember('media','consent','yes');
+  }
   if (prefs.route === 'relay' && !S.config.iceServers.some(s => [s.urls].flat().some(url => /^turns?:/i.test(url)))) return toast('No TURN relay configured. Change Voice route in Settings.');
   await leaveVoice();
   let stream;
   try { stream = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
   S.voice = { stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
-  $('#voicebar').hidden = false; $('#voicelabel').textContent = ch.name;
+  $('#voicebar').hidden = false; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : ' · peer to peer');
   $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
   watch(S.me.id, stream); applyMic();
   wsSend({ type: 'voice.join', channelId: ch.id }); announceMedia();
-  S.voice.joined = true; drawSidebar(); drawStage(); drawPeople(); drawStageBar();
+  drawSidebar(); drawStage(); drawPeople(); drawStageBar();
 }
 async function leaveVoice(silent) {
   const v = S.voice; if (!v) return;
-  S.voice = null; clearInterval(v.meterTimer); clearTimeout(v.pttTimer);
+  v.forwarder?.close(); S.voice = null; clearInterval(v.meterTimer); clearTimeout(v.pttTimer);
   if (!silent) wsSend({ type: 'voice.leave' });
   for (const p of v.peers.values()) { p.pc.close(); p.audio.remove(); }
   v.stream.getTracks().forEach((t) => t.stop());
@@ -1776,6 +1980,7 @@ function applyMic() {
   if (v) {
     const open = !S.mic.muted && !S.mic.deaf && (!prefs.ptt || v.pttDown) && (!v.stage || v.speakers.has(S.me.id));
     v.stream.getAudioTracks().forEach((t) => { t.enabled = open; });
+    updateForwarding(v); adjustForwardAudio(v);
     for (const p of v.peers.values()) p.audio.muted = S.mic.deaf;
     for (const t of v.tiles.values()) if (!t.local) { const vid = t.el.querySelector('video'); if (vid) vid.muted = S.mic.deaf; }
   }
@@ -1809,14 +2014,14 @@ async function switchMic() {
   for (const p of v.peers.values()) for (const snd of p.micSenders) snd.replaceTrack(t).catch(() => {});
   v.stream.getTracks().forEach((x) => x.stop()); v.stream = st; unwatch(S.me.id); watch(S.me.id, st); applyMic();
 }
-function applySpeaker() { for (const p of S.voice?.peers.values() ?? []) setSink(p.audio); for (const t of S.voice?.tiles.values() ?? []) { const vid = t.el.querySelector('video'); if (vid && !t.local) setSink(vid); } }
+function applySpeaker() { adjustForwardAudio(S.voice); for (const p of S.voice?.peers.values() ?? []) setSink(p.audio); for (const t of S.voice?.tiles.values() ?? []) { const vid = t.el.querySelector('video'); if (vid && !t.local) setSink(vid); } }
 // --- peer connections ---
 const userVol = (id) => { const v = prefs.vol?.[id]; return typeof v === 'number' && v >= 0 && v <= 1 ? v : 1; };
 async function volumeDialog(id) {
   const name = S.names.get(id) ?? 'someone';
   const slider = el('input', { type: 'range', min: '0', max: '100', value: String(Math.round(userVol(id) * 100)), 'aria-label': 'Volume for ' + name });
   const out = el('output', { textContent: slider.value + '%' });
-  slider.oninput = () => { const v = Number(slider.value) / 100; prefs.vol = { ...prefs.vol, [id]: v }; savePrefs(); const p = S.voice?.peers.get(id); if (p) p.audio.volume = v; out.textContent = slider.value + '%'; };
+  slider.oninput = () => { const v = Number(slider.value) / 100; prefs.vol = { ...prefs.vol, [id]: v }; savePrefs(); const p = S.voice?.peers.get(id); if (p) p.audio.volume = v; adjustForwardAudio(S.voice); out.textContent = slider.value + '%'; };
   await ask('Volume: ' + name, [], { content: el('div', { className: 'vol' }, slider, out, el('p', { className: 'hint', textContent: 'Only changes what you hear, on this device. Maximum is 100%.' })) });
 }
 function makePeer(id) {
@@ -1874,7 +2079,7 @@ function sendStream(id, peer, kind, stream) {
 }
 function startLocal(kind, stream) {
   const v = S.voice; if (!v) { stream.getTracks().forEach((t) => t.stop()); return; }
-  v.local[kind] = stream;
+  v.local[kind] = stream; updateForwarding(v);
   stream.getVideoTracks()[0]?.addEventListener('ended', () => stopLocal(kind, stream)); // the browser's own "Stop sharing" button
   addTile(S.me.id, S.me.username, kind, stream, true);
   for (const [id, peer] of v.peers) sendStream(id, peer, kind, stream);
@@ -1882,7 +2087,7 @@ function startLocal(kind, stream) {
 }
 function stopLocal(kind, only) {
   const v = S.voice; const stream = v?.local[kind]; if (!stream || (only && only !== stream)) return;
-  delete v.local[kind];
+  delete v.local[kind]; updateForwarding(v);
   stream.getTracks().forEach((t) => t.stop());
   for (const [id, peer] of v.peers) {
     for (const sender of peer.senders.get(stream.id) ?? []) try { peer.pc.removeTrack(sender); } catch { /* already gone */ }
@@ -1942,7 +2147,7 @@ function drawStage() { $('#stage').hidden = !S.voice; $('#stage .grid').hidden =
 $('#vcam').onclick = toggleCamera; $('#vscreen').onclick = toggleScreen;
 $('#vleave').onclick = () => leaveVoice();
 // Diagnostic hook used by the automated end-to-end test to prove real audio and video flow between browsers.
-window.__converune = { async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
+window.__converune = { async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {

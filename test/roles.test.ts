@@ -92,3 +92,27 @@ test('read-only channels: deny send for @everyone, allow for a role; send requir
     assert.equal(ch.canSend, false); assert.equal(ch.private, false);
   } finally { await done(t); }
 });
+
+test('custom rank protects higher moderators and pausing joins preserves invite uses',async () => {
+  const t = await setup();
+  try {
+    const c = '/communities/'+t.comm.id;
+    const ids = [];
+    for (const u of [t.mod,t.plain]) {
+      const r = (await call(t.base,'POST',c+'/roles',t.owner.token,{name:u.name,perms:['timeout']})).data;
+      ids.push(r.id);
+      await call(t.base,'PUT',c+'/members/'+u.id+'/roles',t.owner.token,{roles:[r.id]});
+    }
+    const order = c+'/role-order';
+    assert.equal((await call(t.base,'PUT',order,t.mod.token,{ids})).status,403);
+    assert.equal((await call(t.base,'PUT',order,t.owner.token,{ids})).status,200);
+    assert.equal((await call(t.base,'POST',c+'/members/'+t.mod.id+'/timeout',t.plain.token,{minutes:1})).status,403);
+    assert.equal((await call(t.base,'POST',c+'/members/'+t.plain.id+'/timeout',t.mod.token,{minutes:1})).status,200);
+    const code = (await call(t.base,'POST',c+'/invites',t.owner.token,{maxUses:1})).data.code;
+    const join = () => call(t.base,'POST','/invites/'+code+'/join',t.outsider.token);
+    for (const minutes of [15,0]) {
+      assert.equal((await call(t.base,'PUT',c+'/join-policy',t.owner.token,{pauseMinutes:minutes,perMinute:0})).status,200);
+      assert.equal((await join()).status,minutes ? 403 : 200);
+    }
+  } finally {await done(t);}
+});

@@ -1,0 +1,93 @@
+import assert from 'node:assert/strict';
+import {chromium, type Page} from 'playwright';
+import {createApp} from '../src/server.ts';
+import {reg,call,PW} from '../test/helpers.ts';
+
+const app = await createApp({rateLimit:false,iceServers:[],media:{stageCap:25,ip:'127.0.0.1',port:44464}});
+const base = `http://localhost:${app.port}`;
+const browser = await chromium.launch({args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--allow-loopback-in-peer-connection']});
+const errors:string[] = [];
+async function login(name:string) {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(15000);
+  page.on('pageerror',e => errors.push(e.message));
+  page.on('console',m => { if (m.type() === 'error') console.log(name,m.text().slice(0,200)); });
+  page.on('websocket',ws => ws.on('framereceived',({payload}) => {
+    const m = JSON.parse(String(payload));
+    if (m.type === 'sfu.response' && m.error) errors.push(m.error);
+  }));
+  await page.goto(base+'/app');
+  await page.fill('input[name=username]',name);
+  await page.fill('input[name=password]',PW);
+  await page.click('button[value=login]');
+  await page.waitForSelector('#conn.on');
+  await page.click('#clist button:has-text("auditorium")');
+  await page.click('#dlgOk');
+  await page.waitForSelector('#stagebar:not([hidden])');
+  return page;
+}
+async function receiving(page:Page,kind:string) {
+  await page.waitForFunction(async k => (await (window as any).__converune.forwardedStats()).some((s:any) => s.kind === k && s.bytes > 500 && (k !== 'video' || s.frames > 0)),kind);
+}
+try {
+  const host = await reg(base,'speaker'), listener = await reg(base,'listener');
+  const comm = (await call(base,'POST','/communities',host.token,{name:'Theatre',encrypted:false})).data;
+  const path = '/communities/'+comm.id;
+  const stage = (await call(base,'POST',path+'/channels',host.token,{name:'auditorium',kind:'stage'})).data;
+  const code = (await call(base,'POST',path+'/invites',host.token,{})).data.code;
+  await call(base,'POST','/invites/'+code+'/join',listener.token);
+  const [a,b] = await Promise.all([login(host.name),login(listener.name)]);
+  await receiving(b,'audio');
+  console.log('Forwarded Stage audio received');
+  assert.equal(await a.locator('#audio audio').count(),0);
+  await a.click('#vcam');
+  await receiving(b,'video');
+  console.log('Forwarded camera frames decoded');
+  if (process.env.STAGE_LOAD) {
+    // Independent WebRTC transports in one renderer to keep the test host's memory cost low.
+    for (const size of [8,25]) {
+      const viewers = [];
+      for (let i=size === 8 ? 2 : 8; i<size; i++) {
+        const user = await reg(base,'audience'+i);
+        assert.equal((await call(base,'POST','/invites/'+code+'/join',user.token)).status,200);
+        viewers.push(user.token);
+      }
+      const result = await b.evaluate(async ({viewers,channelId}) => {
+        const url = '/assets/forward.js';
+        const {forward} = await import(url);
+        const clients = (window as any).viewers ??= [];
+        const start = performance.now();
+        await Promise.all(viewers.map(token => new Promise<void>((resolve,reject) => {
+          const ws = new WebSocket('ws://'+location.host+'/ws');
+          const send = (m:unknown) => ws.send(JSON.stringify(m));
+          const client = forward(channelId,send,{iceServers:[]},{counter:{value:0},warn:reject,fail:reject,receive:() => () => {}});
+          clients.push(client);
+          ws.onopen = () => send({type:'auth',token});
+          ws.onmessage = e => {
+            const m = JSON.parse(e.data);
+            if (m.type === 'ready') send({type:'voice.join',channelId});
+            if (m.type === 'voice.peers') client.start().then(resolve,reject);
+            if (m.type === 'error') reject(Error(m.error));
+            if (m.type.startsWith('sfu.')) client.handle(m);
+          };
+        })));
+        for (let i=0;i<60;i++) {
+          await new Promise(r => setTimeout(r,250));
+          const stats = await Promise.all(clients.map((c:any) => c.stats()));
+          if (stats.every(s => s.some((r:any) => r.kind === 'audio' && r.bytes>500) && s.some((r:any) => r.kind === 'video' && r.frames>0)))
+            return {additionalViewers:stats.length,ms:Math.round(performance.now()-start),lost:stats.flat().reduce((n,r) => n+(r.loss??0),0)};
+        }
+        throw Error('Some viewers did not decode media');
+      },{viewers,channelId:stage.id});
+      console.log('Stage size',size,result);
+      assert.equal(result.additionalViewers,size-2);
+    }
+  }
+  await b.click('#vhand'); await a.click('#stagebar button:has-text("Invite to speak")');
+  await receiving(a,'audio');
+  await a.click('#stagebar button');
+  await a.waitForSelector('#audio audio',{state:'detached'});
+  await b.waitForSelector('#stagebar:has-text("audience")');
+  assert.deepEqual(errors,[]);
+  console.log('SFU OK: listener promoted, audio received, removed and consumer closed');
+} finally { await browser.close(); await app.close(); }

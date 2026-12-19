@@ -94,6 +94,9 @@ const COLUMNS: [string, string, string][] = [
   ['sessions', 'expires_at', 'INTEGER'],
   ['users', 'status', 'TEXT'], ['users', 'is_bot', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'owner_user_id', 'TEXT'],
   ['users', 'is_admin', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'badges', "TEXT NOT NULL DEFAULT ''"], ['users', 'suspended', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'deleted_at', 'INTEGER'],
+  ['communities','paused_until','INTEGER'], ['communities','join_limit','INTEGER NOT NULL DEFAULT 0'],
+  ['channels','archived','INTEGER NOT NULL DEFAULT 0'], ['channels','tags',"TEXT NOT NULL DEFAULT '[]'"],
+  ['messages','poll','TEXT'], ['commands','options',"TEXT NOT NULL DEFAULT '[]'"],
   ['channels', 'topic', 'TEXT'], ['channels', 'slowmode', 'INTEGER NOT NULL DEFAULT 0'], ['channels', 'nsfw', 'INTEGER NOT NULL DEFAULT 0'],
   ['channels', 'category_id', 'TEXT'], ['channels', 'position', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'rules', 'TEXT'], ['communities', 'rules_required_at', 'INTEGER'], ['communities', 'welcome', 'TEXT'], ['communities', 'automod', 'TEXT'], ['members', 'rules_accepted_at', 'INTEGER'],
@@ -115,8 +118,9 @@ CREATE TABLE IF NOT EXISTS community_art (
   kind TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL,
   PRIMARY KEY (community_id,kind));
 CREATE TABLE IF NOT EXISTS channel_overrides (channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, role_id TEXT NOT NULL, view INTEGER NOT NULL DEFAULT 0, send INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (channel_id, role_id));
-CREATE TRIGGER IF NOT EXISTS remove_member_overrides AFTER DELETE ON members
+CREATE TRIGGER IF NOT EXISTS clear_member_access_v2 AFTER DELETE ON members
 BEGIN
+  DELETE FROM member_roles WHERE user_id=OLD.user_id AND community_id=OLD.community_id;
   DELETE FROM channel_overrides WHERE role_id = 'user:' || OLD.user_id
     AND channel_id IN (SELECT id FROM channels WHERE community_id = OLD.community_id);
 END;

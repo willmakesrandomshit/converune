@@ -317,3 +317,9 @@ textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--p
 #msgs .head .who[role=button]{cursor:pointer}
 #msgs .head .who[role=button]:hover{text-decoration:underline}
 #msgs .body button.mention{padding:0 4px;color:var(--ember);font-size:inherit}
+
+#threadTools{padding:6px 16px;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.tagchip{display:inline-block;font-size:.78rem;border-radius:6px;background:var(--me);padding:3px 7px;color:var(--ink)}
+#forum .fhead select{width:auto;max-width:100%;margin:0}
+#forum .posts button{flex-wrap:wrap;gap:6px}
+.poll small{display:block}

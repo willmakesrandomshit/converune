@@ -348,9 +348,20 @@ try {
   await B.waitForSelector('#text:not([disabled])', { timeout: 20000 }); // A's browser adds B to the encrypted group
   await A.fill('#text', 'secret channel hello'); await A.press('#text', 'Enter');
   await msg(B, 'secret channel hello').waitFor({ timeout: 10000 });
+  // Search remains local even after enabling persistent search.
+  await B.click('#settings');
+  await B.locator('label:has-text("Remember an encrypted search index") input').check();
+  await B.keyboard.press('Escape');
+  let remoteQueries = 0;
+  B.on('request',r => { if (r.url().includes('/search?')) remoteQueries++; });
   // search inside an encrypted channel runs on this device only
   await B.fill('#search', 'secret channel'); await B.press('#search', 'Enter'); await B.waitForSelector('dialog[open] h2:has-text("Results for")'); await B.waitForSelector('dialog[open]:has-text("searched on this device")'); await B.waitForSelector('dialog[open] :text("secret channel hello")'); await B.keyboard.press('Escape');
-  console.log('encrypted search: found on this device');
+  await B.fill('#search','secret channel'); await B.press('#search','Enter');
+  await B.waitForSelector('dialog[open]:has-text("within the saved index")');
+  await B.waitForSelector('dialog[open]:has-text("secret channel hello")');
+  await B.keyboard.press('Escape');
+  assert.equal(remoteQueries,0);
+  console.log('encrypted search: saved index hit, no search request sent');
   await B.setInputFiles('#file', png);
   await B.waitForSelector('#staged:has-text("pixel.png")');
   await B.fill('#text', 'encrypted picture'); await B.press('#text', 'Enter');

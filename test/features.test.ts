@@ -258,3 +258,66 @@ test('reactions accept keycap emoji (used by polls) but still refuse plain digit
     assert.equal((await r('1')).status, 400); assert.equal((await r('yes')).status, 400);
   } finally { await done(t); }
 });
+
+test('tagged forum archives, recurring event RSVPs, timed polls and final results', async () => {
+  const t = await setup();
+  try {
+    const prefix = '/communities/'+t.comm.id;
+    const post = async (path:string,body:unknown) => (await call(t.base,'POST',path,t.owner.token,body)).data;
+    const forum = await post(prefix+'/channels',{kind:'forum',name:'questions'});
+    const thread = await post('/channels/'+forum.id+'/posts',{title:'Coffee',tags:['Food','food','help']});
+    assert.deepEqual(thread.tags,['food','help']);
+    const archive = (token:string,archived:boolean) => call(t.base,'PATCH','/threads/'+thread.id,token,{archived});
+    assert.equal((await archive(t.member.token,true)).status,403);
+    assert.equal((await archive(t.owner.token,true)).status,200);
+    const path = '/channels/'+thread.id+'/messages';
+    assert.equal((await call(t.base,'POST',path,t.owner.token,{content:'oops'})).status,403);
+    await archive(t.owner.token,false);
+    const content = '📊 Tea?\n1️⃣ Yes\n2️⃣ No';
+    const poll = await post(path,{content,poll:{hours:1}});
+    const act = '/messages/'+poll.id;
+    const vote = (emoji:string) => call(t.base,'PUT',act+'/reactions/'+encodeURIComponent(emoji),t.member.token);
+    assert.equal((await vote('1️⃣')).status,200);
+    const changed = await vote('2️⃣');
+    assert.deepEqual(changed.data.reactions.map((r:any)=>r.emoji),['2️⃣']);
+    assert.equal((await call(t.base,'POST',act+'/close-poll',t.member.token,{})).status,403);
+    await post(act+'/close-poll',{});
+    assert.equal((await vote('1️⃣')).status,409);
+    assert.equal((await call(t.base,'PATCH',act,t.owner.token,{content:'changed'})).status,409);
+    const series = await post(prefix+'/events',{title:'Practice',startsAt:Date.now()+300000,count:3,everyDays:7});
+    assert.equal(series.ids.length,3);
+    await call(t.base,'PUT','/events/'+series.ids[0]+'/rsvp',t.member.token);
+    const reminders = await call(t.base,'GET','/me/reminders',t.member.token);
+    assert.equal(reminders.data.events[0].title,'Practice');
+    assert.deepEqual((await call(t.base,'GET','/me/reminders',t.other.token)).data.events,[]);
+  } finally { await done(t); }
+});
+
+test('bot field types, menu values, private reply ownership and single use',async () => {
+  const t = await setup();
+  try {
+    const bot = (await call(t.base,'POST','/bots',t.owner.token,{name:'florist'})).data;
+    await call(t.base,'POST','/invites/'+t.code+'/join',bot.token);
+    const commands = '/bots/'+bot.id+'/commands';
+    const send = (body:unknown) => call(t.base,'POST','/channels/'+t.ch+'/commands',t.member.token,body);
+    await call(t.base,'POST',commands,t.owner.token,{name:'order',options:[{name:'quantity',type:'integer',required:true}]});
+    assert.equal((await call(t.base,'GET',commands,t.owner.token)).data.commands[0].options[0].name,'quantity');
+    const botSocket = listen(t.app.port,bot.token), client = listen(t.app.port,t.member.token);
+    await Promise.all([botSocket,client].map(s=>s.waitFor(e=>e.type==='ready')));
+    assert.equal((await send({name:'order',options:{quantity:'none'}})).status,400);
+    const response = await send({name:'order',options:{quantity:4}});
+    assert.equal((await botSocket.waitFor(e=>e.type==='interaction')).options.quantity,4);
+    const reply = (who:string) => call(t.base,'POST','/interactions/'+response.data.id+'/reply',who,{content:'Your total'});
+    assert.equal((await reply(t.owner.token)).status,404);
+    assert.equal((await reply(bot.token)).status,200);
+    assert.equal((await client.waitFor(e=>e.type==='interaction.reply')).content,'Your total');
+    assert.equal((await reply(bot.token)).status,404);
+    const menu = (await call(t.base,'POST','/channels/'+t.ch+'/messages',bot.token,{content:'Choose',components:[{id:'color',label:'Color',choices:['Pink','Red']}]})).data;
+    const choose = (value:string)=>call(t.base,'POST','/messages/'+menu.id+'/components/color',t.member.token,{value});
+    assert.equal((await choose('Green')).status,400);
+    assert.equal((await choose('Red')).status,202);
+    assert.equal((await botSocket.waitFor(e=>e.kind==='component')).value,'Red');
+    assert.equal((await call(t.base,'DELETE',commands+'/order',t.owner.token)).status,200);
+    botSocket.ws.close(); client.ws.close();
+  } finally { await done(t); }
+});
