@@ -98,7 +98,8 @@ const COLUMNS: [string, string, string][] = [
   ['channels', 'category_id', 'TEXT'], ['channels', 'position', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'rules', 'TEXT'], ['communities', 'rules_required_at', 'INTEGER'], ['communities', 'welcome', 'TEXT'], ['communities', 'automod', 'TEXT'], ['members', 'rules_accepted_at', 'INTEGER'],
   ['messages', 'components', 'TEXT'], ['emojis', 'sticker', 'INTEGER NOT NULL DEFAULT 0'], ['channels', 'parent_channel_id', 'TEXT'], ['channels', 'parent_message_id', 'TEXT'],
-  ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
+  ['users', 'screen_dms', 'INTEGER NOT NULL DEFAULT 0'], ['members', 'request_state', 'TEXT'],
+  ['users', 'display_name', 'TEXT'], ['users', 'pronouns', 'TEXT'], ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
   ['communities', 'e2ee', 'INTEGER NOT NULL DEFAULT 0'], ['communities', 'mls_ready', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'ciphertext', 'BLOB'], ['communities', 'mls_epoch', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'epoch', 'INTEGER'], ['users', 'ephemeral', 'INTEGER NOT NULL DEFAULT 0'],
@@ -109,7 +110,16 @@ const E2EE_SCHEMA = `
 CREATE TABLE IF NOT EXISTS roles (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL, color TEXT NOT NULL DEFAULT '', perms TEXT NOT NULL DEFAULT '', position INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS member_roles (community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL, role_id TEXT NOT NULL REFERENCES roles(id) ON DELETE CASCADE, PRIMARY KEY (user_id, role_id));
 CREATE INDEX IF NOT EXISTS member_roles_comm ON member_roles(community_id, user_id);
+CREATE TABLE IF NOT EXISTS community_art (
+  community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL,
+  PRIMARY KEY (community_id,kind));
 CREATE TABLE IF NOT EXISTS channel_overrides (channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, role_id TEXT NOT NULL, view INTEGER NOT NULL DEFAULT 0, send INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (channel_id, role_id));
+CREATE TRIGGER IF NOT EXISTS remove_member_overrides AFTER DELETE ON members
+BEGIN
+  DELETE FROM channel_overrides WHERE role_id = 'user:' || OLD.user_id
+    AND channel_id IN (SELECT id FROM channels WHERE community_id = OLD.community_id);
+END;
 CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, title TEXT NOT NULL, description TEXT, starts_at INTEGER NOT NULL, ends_at INTEGER, channel_id TEXT, created_by TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS event_rsvps (event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id TEXT NOT NULL, PRIMARY KEY (event_id, user_id));
 CREATE TABLE IF NOT EXISTS sounds (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL COLLATE NOCASE, mime TEXT NOT NULL, data BLOB NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(community_id, name));

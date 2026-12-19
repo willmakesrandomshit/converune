@@ -1,7 +1,7 @@
 # Converune vs Discord: feature matrix
 
 Status key: **Yes** = built and covered by a test or the browser E2E. **Partial** = works with stated limits. **No** = not built.
-This was audited against the code in this repository on 2026-12-18. Discord's feature set changes; this list is from the author's knowledge, not an official Discord inventory, so treat it as a working checklist.
+This working matrix includes the local parity branch. Browser tests use Chromium with synthetic media. Discord's feature set changes; this list is from the author's knowledge, not an official Discord inventory, so treat it as a working checklist.
 
 ## Accounts and identity
 | Feature | Status | Notes |
@@ -11,11 +11,11 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Active sessions list + revoke | Yes | |
 | Change password, export data, delete account | Yes | |
 | Platform admin + badges (verified, OG) | Yes | Granted by operator CLI only. |
-| Presence: online, idle, do-not-disturb, invisible + custom status text | Yes | Do-not-disturb is a displayed state only; it does not yet silence notifications. Idle is set manually (no automatic idle detection). |
-| Profile bio | Yes | 300 characters. Shown via the profile API; no profile card UI yet. |
+| Presence: online, idle, do-not-disturb, invisible + custom status text | Yes | Manual idle. Do not disturb silences local message alerts, the incoming call dialog and offline activity push. |
+| Profile bio | Yes | Profile card, global display name, optional pronouns and a 300-character bio. |
 | Avatar / banner images | Yes | PNG/JPEG/GIF/WebP, 512 KB avatar, 1 MB banner. Stored on the server (not E2EE), visible only to people who share a community or friendship with you. Profile card shows banner, bio and badges. |
-| Per-server nickname | Yes | Shown in the member list. Message authors still show the username. |
-| Pronouns, connections, linked accounts | No | |
+| Per-server nickname | Yes | Shown in member lists and message headers. |
+| Pronouns, connections, linked accounts | Partial | Pronouns supported. No external account connections. |
 | Phone / email verification | No | Deliberately absent (no email/phone collected). |
 | Account switching | No | |
 
@@ -25,10 +25,10 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Create / rename / delete / leave / transfer ownership | Yes | |
 | Invites (expiry, max uses, hashed) | Yes | |
 | Public discovery | Yes | |
-| Server icon / banner | No | |
+| Server icon / banner | Yes | Member-only artwork, server-readable. Folders and ordering stay on the device. |
 | Roles: owner / admin / member | Yes | |
-| Custom roles with colours and per-permission toggles | Yes | Permissions: pin, delete messages, timeout, kick, manage channels. Bans stay admin-only. |
-| Channel permission overrides / private channels | Yes | View/send per role and @everyone. Private channels are hidden from the API, realtime events and search. Caveat: an encrypted community shares one MLS group, so private-channel members share the group key and the server does not see the text either way. |
+| Custom roles with colours and per-permission toggles | Yes | Pin, delete messages, timeout, kick, manage channels, manage events, manage sounds, post announcements and view audit log. No full custom hierarchy. |
+| Channel permission overrides / private channels | Partial | View and send for everyone, roles and individual members. Community encryption still uses one shared group. Channel restrictions are enforced by the server. |
 | Kick / ban / timeout | Yes | |
 | Audit log | Yes | |
 | Reports + moderation queue | Yes | |
@@ -46,13 +46,13 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Text and voice channels | Yes | |
 | Create / delete channel | Yes | |
 | Rename channel, topic, slowmode | Yes | Admins only; members are throttled, admins exempt. |
-| NSFW flag | Partial | Stored and sent to clients; no age gate or warning screen yet. |
-| Categories and drag-reorder | Yes | Admins drag channels and categories (verified with a real drag in Chromium). Keyboard alternative: the Category field in channel settings. No keyboard reordering within a category, no collapsing. |
+| NSFW flag | Partial | Warning before entering a flagged chat. No identity or age verification. |
+| Categories and drag-reorder | Partial | Reorder by drag and drop. Collapse by category, with unread and active channel exceptions. |
 | Threads | Yes | Start from any message in a text or announcement channel. Inherit the parent channel's permissions. No auto-archive. |
-| Forum channels | Yes | Each post is a thread. No tags or sorting. |
+| Forum channels | Partial | Title filter and sorting. No tags. |
 | Stage channels | Partial | Speakers and audience with raise-hand. Speaking is cooperative: audience mics are muted by the client, not enforced by the server, and media is not MLS-encrypted. |
 | Announcement channels | Partial | Only admins can post. No following or cross-posting to other communities. |
-| Voice channel text chat | No | |
+| Voice channel text chat | Yes | Open the envelope beside a voice channel to chat without using the mic. |
 
 ## Messaging
 | Feature | Status | Notes |
@@ -64,10 +64,10 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Markdown: bold, italic, strike, inline code | Yes | |
 | Code blocks, block quotes, headings, bullet lists, underline, spoilers | Yes | Rendered with DOM APIs, not innerHTML. No syntax highlighting. |
 | Mentions (@user, @everyone) with unread badge | Yes | Detected on the client, so it also works for encrypted channels. |
-| Role mentions, channel links | No | |
+| Role mentions, channel links | Partial | Channel autocomplete and links for simple names. No role pings. |
 | Pins | Yes | |
 | Typing indicators | Yes | |
-| Attachments / images (E2EE) | Yes | |
+| Attachments / images (E2EE) | Yes | Up to four supported images, audio clips or videos. Encrypted in DMs and encrypted communities. |
 | Image previews inline | Yes | |
 | Link previews / embeds | Partial | Off by default and opt-in per device. The Converune server fetches the page (SSRF protections: public http/https only, ports 80/443, no credentials, redirects re-checked), so it learns the link even in encrypted chats. Title/description only; no image or video embeds. |
 | Custom emoji | Yes | Stored server-side, not E2EE. |
@@ -76,13 +76,13 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Emoji picker / `:name:` autocomplete | Yes | About 110 built-in emoji plus the community's custom ones. Not the full Unicode set, no skin tones. |
 | Polls | Partial | `/poll Question \| option \| option` (up to 10). Votes are reactions, so voters are visible; no closing time. |
 | Message forwarding | Partial | Opens a destination picker and pre-fills your composer with a quoted copy; you review and send. It is not a native forward object. |
-| Bookmarks, drafts | No | |
+| Bookmarks, drafts | Partial | Saved message IDs on the device. Drafts are per conversation and last until reload. |
 | Search (unencrypted channels) | Yes | |
 | Search in encrypted channels | Partial | Runs on your device over messages it has decrypted; pages back through history first. No persistent index. |
 | Message history paging | Yes | |
 | Read state / unread badges | Yes | |
 | Slash commands / interactions / components | Partial | Bots register commands; `/name args` goes to the connected bot as an interaction, and bots can attach up to 5 buttons. Unencrypted communities only, and the bot must be online. Bots are exempt from the rules gate. No modals, select menus or option autocomplete. |
-| Voice messages | No | |
+| Voice messages | Partial | WebM or Ogg recording, preview, discard and attach. Browser support varies. |
 
 ## Direct messages
 | Feature | Status | Notes |
@@ -90,7 +90,7 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | 1:1 DMs, group DMs (E2EE) | Yes | |
 | Block users | Yes | |
 | Friends list / friend requests | Yes | Request, accept, decline, cancel, remove. Blocked users look like missing users. Friends are not required to message anyone. |
-| Message requests | No | |
+| Message requests | Partial | Opt in under Settings → Privacy. New DMs and groups from non-friends can be accepted or hidden. This filters delivery and alerts, not membership. |
 
 ## Voice, video, streaming
 | Feature | Status | Notes |
@@ -100,20 +100,20 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Speaking indicators, mute, deafen | Yes | |
 | Push-to-talk, device picker | Yes | |
 | Per-user volume | Yes | 0 to 100% on your device (no boost above 100%). Click a person in the call. |
-| Noise suppression toggle | No | |
+| Noise suppression toggle | Yes | Browser audio constraint, dependent on device support. |
 | Soundboard, voice effects | Partial | Short clips (200 KB, 20 per community) played for everyone in your voice channel. No voice effects. Stored server-side. |
 | Go Live / stream to many viewers (SFU) | No | |
 | Direct voice/video calls in DMs | Partial | Call button rings the other person and opens a voice channel in the DM. Media is peer-to-peer DTLS-SRTP, not MLS. |
-| TURN relay | No | Operator-configurable ICE servers only. |
+| TURN relay | Partial | Relay-only preference needs operator-provided TURN in ICE_SERVERS. Real network validation pending. |
 
 ## Notifications and UX
 | Feature | Status | Notes |
 |---|---|---|
 | Desktop notifications, quiet hours, mute channel | Yes | |
-| Ctrl+K search | Yes | |
+| Ctrl+K search | Yes | Ctrl/Cmd+Shift+F opens search. Ctrl/Cmd+K opens the switcher. |
 | Quick switcher (Ctrl/Cmd+K), shortcut list (Ctrl/Cmd+/) | Yes | Search moved to Ctrl/Cmd+Shift+F. |
 | Themes / accent colour | Yes | |
-| Compact mode / font scaling | No | |
+| Compact mode / font scaling | Yes | Three densities, text size, channel sidebar width and Midnight theme. |
 | Mobile app | No | Installable as a PWA where the browser supports it and responsive, but not verified on phones. Native iOS/Android apps need developer accounts and are not built. |
 | Push notifications when closed | Partial | Web Push with no content in the notification (VAPID, no payload), for offline members. Delivery to real devices not yet verified. |
 | Desktop app | Partial | Rust/Tauri shell builds and launches; unsigned, no installers. |
@@ -125,7 +125,7 @@ This was audited against the code in this repository on 2026-12-18. Discord's fe
 | Bots with tokens | Yes | |
 | Incoming webhooks | Yes | |
 | Outgoing webhooks / gateway for bots | Partial | Bots use the same REST + WebSocket as users. |
-| Slash commands, OAuth2 apps, embeds | No | |
+| Slash commands, OAuth2 apps, embeds | Partial | Commands and button interactions available. No full OAuth2 app ecosystem. |
 | Public API docs | Yes | |
 
 ## Security and privacy (where Converune differs on purpose)

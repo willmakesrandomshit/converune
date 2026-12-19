@@ -24,7 +24,7 @@ Moderation: `DELETE /communities/:id/members/:uid` (kick), `POST …/members/:ui
 - `GET /channels/:id/messages?since=<rev>|before=<seq>&limit=` (`since` gives everything changed after a revision: use it to resync)
 - `POST /channels/:id/messages {content, nonce, replyTo?, attachmentIds?}`: retry-safe: the same `nonce` returns the original message
 - `PATCH|DELETE /messages/:id`, `PUT|DELETE /messages/:id/reactions/:emoji`, `POST /messages/:id/report {reason}`
-- `POST /channels/:id/read`, `POST /channels/:id/attachments?name=` (raw image bytes; PNG/JPEG/GIF/WebP ≤ 5 MB), `GET /files/:id` (authenticated)
+- `POST /channels/:id/read`, `POST /channels/:id/attachments?name=` (supported images, audio or videos up to 5 MB each, opaque bytes for encrypted media), `GET /files/:id` (authenticated)
 
 ## Bots and webhooks
 `GET|POST /bots`, `POST /bots/:id/token`, `DELETE /bots/:id` (max 5 per account). Incoming webhook: `POST /webhooks/:id/:token {content}` (no auth header; the URL is the secret).
@@ -48,3 +48,14 @@ The server stores and orders opaque blobs; it never sees keys or plaintext. All 
 - `GET /api/e2ee/welcomes?deviceId=` / `DELETE /api/e2ee/welcomes/:id` pending Welcomes for a device.
 - Encrypted communities: `POST /api/communities` accepts `encrypted:false` to opt out; `POST /communities/:id/mls/init`, `GET /communities/:id/mls` (epoch, pending adds, pending removals, roster), `POST /communities/:id/mls/commit` `{ baseEpoch, commit, welcome?, devices?, addedUsers?, removedUsers? }` (409 `stale epoch` if another commit won), `GET /communities/:id/mls/log?epoch=&after=` (messages of that epoch plus the commit that ends it).
 - Messages in encrypted conversations: `POST /channels/:id/messages` `{ ciphertext, nonce, epoch?, attachmentIds? }` (`epoch` required in communities; 409 `stale epoch` means re-encrypt after syncing). Plaintext `content`, server edits and server reactions are refused. Uploads in encrypted conversations are opaque client-encrypted blobs (≤ 5 MB + 1 KB, name stored as `encrypted`).
+
+
+## Workspace additions
+
+- PUT /me/profile accepts partial changes to bio, displayName and pronouns. Use an empty string to clear a field.
+- PUT /me/dm-settings accepts a boolean screenDms. New non-friend conversations then have a pending requestState for the recipient. PUT /dms/:id/request supports action values accept, hide and restore.
+- GET /communities/:id/art?kind=icon or kind=banner returns a member-only image. PUT accepts image bytes from administrators and DELETE clears the artwork.
+- GET /channels/:id/messages?around=messageId returns up to 30 messages either side of a target. POST /channels/:id/read accepts a sequence number in seq.
+- GET /communities/:id/search accepts space-separated terms in q, including from:, in:, mentions:, before:, after:, pinned: and has: with image, video, file, audio or link. Dates use UTC. Pass next as beforeSeq to retrieve older matches. Encrypted search stays in the browser.
+- Channel overrides accept user:<member ID> in roleId. Individual decisions override role and everyone decisions. A thread cannot grant access denied by the parent. Removing a member clears their individual overrides.
+- Additional role permissions are manage_events, manage_sounds, view_audit and post_announcements.

@@ -13,6 +13,7 @@ export const SUITE = 'MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519';
 const te = new TextEncoder(), td = new TextDecoder();
 const MAX_TEXT = 4000;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+export const MEDIA_TYPES = [...IMAGE_TYPES, 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'video/webm', 'video/mp4'];
 const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
 const uidOf = (leaf) => td.decode(leaf.credential.identity).split('.')[0];
 const concat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
@@ -388,7 +389,7 @@ export function sanitizePayload(p) {
     const reply = r && typeof r === 'object' && str(r.id, 64) ? { id: r.id, author: String(r.author ?? '').slice(0, 40), snippet: String(r.snippet ?? '').slice(0, 120) } : undefined;
     const out = { t: 'm', text }; if (reply) out.reply = reply; if (ch) out.ch = ch;
     if (Array.isArray(p.files) && p.files.length) {
-      out.files = p.files.slice(0, 4).filter((f) => f && str(f.id, 64) && str(f.key, 64) && IMAGE_TYPES.includes(f.type)).map((f) => ({ id: f.id, key: f.key, type: f.type, name: String(f.name ?? 'image').slice(0, 80), size: Number(f.size) || 0 }));
+      out.files = p.files.slice(0, 4).filter((f) => f && str(f.id, 64) && str(f.key, 64) && MEDIA_TYPES.includes(f.type)).map((f) => ({ id: f.id, key: f.key, type: f.type, name: String(f.name ?? 'image').slice(0, 80), size: Number(f.size) || 0 }));
     }
     return out;
   }

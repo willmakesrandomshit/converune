@@ -356,6 +356,19 @@ try {
   await B.fill('#text', 'encrypted picture'); await B.press('#text', 'Enter');
   await A.locator('#msgs .atts img[src^="blob:"]').waitFor({ timeout: 10000 });
   await A.waitForFunction(() => { const i = document.querySelector('#msgs .atts img') as HTMLImageElement | null; return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 8000 }).catch(() => assert.fail('encrypted image decrypted and decoded'));
+  await B.click('#recordNote');
+  await B.waitForSelector('dialog[open] button:has-text("Stop and review")');
+  await B.waitForTimeout(1050);
+  await B.click('dialog[open] button:has-text("Stop and review")');
+  await B.waitForSelector('dialog[open] audio[src^="blob:"]');
+  await B.click('#dlgOk');
+  await B.waitForSelector('#staged:has-text("voice-note")');
+  await B.click('#send');
+  await A.waitForFunction(() => {
+    const note = document.querySelector<HTMLAudioElement>('#msgs .atts audio');
+    return note && note.readyState >= 1 && note.src.startsWith('blob:');
+  },null,{timeout:10000});
+  console.log('voice note recorded, previewed, encrypted, received and decoded');
   const rawVault = await A.evaluate(async () => {
     const base = document.querySelector('meta[name=base]')?.getAttribute('content') ?? '';
     const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };

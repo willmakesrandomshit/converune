@@ -14,9 +14,10 @@ function el(tag, props = {}, ...kids) {
 
 // ---------- preferences (local only) ----------
 const PREFS_KEY = 'cc_prefs';
-const prefs = Object.assign({ linkPreviews: false, vol: {}, theme: 'auto', accent: '', density: 'comfortable', font: 'serif', motion: 'auto', notify: 'all', quietFrom: '', quietTo: '', muted: [], members: true, ptt: false, pttKey: 'Backquote', pttRelease: 250, micId: '', speakerId: '', camId: '', echo: true, noise: true, agc: true, volume: 100 }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
+const prefs = Object.assign({ linkPreviews: false, vol: {}, theme: 'auto', accent: '', density: 'comfortable', font: 'sans', scale: '100', sidebar: '252', motion: 'auto', notify: 'all', quietFrom: '', quietTo: '', muted: [], members: true, ptt: false, pttKey: 'Backquote', pttRelease: 250, micId: '', speakerId: '', camId: '', echo: true, noise: true, agc: true, volume: 100 }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
 function applyPrefs() {
   const h = document.documentElement;
+  h.style.fontSize = prefs.scale + '%'; h.style.setProperty('--rail-width', prefs.sidebar + 'px');
   h.dataset.theme = prefs.theme; h.dataset.density = prefs.density; h.dataset.font = prefs.font; h.dataset.motion = prefs.motion;
   if (prefs.accent && prefs.theme !== 'contrast') h.style.setProperty('--ember', prefs.accent); else h.style.removeProperty('--ember');
 }
@@ -46,7 +47,7 @@ function badgeEls(list) { return (list ?? []).filter((b) => BADGES[b]).map((b) =
 // ---------- state ----------
 const S = {
   token: localStorage.getItem('cc_token'), me: null, config: { iceServers: [] },
-  communities: [], dms: [], mode: 'community', cur: null, chan: null,
+  communities: [], dms: [], requests: [], mode: 'community', cur: null, chan: null,
   msgs: new Map(), maxRev: 0, minSeq: Infinity, hasOlder: false, pending: new Map(), staged: [], replyTo: null,
   names: new Map(), presence: new Map(), ws: null, retry: 0, raw: new Map(), e2ee: null, e2eeError: null, settingUp: new Set(),
 };
@@ -85,12 +86,12 @@ async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, nee
     $('#dlgCancel').textContent = cancel ?? (fields.length ? 'Cancel' : 'Close');
     body.replaceChildren(...fields.map((f) => el('label', {}, f.label, f.type === 'select'
       ? el('select', { name: f.name }, ...f.options.map(([v, t]) => el('option', { value: v, textContent: t })))
-      : el('input', { name: f.name, type: f.type ?? 'text', required: f.required !== false, maxlength: f.max ?? 200, placeholder: f.placeholder ?? '', value: f.value ?? '', autocomplete: 'off' }))));
+      : el(f.name === 'content' || f.name === 'body' ? 'textarea' : 'input', { name: f.name, ...(f.name === 'content' || f.name === 'body' ? { rows: 4 } : { type: f.type ?? 'text' }), required: f.required !== false, maxLength: f.max ?? 200, placeholder: f.placeholder ?? '', value: f.value ?? '', autocomplete: 'off' }))));
     if (content) body.append(content);
-    const done = () => { d.removeEventListener('close', done); resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('#dlgForm'))) : null); };
+    const done = () => { if (d.open) return; d.removeEventListener('close', done); resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('#dlgForm'))) : null); };
     d.addEventListener('close', done); d.returnValue = '';
     d.showModal(); onOpen?.();
-    (body.querySelector('input,select') ?? $('#dlgForm button:not([hidden])')).focus();
+    (body.querySelector('input,select,textarea') ?? $('#dlgForm button:not([hidden])')).focus();
   });
 }
 const closeDlg = () => $('#dlg').close();
@@ -99,7 +100,7 @@ const item = (left, ...acts) => el('div', { className: 'item' }, left, el('span'
 const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', textContent: text, className: cls, onclick });
 
 // ---------- safe Markdown (DOM only) ----------
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)|(\|\|[^|\n]+\|\|)|(__[^_\n]+__)/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)|(\|\|[^|\n]+\|\|)|(__[^_\n]+__)|(#[\w-]+)|(<t:\d{1,11}(?::[tTdDfFR])?>)/g;
 function inline(s, parent) {
   let last = 0;
   for (const m of s.matchAll(INLINE)) {
@@ -119,6 +120,16 @@ function inline(s, parent) {
       const reveal = () => { sp.classList.add('shown'); sp.removeAttribute('role'); sp.removeAttribute('aria-label'); };
       sp.onclick = reveal; sp.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); reveal(); } };
       parent.append(sp);
+    } else if (m[9]) {
+      const ch = S.cur?.channels.find(c => c.name === t.slice(1));
+      parent.append(ch ? btn(t,() => { closeDlg(); navigate(ch.id); },'link mention') : t);
+    } else if (m[10]) {
+      const [,seconds,style] = t.slice(1,-1).split(':');
+      const dt = new Date(Number(seconds)*1000), delta = (dt.getTime()-Date.now())/1000;
+      const [unit,scale] = Math.abs(delta) >= 86400 ? ['day',86400] : Math.abs(delta) >= 3600 ? ['hour',3600] : Math.abs(delta) >= 60 ? ['minute',60] : ['second',1];
+      const text = style === 'R' ? new Intl.RelativeTimeFormat(undefined,{numeric:'auto'}).format(Math.round(delta/scale),unit) :
+        dt.toLocaleString(undefined,{dateStyle:style === 't' || style === 'T' ? undefined : style === 'd' ? 'short' : style === 'F' ? 'full' : 'long', timeStyle:style === 'd' || style === 'D' ? undefined : style === 'T' ? 'medium' : 'short'});
+      parent.append(el('time',{className:'mention',dateTime:dt.toISOString(),title:dt.toLocaleString(),textContent:text}));
     } else if (m[8]) parent.append(el('u', { textContent: t.slice(2, -2) }));
     else parent.append(el('span', { className: t === '@' + S.me?.username || t === '@everyone' ? 'mention me' : 'mention', textContent: t }));
     last = m.index + t.length;
@@ -144,7 +155,7 @@ function md(text) {
 }
 
 // ---------- auth ----------
-function signedOut() { S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
+function signedOut() { drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
 async function showRecovery(code) {
   await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'This is the only way to get back in if you forget your password. There is no email recovery. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
 }
@@ -200,14 +211,15 @@ async function syncE2ee() {
 
 async function composerState(ch) {
   const enc = !!ch.e2ee;
-  $('#attach').hidden = false; $('#text').placeholder = enc ? 'Message (end-to-end encrypted)' : 'Message (Markdown supported)';
+  $('#attach').hidden = false; $('#text').placeholder = enc ? 'Encrypted message' : 'Message #' + ch.name;
   let ok = true, why = '';
   if (enc) {
     if (!S.e2ee) { ok = false; why = 'Encryption is unavailable in this browser: ' + (S.e2eeError ?? 'unknown error'); }
     else if (!ch.ready) { ok = false; why = ch.owner ? 'Setting up encryption…' : 'Waiting for the other person to finish setting up encryption…'; }
     else if (!(await S.e2ee.hasGroup(gidOf(ch)))) { ok = false; why = ch.cid ? 'Waiting for a member who is online to let you in…' : "This conversation can't be read on this device."; }
   }
-  if (ok && ch.kind === 'announce' && !isAdminRole(S.cur?.role)) { ok = false; why = 'Only admins can post in announcement channels'; }
+  if (S.chan?.id !== ch.id) return;
+  if (ok && ch.kind === 'announce' && !hasPerm('post_announcements')) { ok = false; why = 'Only admins and authorized roles can publish announcements'; }
   if (ok && ch.canSend === false) { ok = false; why = 'You can read this channel but not post in it'; }
   $('#text').disabled = !ok; $('#send').disabled = !ok; if (!ok) $('#text').placeholder = why;
 }
@@ -235,7 +247,7 @@ async function boot() {
   S.names.set(S.me.id, S.me.username);
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = true; $('#app').hidden = false;
-  try { await refresh(); connect(); window.__converuneReady = true; }
+  try { await refresh(); if (location.hash.startsWith('#/chat/')) await followLink(); connect(); window.__converuneReady = true; }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
@@ -258,14 +270,15 @@ $('#text').addEventListener('input', () => { if (S.chan && Date.now() - (typingS
 // ---------- pinned messages ----------
 async function channelPermissions(ch) {
   const [{ roles }, { overrides }] = await Promise.all([api('GET', `/communities/${S.cur.id}/roles`), api('GET', `/channels/${ch.id}/overrides`)]);
-  const rows = [{ id: 'everyone', name: '@everyone' }, ...roles], cur = (id) => overrides.find((o) => o.roleId === id) ?? { view: 0, send: 0 };
+  const members = await fetchMembers(S.cur.id);
+  const rows = [{ id: 'everyone', name: '@everyone' }, ...roles, ...members.filter(m => m.role === 'member').map(m => ({id:'user:'+m.id,name:'@'+m.username}))], cur = (id) => overrides.find((o) => o.roleId === id) ?? { view: 0, send: 0 };
   const opts = (name, val) => el('select', { name }, ...[['0', 'Inherit'], ['1', 'Allow'], ['-1', 'Deny']].map(([v, t]) => el('option', { value: v, textContent: t, selected: String(val) === v })));
-  const grid = el('div', { className: 'permgrid' }, el('b', { textContent: 'Role' }), el('b', { textContent: 'View' }), el('b', { textContent: 'Send' }),
+  const grid = el('div', { className: 'permgrid' }, el('b', { textContent: 'Role / member' }), el('b', { textContent: 'View' }), el('b', { textContent: 'Send' }),
     ...rows.flatMap((r) => [el('span', { textContent: r.name }), opts('v_' + r.id, cur(r.id).view), opts('s_' + r.id, cur(r.id).send)]));
   const v = await ask('Permissions: ' + ch.name, [], { ok: 'Save', needsOk: true, content: el('div', {}, el('p', { className: 'fine', textContent: 'Deny View for @everyone and allow it for a role to make a private channel. Admins and the owner always have access. Hidden channels are withheld by the server; messages in encrypted communities are still encrypted with the community key shared by every member.' }), grid), });
   if (!v) return;
   const list = rows.map((r) => ({ roleId: r.id, view: Number(v['v_' + r.id] ?? 0), send: Number(v['s_' + r.id] ?? 0) }));
-  try { await api('PUT', `/channels/${ch.id}/overrides`, { overrides: list }); toast('Permissions saved'); } catch (e) { toast(e.message); }
+  try { await api('PUT', `/channels/${ch.id}/overrides`, { overrides: list.filter(o => o.view || o.send) }); toast('Permissions saved'); } catch (e) { toast(e.message); }
 }
 $('#chanset').onclick = async () => {
   const ch = S.chan; if (!ch || !S.cur) return;
@@ -283,12 +296,12 @@ $('#chanset').onclick = async () => {
   if (v.perms === 'yes') channelPermissions(ch).catch((e) => toast(e.message));
 };
 $('#pinsbtn').onclick = async () => {
-  if (!S.chan || isVoice(S.chan.kind)) return;
+  if (!S.chan) return;
   let list;
   if (S.chan.e2ee) list = [...S.msgs.values()].filter((m) => m.pinned && !m.deleted); // decrypted on this device
   else { try { list = (await api('GET', `/channels/${S.chan.id}/pins`)).messages; } catch (e) { return toast(e.message); } }
   list.sort((a, b) => b.seq - a.seq);
-  const box = el('div', {}, ...(list.length ? list.map((m) => el('div', { className: 'pinned' }, el('b', { textContent: m.author ?? 'unknown' }), el('time', { className: 'fine', textContent: ' ' + new Date(m.createdAt).toLocaleString() }), el('div', {}, md(m.content)))) : [el('p', { className: 'fine', textContent: 'No pinned messages in this channel yet.' })]),
+  const box = el('div', {}, ...(list.length ? list.map((m) => el('div', { className: 'pinned' }, el('b', { textContent: m.author ?? 'unknown' }), el('time', { className: 'fine', textContent: ' ' + new Date(m.createdAt).toLocaleString() }), el('div', {}, md(m.content)), btn('Jump', () => { closeDlg(); jumpTo(m.id); }))) : [el('p', { className: 'fine', textContent: 'No pinned messages in this channel yet.' })]),
     S.chan.e2ee ? el('p', { className: 'fine', textContent: 'This channel is end-to-end encrypted, so only pinned messages already loaded on this device are shown. Load older messages to see more.' }) : null);
   await ask('Pinned messages', [], { content: box, cancel: 'Close' });
 };
@@ -317,8 +330,21 @@ function withEmoji(parent, text) { // plain text with :name: swapped for custom 
 const num = (n) => (n > 99 ? '99+' : String(n));
 async function refresh() {
   const [c, d] = await Promise.all([api('GET', '/communities'), api('GET', '/dms')]);
-  S.communities = c.communities; S.dms = d.dms;
+  const accessible = new Set([...c.communities.flatMap(x => x.channels.map(ch => ch.id)), ...d.dms.map(dm => dm.channelId)]);
+  for (const old of [...S.communities.flatMap(x => x.channels.map(ch => ch.id)), ...S.dms.map(dm => dm.channelId)]) {
+    if (accessible.has(old)) continue;
+    forgetChannel(old);
+    if (S.chan?.id === old) { clearChat('Conversation unavailable'); drafts.delete(old); }
+    if (S.voice?.ch === old) await leaveVoice();
+  }
+  channelOwners.clear();
+  for (const community of c.communities) for (const ch of community.channels) channelOwners.set(ch.id,community.id);
+  S.communities = c.communities; S.requests = d.dms.filter(dm => dm.requestState); S.dms = d.dms.filter(dm => !dm.requestState);
   if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
+  if (S.chan && S.cur) {
+    const live = S.cur.channels.find(ch => ch.id === S.chan.id);
+    if (live) { S.chan.canSend = live.canSend; composerState(S.chan); }
+  }
   drawNav(); drawSidebar(); updateTitle();
   runE2ee();
   if (!S.chan) {
@@ -340,24 +366,105 @@ async function runE2ee() { // encryption housekeeping runs in the background, on
         if (cur) { Object.assign(S.chan, { ready: cur.ready, owner: S.chan.cid ? cur.role === 'owner' : cur.owner }); composerState(S.chan); rebuild(); }
       }
       if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
+  if (S.chan && S.cur) {
+    const live = S.cur.channels.find(ch => ch.id === S.chan.id);
+    if (live) { S.chan.canSend = live.canSend; composerState(S.chan); }
+  }
     } while (e2eeAgain);
   } finally { e2eeRunning = false; }
 }
 const commCounts = (c) => c.channels.reduce((a, ch) => (isMuted(ch.id) ? a : { u: a.u + ch.unread, m: a.m + ch.mentions }), { u: 0, m: 0 });
+const artUrls = new Map();
+function artwork(c,kind) {
+  if (!c?.art?.[kind]) return null;
+  const key = c.id+'/'+kind, version = c.art[kind], previous = artUrls.get(key);
+  if (previous?.version !== version) {
+    previous?.url.then(u => { if (u) URL.revokeObjectURL(u); });
+    const url = api('GET',`/communities/${c.id}/art?kind=${kind}`,undefined,true)
+      .then(async r => r.ok ? URL.createObjectURL(await r.blob()) : null).catch(() => null);
+    artUrls.set(key,{version,url});
+  }
+  const image = el('img',{alt:'',className:kind === 'icon' ? 'railArt' : 'communityBanner',draggable:false});
+  artUrls.get(key).url.then(url => { if (url) image.src = url; else image.remove(); });
+  return image;
+}
+async function changeArt(c,kind,remove=false) {
+  const path = `/communities/${c.id}/art?kind=${kind}`;
+  const update = async file => {
+    try { await api(remove ? 'DELETE' : 'PUT',path,file); closeDlg(); await refresh(); }
+    catch(e) { toast(e.message); }
+  };
+  if (remove) return update();
+  const file = el('input',{type:'file',accept:'image/png,image/jpeg,image/webp,image/gif'});
+  file.onchange = () => { if (file.files[0]) update(file.files[0]); };
+  file.click();
+}
+function railOrder() {
+  const order = (recalled('order','rail') ?? '').split(',');
+  const rank = c => order.includes(c.id) ? order.indexOf(c.id) : order.length;
+  return [...S.communities].sort((a,b) => rank(a)-rank(b));
+}
+function moveCommunity(id,index) {
+  const ids = railOrder().map(c => c.id).filter(x => x !== id);
+  ids.splice(Math.max(0,index),0,id);
+  remember('order','rail',ids.join(',')); drawNav();
+}
+function communityMenu(c) {
+  const index = railOrder().findIndex(x => x.id === c.id);
+  const muted = recalled('muted',c.id);
+  const box = el('div',{className:'row'},
+    btn('Move up',() => {closeDlg(); moveCommunity(c.id,index-1);}),
+    btn('Move down',() => {closeDlg(); moveCommunity(c.id,index+1);}),
+    btn('Folder…',async () => {
+      closeDlg(); const v = await ask('Community folder',[{name:'folder',label:'Name • leave blank to ungroup',value:recalled('folder',c.id) ?? '',max:24,required:false}],{ok:'Save'});
+      if (v) {remember('folder',c.id,v.folder.trim());drawNav();}
+    }),
+    btn(muted ? 'Unmute community' : 'Mute community',() => {
+      closeDlg();remember('muted',c.id,muted ? null : '1'); drawNav();drawSidebar();updateTitle();
+    }),
+    btn('Mark all as read',async () => {
+      closeDlg();
+      try { for (const ch of c.channels.filter(ch => ch.unread)) await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); }
+      catch(e) { toast(e.message); }
+    }));
+  ask(c.name,[],{content:box});
+}
 function drawNav() {
   const nav = $('#communities'); nav.replaceChildren();
   const dmU = S.dms.reduce((a, d) => a + (isMuted(d.channelId) ? 0 : d.unread), 0);
   nav.append(el('button', { title: 'Direct messages', 'aria-label': 'Direct messages', textContent: '✉', 'aria-current': S.mode === 'dm', onclick: () => { S.mode = 'dm'; S.chan = null; S.cur = null; drawNav(); drawSidebar(); if (S.dms[0]) openDm(S.dms[0]); else clearChat('No conversations yet'); } }, dmU ? el('span', { className: 'badge', textContent: num(dmU) }) : null), el('div', { className: 'sep' }));
-  for (const c of S.communities) {
+  const groups = new Map();
+  for (const c of railOrder()) {
+    const key = recalled('folder',c.id) || c;
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key).push(c);
+  }
+  for (const [folder,group] of groups) {
+    if (typeof folder === 'string') {
+      const closed = recalled('collapsed',folder);
+      nav.append(el('button',{className:'folder',title:folder,textContent:(closed ? '▸ ' : '▾ ')+folder,'aria-expanded':!closed,onclick:() => {remember('collapsed',folder,closed ? null : '1');drawNav();}}));
+      if (closed) continue;
+    }
+    for (const c of group) {
     const { u, m } = commCounts(c);
-    const cb = el('button', { title: c.name, 'aria-label': c.name + (u ? `, ${u} unread` : ''), textContent: initials(c.name), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, u ? el('span', { className: 'badge', textContent: num(m || u) }) : null); cb.style.setProperty('--vc', voiceOf(c.name)); nav.append(cb);
+    const cb = el('button', { title: c.name, 'aria-label': c.name + (u ? `, ${u} unread` : ''), textContent: initials(c.name), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, u ? el('span', { className: 'badge', textContent: num(m || u) }) : null); cb.style.setProperty('--vc', voiceOf(c.name)); const image = artwork(c,'icon'); if (image) cb.prepend(image);
+    cb.draggable = true;
+    cb.ondragstart = e => e.dataTransfer.setData('application/x-converune',c.id);
+    cb.ondragover = e => { if (e.dataTransfer.types.includes('application/x-converune')) e.preventDefault(); };
+    cb.ondrop = e => {
+      e.preventDefault(); const id = e.dataTransfer.getData('application/x-converune');
+      if (S.communities.some(x => x.id === id)) moveCommunity(id,railOrder().findIndex(x => x.id === c.id));
+    };
+    cb.oncontextmenu = e => {e.preventDefault();communityMenu(c);};
+    nav.append(cb);
+    }
   }
   nav.append(el('button', { title: 'Create community', 'aria-label': 'Create community', textContent: '+', onclick: createCommunity }),
     el('button', { title: 'Join with invite code', 'aria-label': 'Join with invite code', textContent: '→', onclick: joinCommunity }),
     el('button', { title: 'Discover communities', 'aria-label': 'Discover communities', textContent: '✦', onclick: discover }));
   for (const [label, name] of [['Direct messages', 'mail'], ['Create community', 'plus'], ['Join with invite code', 'login'], ['Discover communities', 'compass']]) {
     const b = nav.querySelector(`[aria-label="${label}"]`); if (!b) continue;
-    [...b.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove()); b.prepend(icon(name));
+    [...b.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove()); b.prepend(name === 'mail' ? el('img',{className:'homeMark',alt:'',src:BASE+'/assets/brand/icon-48.png'}) : icon(name));
   }
 }
 function drawMe() { if (!S.me) return; if (S.me.avatar) avatars.set(S.me.username, { id: S.me.id, ver: S.me.avatar }); else avatars.delete(S.me.username); $('#meav').replaceChildren(avatar(S.me.username)); $('#mename').textContent = S.me.username; $('#mestatus').textContent = S.voice ? 'In voice · ' + S.voice.name : (S.mic.deaf ? 'Deafened' : S.me.status || 'Online'); }
@@ -391,7 +498,9 @@ function decorateDrag(li, ch, admin) {
   li.addEventListener('drop', (e) => { if (drag?.type !== 'ch') return; e.preventDefault(); const d = drag; drag = null; moveChannel(d.id, ch.id, null); });
 }
 function categoryHeader(cat, admin) {
-  const li = el('li', { className: 'cathead' }, el('span', { textContent: cat ? cat.name : 'Channels' }));
+  const folded = cat && recalled('fold',cat.id);
+  const li = el('li', { className: 'cathead' }, cat ? el('button', { type:'button', className:'fold', 'aria-expanded': !folded, textContent: (folded ? '▸ ' : '▾ ') + cat.name, onclick: e => { e.stopPropagation(); remember('fold',cat.id,folded ? null : '1'); drawSidebar(); }, onkeydown: e => e.stopPropagation() }) : 'Channels');
+  if (admin && cat) li.append(el('span',{textContent:' ⋯'}));
   if (!admin) return li;
   if (cat) {
     li.draggable = true; li.title = 'Drag to reorder. Click to rename or delete.'; li.tabIndex = 0; li.setAttribute('role', 'button');
@@ -409,6 +518,8 @@ function categoryHeader(cat, admin) {
 }
 function drawSidebar() {
   drawMe();
+  $('#channels .communityBanner')?.remove();
+  const banner = artwork(S.cur,'banner'); if (banner) $('.chead').after(banner);
   const ul = $('#clist'); ul.replaceChildren();
   const dm = S.mode === 'dm';
   setIcon($('#newChannel'), 'plus', dm ? 'New message' : 'New channel');
@@ -417,6 +528,7 @@ function drawSidebar() {
   if (dm) {
     $('#cname').textContent = 'Direct messages';
     ul.append(el('li', {}, el('button', { className: 'friendsbtn', onclick: openFriends }, el('span', { className: 'cn', textContent: 'Friends' }))));
+    if (S.requests.length || S.me.screenDms) ul.append(el('li',{},btn('Message requests ('+S.requests.filter(d => d.requestState === 'pending').length+')',messageRequests)));
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
     $('#cname').textContent = (S.cur.e2ee ? '🔒 ' : '') + S.cur.name;
@@ -425,10 +537,18 @@ function drawSidebar() {
     for (const g of groups) {
       if (g.cat || (cats.length && admin)) ul.append(categoryHeader(g.cat, admin));
     for (const ch of g.chans.filter((c) => c.kind !== 'thread')) {
+      if (g.cat && recalled('fold',g.cat.id) && !ch.unread && S.chan?.id !== ch.id && S.voice?.ch !== ch.id) continue;
       const voice = isVoice(ch.kind);
       ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === ch.id || S.voice?.ch === ch.id, className: ch.unread ? 'unread' : '', onclick: () => (voice ? joinVoice(ch) : open(ch)) },
         el('span', { className: 'cn' }, ch.kind === 'announce' ? el('span', { className: 'ann', title: 'Announcement channel', textContent: '📣' }) : icon(voice ? 'speaker' : 'hash'), ch.name, ch.private ? el('span', { className: 'ann', title: 'Private channel', textContent: ' 🔒' }) : null), ch.unread && !isMuted(ch.id) ? el('span', { className: 'pill', textContent: num(ch.mentions || ch.unread) }) : null)));
-      decorateDrag(ul.lastElementChild, ch, admin);
+      const row = ul.lastElementChild;
+      if (isMuted(ch.id)) row.firstElementChild.classList.add('muted');
+      row.oncontextmenu = e => { e.preventDefault(); channelMenu(ch); };
+      if (voice) {
+        row.classList.add('voiceRow');
+        row.append(el('button', { className:'openText', title:'Open text chat', 'aria-label':'Text chat in '+ch.name, onclick: () => open(ch) }, icon('mail')));
+      }
+      decorateDrag(row, ch, admin);
       if (voice && ch.voiceUsers?.length) ul.append(el('ul', { className: 'vu' }, ...ch.voiceUsers.map((id) => el('li', { className: 'vuser' + (S.voice?.speaking.has(id) ? ' speaking' : ''), 'data-uid': id }, avatar(S.names.get(id) ?? 'someone'), el('span', { textContent: S.names.get(id) ?? 'someone' }), ...mediaBadges(ch.voiceMedia?.[id])))));
     }
     }
@@ -447,7 +567,7 @@ const roster = { id: null, list: [] };
 async function refreshMembers(force) {
   const id = S.cur?.id ?? (S.mode === 'dm' ? S.chan?.dmId : null);
   if (!id) { roster.id = null; roster.list = []; return drawMembers(); }
-  if (id !== roster.id || force) { roster.id = id; const list = await fetchMembers(id); if (roster.id !== id) return; roster.list = list; }
+  if (id !== roster.id || force) { roster.id = id; const list = await fetchMembers(id); if (roster.id !== id) return; roster.list = list; if (S.chan && S.chan.kind !== 'forum') render(); }
   drawMembers();
 }
 function drawMembers() {
@@ -469,12 +589,12 @@ function drawMembers() {
     offline.length ? el('h3', { textContent: 'Offline · ' + offline.length }) : null, ...offline.map(row)].filter(Boolean));
 }
 let memberTimer = 0; const refreshMembersSoon = (force) => { clearTimeout(memberTimer); memberTimer = setTimeout(() => refreshMembers(force), 250); };
-async function pick(id) {
+async function pick(id, target) {
   S.cur = S.communities.find((c) => c.id === id); if (!S.cur) return;
   S.mode = 'community'; S.chan = null; drawNav(); drawSidebar(); loadEmoji(); loadCommands(); checkOnboarding(id);
   fetchMembers(id).then((l) => { drawSidebar(); if (S.cur?.id === id) { roster.id = id; roster.list = l; drawMembers(); } });
-  const first = S.cur.channels.find((c) => c.kind === 'text');
-  if (first) open(first); else clearChat('No text channels');
+  const first = S.cur.channels.find(c => c.id === target) ?? S.cur.channels.find(c => c.id === recalled('last', id) && !c.nsfw && !c.parentChannelId) ?? S.cur.channels.find(c => c.kind === 'text' && !c.nsfw);
+  if (first) return open(first); else clearChat('No text channels');
 }
 async function quickSwitch(opts = {}) {
   if ($('#dlg').open || !S.me) return;
@@ -503,8 +623,9 @@ function showShortcuts() {
   const rows = [['Ctrl/Cmd + K', 'Quick switcher'], ['Ctrl/Cmd + Shift + F', 'Search messages'], ['Ctrl/Cmd + /', 'This list'], ['Alt + Up / Down', 'Previous / next channel'], ['Esc', 'Close dialog, cancel reply or edit']];
   ask('Keyboard shortcuts', [], { content: el('dl', { className: 'keys' }, ...rows.flatMap(([k, d]) => [el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: d })])) });
 }
-function openDm(d) { S.cur = null; S.mode = 'dm'; S.emoji = new Map(); open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
+function openDm(d) { if (!d) return messageRequests(); S.cur = null; S.mode = 'dm'; S.emoji = new Map(); drawNav(); return open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
 function clearChat(t) {
+  switchDraft(null); $('#present').hidden = true; $('#forum').hidden = true; $('#msgs').hidden = false;
   S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); render(); $('#older').hidden = true; $('#composer').hidden = true;
   if (S.mode === 'community' && !S.communities.length || S.mode === 'dm' && !S.dms.length) {
     const dm = S.mode === 'dm';
@@ -521,20 +642,31 @@ function clearChat(t) {
 }
 
 // ---------- messages ----------
-const cacheKey = (id) => 'cc_cache_' + id;
+const cacheKey = id => 'cc_cache_' + S.me.id + '_' + id;
 function cacheSave() {
   if (!S.chan || S.chan.e2ee) return; // decrypted text is never written to localStorage
   try { localStorage.setItem(cacheKey(S.chan.id), JSON.stringify([...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-50))); } catch { /* quota */ }
 }
 async function open(ch, title, dmId) {
+  if (!ch) return;
+  if (draftChannel !== ch.id) $('#search').value = '';
+  const restricted = ch.nsfw ? ch : S.cur?.channels.find(c => c.id === ch.parentChannelId && c.nsfw);
+  if (restricted && !accepted.has(restricted.id)) {
+    const ok = await ask('Age-restricted channel', [], { needsOk: true, ok: 'Continue', cancel: 'Go back', content: el('p', { textContent: 'This channel may contain adult content. Continue only if you are at least 18.' }) });
+    if (!ok) return;
+    accepted.add(restricted.id);
+  }
+  switchDraft(ch.id); timelineStart = null; historical = false; $('#present').hidden = true;
+  if (S.cur && !ch.parentChannelId) remember('last', S.cur.id, ch.id);
+  $('#msgs').replaceChildren();
   $('#forum').hidden = true; $('#msgs').hidden = false;
   if (ch.kind === 'forum' && !dmId) return showForum(ch);
   if (!dmId && S.cur?.e2ee) ch = { ...ch, e2ee: true, ready: S.cur.ready, owner: S.cur.role === 'owner', cid: S.cur.id };
-  S.chan = { ...ch, dmId }; refreshMembersSoon(); drawTyping(); $('#pinsbtn').hidden = isVoice(ch.kind); S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity; S.staged = []; drawStaged(); clearReply();
+  S.chan = { ...ch, dmId }; refreshMembersSoon(); drawTyping(); $('#pinsbtn').hidden = false; S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity;
   $('#chtitle').textContent = title ?? '# ' + ch.name;
   $('#chtopic').textContent = !dmId && ch.topic ? ch.topic : ''; $('#chtopic').title = $('#chtopic').textContent;
   $('#chanset').hidden = !!dmId || !hasPerm('manage_channels');
-  $('#composer').hidden = isVoice(ch.kind);
+  $('#composer').hidden = false;
   $('#eventsbtn').hidden = !!dmId || !S.cur; $('#callbtn').hidden = !dmId;
   composerState(S.chan);
   $('#chat').classList.remove('open'); $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false');
@@ -542,9 +674,9 @@ async function open(ch, title, dmId) {
   if (!ch.e2ee) try { for (const m of JSON.parse(localStorage.getItem(cacheKey(ch.id)) || '[]')) ingest(m); render(); } catch { /* no cache */ }
   try {
     const { messages } = await api('GET', `/channels/${ch.id}/messages`);
-    if (S.chan?.id !== ch.id) return;
+    if (S.chan?.id !== ch.id || historical) return;
     // keep anything the live socket delivered while this request was in flight (encrypted chats merge; plaintext resets its cache)
-    if (!ch.e2ee) { S.msgs.clear(); S.maxRev = 0; S.minSeq = Infinity; }
+    if (!ch.e2ee) { for (const [id,m] of S.msgs) if (m.seq <= (messages.at(-1)?.seq ?? 0)) S.msgs.delete(id); S.minSeq = Infinity; }
     messages.forEach(ingest); S.hasOlder = messages.length >= 50;
     if (ch.e2ee) await rebuild(); else render();
     markRead();
@@ -563,7 +695,7 @@ function imageUrl(id, key, type) {
   if (!imgCache.has(id)) {
     const fetched = api('GET', `/files/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing'))));
     imgCache.set(id, (key
-      ? fetched.then(async (b) => new Blob([await S.e2eeLib.decryptFile(new Uint8Array(await b.arrayBuffer()), key)], { type: S.e2eeLib.IMAGE_TYPES.includes(type) ? type : 'application/octet-stream' }))
+      ? fetched.then(async (b) => new Blob([await S.e2eeLib.decryptFile(new Uint8Array(await b.arrayBuffer()), key)], { type: S.e2eeLib.MEDIA_TYPES.includes(type) ? type : 'application/octet-stream' }))
       : fetched).then((b) => URL.createObjectURL(b)));
   }
   return imgCache.get(id);
@@ -594,16 +726,42 @@ function msgEl(m, cont) {
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
   col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
-  if (m.replyTo) col.append(el('div', { className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
+  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
   const body = el('div', { className: 'body' });
   { const poll = parsePoll(m.content), stk = stickerOf(m.content);
     if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
   if (m.components?.length) col.append(componentsEl(m));
   if (m.thread) col.append(threadBtn(m));
   if (prefs.linkPreviews && !m.deleted) previewEl(m, col);
-  if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map((a) => { const img = el('img', { alt: a.name, loading: 'lazy' }); imageUrl(a.id, a.key, a.mime).then((u) => { img.src = u; }).catch(() => { img.alt = 'image unavailable'; }); return img; })));
+  if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map(a => {
+    const kind = a.mime.split('/')[0];
+    const media = kind === 'image' ? el('img',{alt:a.name,loading:'lazy'}) :
+      el(kind === 'video' ? 'video' : 'audio',{controls:true,preload:'metadata',playsInline:true,'aria-label':a.name});
+    const download = el('a',{download:a.name,textContent:'Download '+a.name,className:'mediaDownload'});
+    imageUrl(a.id,a.key,a.mime).then(url => { media.src = url; download.href = url; }).catch(() => { download.textContent = 'Media unavailable'; });
+    return el('div',{},media,download);
+  })));
   if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }, emojiNode(r.emoji), ' ' + r.users.length))));
   li.append(avatar(m.author), col, el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
+  const label = col.querySelector('.who');
+  const member = S.cur && roster.id === S.cur.id && roster.list.find(u => u.id === m.authorId);
+  if (label && m.author) {
+    label.tabIndex = 0; label.setAttribute('role','button'); label.onclick = () => showProfile(m.author);
+    label.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); label.click(); } };
+  }
+  if (label && (member?.nickname || member?.displayName || m.displayName)) { label.title = m.author; label.textContent = member?.nickname || member?.displayName || m.displayName; }
+  if (body.querySelector('.mention.me')) li.classList.add('mentioned');
+  const actions = el('div', { className:'fastActions' },
+    btn('☺', () => openEmojiPicker(e => react(m,e,true), 'React with…')),
+    btn('↩', () => setReply(m)));
+  actions.children[0].title = 'React'; actions.children[1].title = 'Reply';
+  li.append(actions);
+  li.oncontextmenu = e => { if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
+  for (const image of li.querySelectorAll('.atts img')) {
+    image.tabIndex = 0; image.setAttribute('role','button');
+    image.onclick = () => ask(image.alt || 'Image', [], { content: el('img',{src:image.src, alt:image.alt,className:'viewer'}) });
+    image.onkeydown = e => { if (e.key === 'Enter') image.click(); };
+  }
   return li;
 }
 function pendingEl(p) {
@@ -615,24 +773,124 @@ function pendingEl(p) {
   li.append(avatar(S.me.username), col);
   return li;
 }
+// Only IDs and display preferences persist. Drafts and decrypted content stay in memory.
+function recalled(kind, id) { return localStorage.getItem(`cv:${S.me.id}:${kind}:${id}`); }
+function remember(kind, id, value) {
+  const key = `cv:${S.me.id}:${kind}:${id}`;
+  try { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); } catch { /* storage unavailable */ }
+}
+const timeline = $('#msgs'), windowSize = 150;
+let timelineStart = null, historical = false, loadingOlder = false;
+const ordered = () => [...S.msgs.values()].sort((a,b) => a.seq - b.seq);
+const atPresent = () => !historical && timelineStart === null && timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight - 45;
 function render() {
-  const ol = $('#msgs'), stick = ol.scrollTop + ol.clientHeight >= ol.scrollHeight - 60;
-  const list = [...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-400);
-  const grouped = (prev, m) => prev && !prev.deleted && !m.deleted && prev.authorId === m.authorId && !m.replyTo && m.createdAt - prev.createdAt < 5 * 60_000;
-  ol.replaceChildren(...list.map((m, i) => msgEl(m, grouped(list[i - 1], m))), ...[...S.pending.values()].filter((p) => p.chan === S.chan?.id).map(pendingEl));
-  if (stick) ol.scrollTop = ol.scrollHeight;
-  cacheSave();
+  const stick = atPresent(), all = ordered();
+  const start = timelineStart === null ? Math.max(0, all.length - windowSize) : timelineStart;
+  const rows = [], day = m => new Date(m.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' });
+  const old = new Map([...timeline.children].map(row => [row.dataset.id,row]));
+  for (let i = start; i < Math.min(start + windowSize, all.length); i++) {
+    const m = all[i], prev = all[i-1], boundary = !prev || day(prev) !== day(m);
+    const unread = S.chan?.unread && m.seq > S.chan.lastRead && (!prev || prev.seq <= S.chan.lastRead);
+    const cont = !boundary && !unread && !prev.deleted && !m.deleted && prev.authorId === m.authorId && !m.replyTo && m.createdAt - prev.createdAt < 300000;
+    let row = old.get(m.id);
+    const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
+    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color].join(':');
+    if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
+      row = msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
+    }
+    if (boundary || unread) row.dataset.separator = unread ? 'New messages' : day(m);
+    else delete row.dataset.separator;
+    row.classList.toggle('fresh', !!unread);
+    rows.push(row);
+  }
+  if (timelineStart === null && !historical) rows.push(...[...S.pending.values()].filter(p => p.chan === S.chan?.id).map(pendingEl));
+  const keep = new Set(rows);
+  for (const node of [...timeline.children]) if (!keep.has(node)) node.remove();
+  rows.forEach((row,i) => { if (timeline.children[i] !== row) timeline.insertBefore(row, timeline.children[i] ?? null); });
+  if (stick) timeline.scrollTop = timeline.scrollHeight;
+  $('#present').hidden = !S.chan || atPresent();
+  $('#older').hidden = !(start || S.hasOlder);
+  if (!historical) cacheSave();
+}
+function moveWindow(start, anchor) {
+  const before = anchor?.getBoundingClientRect().top;
+  timelineStart = start + windowSize >= S.msgs.size ? null : Math.max(0, start);
+  render();
+  if (anchor?.isConnected) timeline.scrollTop += anchor.getBoundingClientRect().top - before;
+}
+async function loadOlder() {
+  const channel = S.chan;
+  if (!channel || loadingOlder || !S.hasOlder) return;
+  loadingOlder = true;
+  try {
+    const { messages } = await api('GET', `/channels/${channel.id}/messages?before=${S.minSeq}&limit=50`);
+    if (channel !== S.chan) return;
+    const count = S.msgs.size;
+    messages.forEach(ingest); S.hasOlder = messages.length === 50;
+    if (channel.e2ee) await rebuild();
+    if (channel !== S.chan) return;
+    if (timelineStart !== null) timelineStart += S.msgs.size - count;
+    render();
+  } catch (e) { toast(e.message); S.hasOlder = false; }
+  finally { loadingOlder = false; }
 }
 $('#older').onclick = async () => {
-  const ol = $('#msgs'), before = ol.scrollHeight;
-  try { const { messages } = await api('GET', `/channels/${S.chan.id}/messages?before=${S.minSeq}&limit=50`); messages.forEach(ingest); S.hasOlder = messages.length >= 50; $('#older').hidden = !S.hasOlder; render(); ol.scrollTop = ol.scrollHeight - before; } catch (e) { toast(e.message); }
+  const first = timeline.firstElementChild, channel = S.chan;
+  if (!first) return loadOlder();
+  if ((timelineStart ?? Math.max(0,S.msgs.size-windowSize)) === 0) await loadOlder();
+  if (S.chan !== channel) return;
+  const index = ordered().findIndex(m => m.id === first.dataset.id);
+  moveWindow(Math.max(0,index-50), first);
+  timeline.scrollTop = 0;
 };
-let readTimer;
+$('#present').onclick = () => {
+  const ch = S.chan;
+  if (historical && ch) return open(ch, $('#chtitle').textContent, ch.dmId);
+  timelineStart = null; render(); timeline.scrollTop = timeline.scrollHeight; markRead();
+};
+timeline.onscroll = () => {
+  if (!S.chan || loadingOlder || timeline.hidden) return;
+  const start = timelineStart ?? Math.max(0,S.msgs.size-windowSize);
+  if (timeline.scrollTop < 35 && start) moveWindow(start-50,timeline.firstElementChild);
+  else if (timelineStart !== null && timeline.scrollHeight-timeline.scrollTop-timeline.clientHeight < 35) moveWindow(start+50,timeline.lastElementChild);
+  $('#present').hidden = atPresent();
+  if (atPresent()) markRead();
+};
+function forgetChannel(id) {
+  clearTimeout(readTimers.get(id)); readTimers.delete(id);
+  drafts.delete(id); accepted.delete(id); localStorage.removeItem(cacheKey(id));
+}
 function markRead() {
-  if (!S.chan) return;
-  const ch = S.chan, list = S.mode === 'dm' ? S.dms.find((d) => d.channelId === ch.id) : S.cur?.channels.find((c) => c.id === ch.id);
-  if (list) { list.unread = 0; list.mentions = 0; drawNav(); drawSidebar(); updateTitle(); }
-  clearTimeout(readTimer); readTimer = setTimeout(() => api('POST', `/channels/${ch.id}/read`, {}).catch(() => {}), 400);
+  if (!S.chan || document.hidden || !atPresent()) return;
+  const ch = S.chan, list = S.mode === 'dm' ? S.dms.find(d => d.channelId === ch.id) : S.cur?.channels.find(c => c.id === ch.id);
+  let seq = 0; for (const m of (ch.e2ee ? S.raw : S.msgs).values()) seq = Math.max(seq,m.seq);
+  if (!seq || !list || (!list.unread && list.lastRead >= seq)) return;
+  list.unread = 0; list.mentions = 0; list.lastRead = seq; drawNav(); drawSidebar(); updateTitle();
+  clearTimeout(readTimers.get(ch.id));
+  readTimers.set(ch.id, setTimeout(() => {
+    readTimers.delete(ch.id);
+    api('POST', `/channels/${ch.id}/read`, { seq }).catch(() => { list.lastRead = 0; });
+  }, 300));
+}
+async function jumpTo(id) {
+  const ch = S.chan;
+  if (!ch) return;
+  try {
+    if (!S.msgs.has(id) && !ch.e2ee) {
+      const page = await api('GET', `/channels/${ch.id}/messages?around=${encodeURIComponent(id)}`);
+      if (ch !== S.chan) return;
+      historical = true; S.msgs.clear(); S.minSeq = Infinity;
+      page.messages.forEach(ingest); S.hasOlder = page.older;
+    }
+    for (let i=0; ch === S.chan && ch.e2ee && !S.msgs.has(id) && S.hasOlder && i<20; i++) await loadOlder();
+    if (ch !== S.chan) return;
+    const i = ordered().findIndex(m => m.id === id);
+    if (i < 0) return toast('Message unavailable in loaded history');
+    moveWindow(Math.max(0,i-60));
+    const row = [...timeline.children].find(n => n.dataset.id === id);
+    row?.scrollIntoView({ block: 'center' }); row?.classList.add('target');
+    setTimeout(() => row?.classList.remove('target'), 2600);
+  } catch (e) { toast(e.message); }
 }
 async function react(m, emoji, add) { try { if (S.chan?.e2ee) await sendEvent({ t: 'react', target: m.id, emoji, on: add }); else await api(add ? 'PUT' : 'DELETE', `/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`); } catch (e) { toast(e.message); } }
 const EMOJI = ['👍', '❤️', '😂', '🎉', '🔥', '👀', '🙏', '😮'];
@@ -659,6 +917,15 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
   const accept = (i) => { const it = items[i]; if (!it || !range) return; input.setRangeText(it.value + ' ', range[0], range[1], 'end'); hide(); input.focus(); };
   const draw = () => box.replaceChildren(...items.map((it, i) => el('button', { type: 'button', role: 'option', 'aria-selected': String(i === sel), className: i === sel ? 'sel' : '', onmousedown: (e) => { e.preventDefault(); accept(i); } }, it.node(), el('small', { textContent: it.label }))));
   input.addEventListener('input', () => {
+    const before = input.value.slice(0, input.selectionStart);
+    const tag = /(?:^|\s)([@#])([\w-]*)$/.exec(before);
+    if (tag && S.cur && roster.id === S.cur.id) {
+      const names = tag[1] === '#' ? S.cur.channels.filter(c => c.kind !== 'thread').map(c => c.name) : roster.list.map(u => u.username);
+      items = names.filter(n => n.toLowerCase().startsWith(tag[2].toLowerCase()) && n !== tag[2]).slice(0, 8)
+        .map(n => ({ value: tag[1] + n, label: tag[1] + n, node: () => document.createTextNode(tag[1]) }));
+      if (!items.length) return hide();
+      range = [before.length - tag[2].length - 1, before.length]; sel = 0; box.hidden = false; return draw();
+    }
     const sl = /^\/([a-z0-9_-]*)$/.exec(input.value);
     if (sl && S.mode === 'community') {
       items = [{ name: 'poll', description: 'Ask the channel a question' }, ...S.commands].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
@@ -670,7 +937,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     range = [pos - m[1].length - 1, pos]; sel = 0; box.hidden = false; draw();
   });
   input.addEventListener('keydown', (e) => {
-    if (box.hidden) return;
+    if (box.hidden || e.isComposing || e.shiftKey) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % items.length; draw(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + items.length - 1) % items.length; draw(); }
     else if (e.key === 'Tab' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); accept(sel); }
@@ -732,10 +999,18 @@ function showForum(ch) {
 function drawForum() {
   const ch = S.chan; if (!ch || ch.kind !== 'forum') return;
   const posts = S.cur.channels.filter((c) => c.parentChannelId === ch.id).reverse();
-  $('#forum').replaceChildren(el('div', { className: 'fhead' }, el('h2', { textContent: ch.name }), btn('New post', async () => {
+  const filter = el('input',{type:'search',placeholder:'Filter posts', 'aria-label':'Filter posts'});
+  filter.oninput = () => { for (const row of document.querySelectorAll('#forum .posts li')) row.hidden = !row.textContent.toLowerCase().includes(filter.value.toLowerCase()); };
+  const sort = el('select',{'aria-label':'Sort posts'}, ...['Newest','Oldest','Title','Unread'].map(name => el('option',{textContent:name})));
+  sort.onchange = () => {
+    const list = $('#forum .posts'), rows = [...list.children];
+    rows.sort((a,b) => sort.value === 'Title' ? a.textContent.localeCompare(b.textContent) : sort.value === 'Unread' ? Number(!!b.querySelector('.pill'))-Number(!!a.querySelector('.pill')) : (sort.value === 'Oldest' ? -1 : 1)*(a.order-b.order));
+    list.append(...rows);
+  };
+  $('#forum').replaceChildren(el('div', { className: 'fhead' }, el('h2', { textContent: ch.name }), filter, sort, btn('New post', async () => {
     const v = await ask('New post', [{ name: 'title', label: 'Title', max: 100 }, { name: 'body', label: 'What do you want to discuss?', max: 2000 }], { ok: 'Post' }); if (!v) return;
     try { const t = await api('POST', `/channels/${ch.id}/posts`, { title: v.title }); await refresh(); openThread(t.id); await sleep(400); $('#text').value = v.body; $('#composer').requestSubmit(); } catch (e) { toast(e.message); }
-  }, 'btn')), el('ul', { className: 'posts' }, ...(posts.length ? posts.map((c) => el('li', {}, el('button', { type: 'button', onclick: () => openThread(c.id) }, el('b', { textContent: c.title ?? c.name }), c.unread ? el('span', { className: 'pill', textContent: num(c.unread) }) : null))) : [el('li', { className: 'fine', textContent: 'No posts yet. Start the first one.' })])));
+  }, 'btn')), el('ul', { className: 'posts' }, ...(posts.length ? posts.map((c,order) => el('li', {order}, el('button', { type: 'button', onclick: () => openThread(c.id) }, el('b', { textContent: c.title ?? c.name }), c.unread ? el('span', { className: 'pill', textContent: num(c.unread) }) : null))) : [el('li', { className: 'fine', textContent: 'No posts yet. Start the first one.' })])));
 }
 async function checkOnboarding(id) {
   try {
@@ -748,7 +1023,7 @@ async function checkOnboarding(id) {
 async function eventsDialog() {
   if (!S.cur) return; const c = S.cur;
   let events; try { ({ events } = await api('GET', `/communities/${c.id}/events`)); } catch (e) { return toast(e.message); }
-  const admin = isAdminRole(c.role);
+  const admin = hasPerm('manage_events');
   const box = el('div', {}, ...(events.length ? events.map((e) => el('div', { className: 'event' }, el('b', { textContent: e.title }), el('time', { textContent: new Date(e.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }), e.description ? el('p', { textContent: e.description }) : null,
     el('div', { className: 'row' }, btn(e.going ? 'Going ✓' : 'I am going', async () => { try { await api(e.going ? 'DELETE' : 'PUT', `/events/${e.id}/rsvp`); eventsDialog(); } catch (x) { toast(x.message); } }, e.going ? 'btn' : 'ghost'), el('span', { className: 'fine', textContent: `${e.count} going` }),
       e.channelId && c.channels.some((x) => x.id === e.channelId) ? btn('Open channel', () => { closeDlg(); const ch = c.channels.find((x) => x.id === e.channelId); (isVoice(ch.kind) ? joinVoice(ch) : open(ch)); }) : null,
@@ -802,6 +1077,49 @@ async function pushEnable() {
 async function pushDisable() {
   try { const reg = await navigator.serviceWorker?.getRegistration(BASE + '/'); const sub = await reg?.pushManager.getSubscription(); if (sub) { await api('DELETE', `/push/subscribe?endpoint=${encodeURIComponent(sub.endpoint)}`); await sub.unsubscribe(); } toast('Push is off for this device'); } catch (e) { toast(e.message); }
 }
+async function navigate(channelId, messageId) {
+  const community = S.communities.find(c => c.channels.some(ch => ch.id === channelId));
+  const dm = S.dms.find(d => d.channelId === channelId);
+  if (S.chan?.id !== channelId) {
+    if (community) await pick(community.id, channelId);
+    else if (dm) await openDm(dm);
+    else return toast('Conversation unavailable');
+  }
+  if (messageId && S.chan?.id === channelId) await jumpTo(messageId);
+}
+function followLink() {
+  const [, ,channel, message] = location.hash.split('/');
+  if (location.hash.startsWith('#/chat/')) return navigate(channel,message);
+}
+window.addEventListener('hashchange',followLink);
+async function copyLink(channel,message='') {
+  try { await navigator.clipboard.writeText(location.origin + location.pathname + '#/chat/' + channel + '/' + message); toast('Link copied'); }
+  catch { toast('Clipboard unavailable'); }
+}
+function channelMenu(ch) {
+  const toggle = () => {
+    prefs.muted = prefs.muted.includes(ch.id) ? prefs.muted.filter(x => x !== ch.id) : [...prefs.muted,ch.id];
+    savePrefs(); drawSidebar(); drawNav(); updateTitle(); closeDlg();
+  };
+  ask('# '+ch.name, [], { content: el('div',{className:'row'},
+    btn('Open chat', () => { closeDlg(); open(ch); }),
+    btn('Copy channel link', () => { closeDlg(); copyLink(ch.id); }),
+    btn(prefs.muted.includes(ch.id) ? 'Unmute' : 'Mute', toggle),
+    btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })) });
+}
+setIcon($('#inbox'),'mail','Inbox');
+$('#inbox').onclick = () => {
+  const channels = [...S.communities.flatMap(c => c.channels.map(ch => ({...ch, label:c.name+' / #'+ch.name}))), ...S.dms.map(d => ({...d,id:d.channelId,label:dmName(d)}))];
+  const unread = channels.filter(c => c.unread);
+  const prefix = `cv:${S.me.id}:saved:`;
+  const saved = Object.keys(localStorage).filter(k => k.startsWith(prefix)).map(k => ({ id:k.slice(prefix.length), channel:channels.find(c => c.id === localStorage.getItem(k)) }));
+  ask('Inbox',[],{ content:el('div',{},
+    section('Unread'), unread.length ? null : 'All caught up',
+    ...unread.map(c => item(c.label, btn(c.unread+' unread', () => { closeDlg(); navigate(c.id); }))),
+    section('Saved on this device'), saved.length ? null : 'Save a message from its actions menu.',
+    ...saved.map(({id,channel}) => item(channel?.label ?? 'Unavailable', channel && btn('Jump',() => {closeDlg(); navigate(channel.id,id);}), btn('Remove',() => {remember('saved',id,null); closeDlg(); $('#inbox').click();})))) });
+};
+async function editMessage(m) { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) (S.chan?.e2ee ? sendEvent({ t: 'edit', target: m.id, text: v.content }) : api('PATCH', `/messages/${m.id}`, v)).catch((e) => toast(e.message)); }
 async function messageActions(m) {
   const mine = m.authorId === S.me.id, canMod = hasPerm('delete_messages'), canPin = S.mode === 'dm' || hasPerm('pin');
   const box = el('div', {},
@@ -811,8 +1129,10 @@ async function messageActions(m) {
       btn('Reply', () => { closeDlg(); setReply(m); }),
       !m.deleted && S.mode === 'community' && S.chan?.kind !== 'thread' ? btn(m.thread ? 'Open thread' : 'Start thread', () => { closeDlg(); m.thread ? openThread(m.thread.id) : startThread(m); }) : null,
       !m.deleted ? btn('Forward', () => { closeDlg(); quickSwitch({ title: 'Forward to…', onPick: (t) => forwardTo(t, m) }); }) : null,
+      btn('Copy message link', () => { closeDlg(); copyLink(S.chan.id, m.id); }),
+      btn(recalled('saved',m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); remember('saved',m.id,recalled('saved',m.id) ? null : S.chan.id); toast(recalled('saved',m.id) ? 'Saved on this device' : 'Removed'); }),
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
-      mine && !m.bot ? btn('Edit', async () => { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: m.content, max: 4000 }], { ok: 'Save' }); if (v) (S.chan?.e2ee ? sendEvent({ t: 'edit', target: m.id, text: v.content }) : api('PATCH', `/messages/${m.id}`, v)).catch((e) => toast(e.message)); }) : null,
+      mine && !m.bot ? btn('Edit', () => editMessage(m)) : null,
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
@@ -830,21 +1150,112 @@ function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
 $('#replycancel').onclick = clearReply;
 function drawStaged() { $('#staged').replaceChildren(...S.staged.map((s, i) => el('span', {}, s.name + ' ', btn('✕', () => { S.staged.splice(i, 1); drawStaged(); }, 'link')))); }
 $('#attach').onclick = () => $('#file').click();
-$('#file').onchange = async (ev) => {
-  const f = ev.target.files[0]; ev.target.value = ''; if (!f || !S.chan) return;
-  if (f.size > (S.config.limits?.upload ?? 5e6)) return toast('Image is too large (5 MB max)');
+setIcon($('#recordNote'),'mic','Voice note');
+$('#recordNote').onclick = async () => {
+  const channel = S.chan;
+  if (!channel || field.disabled || uploadCount || S.staged.length >= 4) return toast('Cannot add a voice note right now');
+  const type = ['audio/webm','audio/ogg'].find(t => window.MediaRecorder?.isTypeSupported(t));
+  if (!type) return toast('Voice recording requires WebM or Ogg support');
+  let mic, recorder, timer, url;
+  const chunks = [];
+  const release = () => { clearInterval(timer); mic?.getTracks().forEach(track => track.stop()); };
+  const stop = () => { if (recorder?.state === 'recording') recorder.stop(); release(); };
+  window.addEventListener('pagehide',stop,{once:true});
   try {
-    if (S.chan.e2ee) {
-      if (!S.e2eeLib.IMAGE_TYPES.includes(f.type)) return toast('Only PNG, JPEG, GIF and WebP images can be sent');
+    mic = await getMic();
+    if (channel !== S.chan) return;
+    recorder = new MediaRecorder(mic,{mimeType:type,audioBitsPerSecond:64000});
+    const time = el('p',{textContent:'Recording • 0:00'});
+    const finish = btn('Stop and review',stop);
+    const player = el('audio',{controls:true,hidden:true});
+    let file, active = true;
+    recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+    recorder.onstop = () => {
+      release();
+      if (!active) return;
+      time.textContent = 'Listen before attaching. Nothing has been uploaded.';
+      finish.hidden = true;
+      if (!chunks.length) { time.textContent = 'No audio captured'; return; }
+      file = new File(chunks,'voice-note.'+type.split('/')[1],{type});
+      player.src = url = URL.createObjectURL(file); player.hidden = false;
+      $('#dlgOk').hidden = false;
+    };
+    const answer = await ask('Voice note',[],{content:el('div',{},time,finish,player),ok:'Attach',cancel:'Discard',onOpen:() => {
+      recorder.start(500);
+      const start = Date.now();
+      timer = setInterval(() => {
+        const seconds = Math.floor((Date.now()-start)/1000);
+        time.textContent = 'Recording • '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0');
+        if (seconds >= 120) stop();
+      },250);
+    }});
+    active = false; player.pause();
+    if (answer && file && channel === S.chan) await stageFiles([file]);
+  } catch (e) { toast('Recording unavailable: '+e.message); }
+  finally { window.removeEventListener('pagehide',stop); stop(); if (url) URL.revokeObjectURL(url); }
+};
+const field = $('#text');
+const drafts = new Map(), readTimers = new Map(), accepted = new Set();
+let draftChannel, uploadCount = 0;
+function sizeField() {
+  field.style.height = 'auto';
+  field.style.height = Math.min(190, field.scrollHeight) + 'px';
+}
+function switchDraft(id) {
+  if (draftChannel) {
+    if (field.value || S.staged.length || S.replyTo) drafts.set(draftChannel, { text: field.value, files: S.staged, reply: S.replyTo, pos: field.selectionStart });
+    else drafts.delete(draftChannel);
+  }
+  draftChannel = id;
+  const d = drafts.get(id);
+  field.value = d?.text ?? ''; field.setSelectionRange(d?.pos ?? 0, d?.pos ?? 0);
+  $('#ac').hidden = true;
+  S.staged = d?.files ?? []; drawStaged(); clearReply();
+  if (d?.reply) setReply({ ...d.reply, content: d.reply.snippet });
+  requestAnimationFrame(sizeField);
+}
+field.addEventListener('input', sizeField);
+field.addEventListener('keydown', e => {
+  if (e.isComposing || e.defaultPrevented || e.keyCode === 229) return;
+  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#composer').requestSubmit(); }
+  if (e.key === 'ArrowUp' && !field.value && !S.replyTo) {
+    const mine = [...S.msgs.values()].filter(m => m.authorId === S.me.id && !m.deleted && !m.lost && !m.bot).sort((a,b) => b.seq-a.seq)[0];
+    if (mine) { e.preventDefault(); editMessage(mine); }
+  }
+});
+async function stageFiles(files) {
+  const channel = S.chan;
+  if (!channel || field.disabled || uploadCount) return;
+  uploadCount++;
+  try {
+    for (const file of files) {
+      if (channel !== S.chan) break;
+      if (S.staged.length >= 4) { toast('Up to four files per message'); break; }
+      await stageFile(file, channel);
+    }
+  } finally { uploadCount--; }
+}
+$('#file').onchange = ev => { const files = [...ev.target.files]; ev.target.value = ''; stageFiles(files); };
+field.addEventListener('paste', e => { if (e.clipboardData.files.length) { e.preventDefault(); stageFiles([...e.clipboardData.files]); } });
+$('#chat').ondragover = e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); };
+$('#chat').ondrop = e => { if (e.dataTransfer.files.length) { e.preventDefault(); if (!$('#composer').hidden) stageFiles([...e.dataTransfer.files]); } };
+async function stageFile(f, channel) {
+  if (f.size > (S.config.limits?.upload ?? 5e6)) return toast('File is too large (5 MB max)');
+  try {
+    if (channel.e2ee) {
+      if (!S.e2eeLib.MEDIA_TYPES.includes(f.type)) return toast('Unsupported media format');
       const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer())); // encrypted here, before it leaves the browser
-      const a = await api('POST', `/channels/${S.chan.id}/attachments`, new Blob([blob]));
+      const a = await api('POST', `/channels/${channel.id}/attachments`, new Blob([blob]));
+      if (S.chan !== channel) return;
       S.staged.push({ id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size });
-    } else { const a = await api('POST', `/channels/${S.chan.id}/attachments?name=${encodeURIComponent(f.name)}`, f); S.staged.push(a); }
+    } else { const a = await api('POST', `/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}`, f); if (S.chan === channel) S.staged.push(a); }
     drawStaged();
   } catch (e) { toast(e.message); }
 };
 let pollText = null;
 $('#composer').addEventListener('submit', async (ev) => {
+  if (historical) { ev.preventDefault(); toast('Jump to present to send your draft'); return; }
+  if (uploadCount || field.disabled || $('#composer').hidden) { ev.preventDefault(); if (uploadCount) toast('Wait for the files to finish uploading'); return; }
   const raw = $('#text').value.trim();
   if (raw.startsWith('/poll ')) {
     const parts = raw.slice(6).split('|').map((x) => x.trim()).filter(Boolean);
@@ -858,7 +1269,7 @@ $('#composer').addEventListener('submit', async (ev) => {
   const content = pollText ?? $('#text').value.trim(); pollText = null;
   if ((!content && !S.staged.length) || !S.chan) return;
   const p = { nonce: crypto.randomUUID(), content, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
-  S.pending.set(p.nonce, p); $('#text').value = ''; clearReply(); S.staged = []; drawStaged(); render();
+  S.pending.set(p.nonce, p); $('#text').value = ''; sizeField(); $('#ac').hidden = true; clearReply(); S.staged = []; drawStaged(); render();
   await trySend(p);
 });
 async function trySend(p) {
@@ -881,17 +1292,39 @@ async function trySend(p) {
 $('#searchForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const q = $('#search').value.trim(), id = S.cur?.id ?? S.chan?.dmId; if (q.length < 2 || !id) return;
-  if (S.chan?.e2ee) { // the server cannot read encrypted chats, so search runs on this device only
-    if (S.hasOlder) { toast('Loading older messages to search them…'); for (let i = 0; i < 20 && S.hasOlder; i++) await $('#older').onclick(); }
-    const hits = [...S.msgs.values()].filter((m) => !m.deleted && !m.lost && m.content.toLowerCase().includes(q.toLowerCase()));
-    await ask(`Results for “${q}”`, [], { content: el('div', {}, el('p', { className: 'fine', textContent: 'Encrypted chats are searched on this device only, across the messages it has loaded.' }), hits.length ? null : el('p', { textContent: 'Nothing found.' }), ...hits.map((r) => item(el('span', {}, el('b', { textContent: r.author + ': ' }), r.content.slice(0, 160)))))});
-    return;
+  const channel = S.chan;
+  if (!channel) return;
+  const box = el('div');
+  const add = m => box.append(item(el('span',{},el('b',{textContent:m.author+(m.channelName ? ' in #'+m.channelName : '')+': '}),m.content.slice(0,160)),btn('Jump', () => {closeDlg(); navigate(m.channelId ?? channel.id,m.id);})));
+  async function page(before = '') {
+    try {
+      const data = await api('GET', `/communities/${id}/search?q=${encodeURIComponent(q)}&beforeSeq=${before}`);
+      data.results.forEach(add);
+      if (data.next) box.append(btn('Older results',e => {e.target.remove();page(data.next);}));
+      else if (!box.children.length) box.textContent = 'Nothing found.';
+    } catch(e) { toast(e.message); }
   }
-  try {
-    const { results } = await api('GET', `/communities/${id}/search?q=${encodeURIComponent(q)}`);
-    const box = el('div', {}, results.length ? null : el('p', { textContent: 'Nothing found.' }), ...results.map((r) => item(el('span', {}, el('b', { textContent: `${r.author} in #${r.channelName ?? 'chat'}: ` }), r.content.slice(0, 160)), btn('Open', () => { closeDlg(); const ch = S.cur?.channels.find((c) => c.id === r.channelId); if (ch) open(ch); }))));
-    await ask(`Results for “${q}”`, [], { content: box });
-  } catch (e) { toast(e.message); }
+  if (S.cur?.e2ee && channel.kind === 'forum') return toast('Open a post to search encrypted messages on this device');
+  if (channel.e2ee) {
+    for (let i=0; i<20 && channel === S.chan && S.hasOlder; i++) await loadOlder();
+    if (channel !== S.chan) return;
+    box.append(el('p',{className:'fine',textContent:'Searched on this device only, within loaded history.'}));
+    const hits = ordered().reverse().filter(m => !m.deleted && !m.lost && q.toLowerCase().split(/\s+/).every(term => {
+      const [key,val] = term.split(':');
+      if (val && key === 'from') return m.author?.toLowerCase() === val.replace(/^@/,'');
+      if (val && key === 'in') return channel.name.toLowerCase() === val.replace(/^#/,'');
+      if (val && key === 'mentions') return m.content.toLowerCase().includes('@'+val.replace(/^@/,''));
+      if (key === 'has' && ['image','audio','video','file'].includes(val)) return m.attachments.some(a => val === 'file' || a.mime.startsWith(val+'/'));
+      if (term === 'has:link') return /https?:\/\//i.test(m.content);
+      if (key === 'pinned' && val) return String(!!m.pinned) === val;
+      if (key === 'before' && val) return m.createdAt < Date.parse(val);
+      if (key === 'after' && val) return m.createdAt >= Date.parse(val);
+      return m.content.toLowerCase().includes(term);
+    }));
+    if (!hits.length) box.append('Nothing found.');
+    hits.forEach(add);
+  } else await page();
+  if (channel === S.chan) await ask(`Results for “${q}”`, [], {content:box});
 });
 $('#menu').onclick = () => { const o = $('#channels').classList.toggle('open'); $('#menu').setAttribute('aria-expanded', String(o)); };
 $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist button, .tools button')) { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); } });
@@ -918,6 +1351,23 @@ $('#newChannel').onclick = async () => {
     try { if (v.kind === 'category') await api('POST', `/communities/${S.cur.id}/categories`, { name: v.name }); else await api('POST', `/communities/${S.cur.id}/channels`, { name: v.name, kind: v.kind, categoryId: v.categoryId || undefined }); } catch (e) { toast(e.message); }
   }
 };
+async function messageRequests() {
+  async function decide(dm,action) {
+    try {
+      await api('PUT',`/dms/${dm.id}/request`,{action});
+      await refresh(); closeDlg();
+      if (action === 'accept') openDm(S.dms.find(d => d.id === dm.id));
+      else messageRequests();
+    } catch (e) { toast(e.message); }
+  }
+  const box = el('div',{},el('p',{className:'fine',textContent:'Requests stay out of your chat list and do not ring. Hiding keeps the conversation available here. Accept to open the chat.'}));
+  for (const state of ['pending','hidden']) {
+    const group = S.requests.filter(d => d.requestState === state);
+    box.append(section((state === 'pending' ? 'New' : 'Hidden')+' ('+group.length+')'));
+    for (const dm of group) box.append(item(dmName(dm),btn('Accept',() => decide(dm,'accept')),state === 'pending' ? btn('Hide',() => decide(dm,'hide')) : btn('Restore',() => decide(dm,'restore'))));
+  }
+  await ask('Message requests',[],{content:box});
+}
 async function openFriends() {
   let d; try { d = await api('GET', '/friends'); } catch (e) { return toast(e.message); }
   const act = (fn) => async () => { try { await fn(); } catch (e) { toast(e.message); } openFriends(); };
@@ -929,6 +1379,19 @@ async function openFriends() {
     d.outgoing.length ? section('Sent') : null, ...d.outgoing.map((u) => row(u, btn('Cancel', act(() => api('DELETE', `/friends/${u.id}`))))),
     section(`Friends (${d.friends.length})`),
     ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [el('p', { textContent: 'No friends yet. Add someone by username.' })]));
+  const filter = el('input',{type:'search',placeholder:'Find a friend','aria-label':'Find a friend'});
+  let scope = 'All';
+  const rows = [...box.querySelectorAll('.item')], users = [...d.incoming,...d.outgoing,...d.friends];
+  const refreshList = () => rows.forEach((r,i) => {
+    const pending = i < d.incoming.length+d.outgoing.length;
+    r.hidden = !users[i].username.toLowerCase().includes(filter.value.toLowerCase()) ||
+      (scope === 'Online' && (pending || !users[i].online)) || (scope === 'Pending' && !pending);
+  });
+  filter.oninput = refreshList;
+  const tabs = el('div',{className:'row'}, ...['All','Online','Pending'].map(label => btn(label, () => {
+    scope = label; for (const b of tabs.children) b.className = b.textContent === label ? 'btn' : 'ghost'; refreshList();
+  }, label === 'All' ? 'btn' : 'ghost')));
+  box.prepend(tabs,filter);
   await ask('Friends', [], { content: box });
 }
 async function showProfile(username) {
@@ -950,7 +1413,7 @@ async function showProfile(username) {
       if (v) try { await api('PUT', `/communities/${S.cur.id}/members/${u.id}/roles`, { roles: roles.filter((ro) => v['r_' + ro.id] === 'on').map((ro) => ro.id) }); refreshMembersSoon(true); toast('Roles updated'); } catch (e) { toast(e.message); }
     }));
   }
-  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.username, ...badgeEls(u.badges)), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', { className: 'pbio', textContent: u.bio ?? (mine ? 'You have not written a bio yet.' : 'No bio.') }), el('div', { className: 'row' }, ...acts)) });
+  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.displayName || u.username, ...badgeEls(u.badges)), u.displayName && el('small',{textContent:'@'+u.username}), u.pronouns && el('small',{textContent:u.pronouns}), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', { className: 'pbio', textContent: u.bio ?? (mine ? 'You have not written a bio yet.' : 'No bio.') }), el('div', { className: 'row' }, ...acts)) });
 }
 function pickImage(kind) {
   const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
@@ -993,6 +1456,15 @@ $('#manage').onclick = async () => {
       box.append(section(`Custom emoji (${emojis.length}/50)`), el('p', { className: 'fine', textContent: 'Type :name: in a message to use one. Emoji are PNG, GIF or WebP up to 256 KB and are stored on the server, so everyone in the community can see them even if messages are encrypted.' }),
         ...emojis.map((e) => item(el('span', { className: 'emorow' }, emojiImg(e.name, e.id), ' :' + e.name + ':'), admin ? btn('Remove', async () => { try { await api('DELETE', `/emojis/${e.id}`); } catch (x) { toast(x.message); } fill(); }, 'danger') : null)),
         admin ? btn('Add emoji', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const name = file.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 32); const v = await ask('Emoji name', [{ name: 'name', label: 'Name (letters, numbers, underscores)', value: name, max: 32 }], { ok: 'Add' }); if (!v) return; const r = await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}`, file).catch((x) => (toast(x.message), null)); if (r) { toast('Emoji added'); } $('#manage').click(); }; f.click(); }) : null); }
+    if (!admin && hasPerm('manage_sounds')) {
+      const { sounds } = await api('GET',`/communities/${c.id}/sounds`);
+      box.append(section('Soundboard • stored on the server'),
+          ...sounds.map((x) => item(el('span', { textContent: '🔊 ' + x.name }), btn('Remove', async () => { try { await api('DELETE', `/sounds/${x.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
+          btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
+    if (!admin && hasPerm('view_audit')) {
+      const {entries} = await api('GET',`/communities/${c.id}/audit`);
+      box.append(section('Moderation log'), ...entries.map(e => el('p',{className:'fine',textContent:new Date(e.created_at).toLocaleString()+' · '+e.action+' · '+(S.names.get(e.actor_id) ?? 'unknown')})));
+    }
     if (admin) {
       const { roles, perms } = await api('GET', `/communities/${c.id}/roles`).catch(() => ({ roles: [], perms: [] }));
       const roleForm = async (ro) => {
@@ -1030,6 +1502,8 @@ $('#manage').onclick = async () => {
         }));
       const { entries } = await api('GET', `/communities/${c.id}/audit`);
       box.append(section('Moderation log'), ...entries.slice(0, 15).map((e) => el('p', { className: 'fine', textContent: `${new Date(e.created_at).toLocaleString()} · ${S.names.get(e.actor_id) ?? 'someone'} · ${e.action}${e.target ? ' · ' + (S.names.get(e.target) ?? e.target.slice(0, 8)) : ''}` })));
+      box.append(section('Community artwork'),el('p',{className:'fine',textContent:'Members can see these images. Stored on this server without end-to-end encryption.'}),
+        el('div',{className:'row'},...['icon','banner'].flatMap(kind => [btn('Upload '+kind,() => changeArt(c,kind)),c.art?.[kind] ? btn('Remove '+kind,() => changeArt(c,kind,true)) : null])));
       box.append(section('Community'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit community', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
         btn('Export structure (JSON)', async () => { const r = await api('GET', `/communities/${c.id}/export`, undefined, true); download('converune-community.json', await r.text()); }),
         owner && !c.e2ee ? btn(c.public ? 'Make private' : 'List in Discover', async () => { await api('PATCH', `/communities/${c.id}`, { public: !c.public }).catch((e) => toast(e.message)); await refresh(); closeDlg(); }) : null));
@@ -1074,6 +1548,10 @@ function voiceSettings(sel, lab) {
   const vol = el('input', { type: 'range', min: 0, max: 100, value: prefs.volume, 'aria-label': 'Output volume', oninput: (e) => { prefs.volume = +e.target.value; savePrefs(); applySpeaker(); } });
   return [el('h3', { textContent: 'Voice & video' }), lab('Microphone', mic), lab('Camera', cam), ...(HTMLMediaElement.prototype.setSinkId ? [lab('Speaker', spk)] : []), lab('Output volume', vol),
     el('div', { className: 'testrow' }, test, bar), el('p', { className: 'fine', textContent: 'Device names appear after you allow microphone access (run the test once).' }),
+    lab('Screen resolution',sel('resolution',[['720','720p'],['1080','1080p'],['1440','1440p']],prefs.resolution ?? '1080')),
+    lab('Screen frame rate',sel('fps',[['15','15 fps'],['30','30 fps'],['60','60 fps']],prefs.fps ?? '30')),
+    lab('Screen audio',sel('shareAudio',[['yes','Include if supported'],['no','Off']],prefs.shareAudio ?? 'yes')),
+    lab('Voice route for new calls',sel('route',[['all','Automatic'],['relay','Relay only (requires TURN)']],prefs.route ?? 'all')),
     lab('Input mode', mode), keyRow, window.__converuneDesktop ? el('p', { className: 'fine', textContent: 'Desktop app: the global push-to-talk hotkey ' + window.__converuneDesktop.pttHotkey + ' works even when Converune is in the background.' }) : null, chk('echo', 'Echo cancellation'), chk('noise', 'Noise suppression'), chk('agc', 'Automatic gain control')];
 }
 const keyName = (c) => ({ Backquote: '` (backtick)', Space: 'Space', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', ShiftRight: 'Right Shift', AltRight: 'Right Alt', CapsLock: 'Caps Lock' })[c] ?? String(c).replace(/^Key|^Digit/, '');
@@ -1089,12 +1567,19 @@ $('#settings').onclick = async () => {
     const allChans = [...S.communities.flatMap((c) => c.channels.filter((x) => x.kind === 'text').map((x) => [x.id, `${c.name} › #${x.name}`])), ...S.dms.map((d) => [d.channelId, '✉ ' + dmName(d)])];
     box.replaceChildren(
       section('Appearance'),
-      lab('Theme', sel('theme', [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark'], ['contrast', 'High contrast']], prefs.theme)),
+      lab('Theme', sel('theme', [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark'], ['midnight', 'Midnight'], ['contrast', 'High contrast']], prefs.theme)),
       el('div', {}, el('span', { className: 'fine', textContent: 'Accent colour' }), el('div', { className: 'swatches' }, ...ACCENTS.map((a) => el('button', { type: 'button', 'aria-label': a ? 'Accent ' + a : 'Default accent', 'aria-pressed': prefs.accent === a, style: `background:${a || '#5B86FF'}`, onclick: () => { prefs.accent = a; savePrefs(); fill(); } })))),
-      lab('Density', sel('density', [['comfortable', 'Comfortable'], ['compact', 'Compact']], prefs.density)),
+      lab('Density', sel('density', [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['spacious', 'Spacious']], prefs.density)),
+      lab('Text size', sel('scale', ['85','100','110','125','150'].map(n => [n,n+'%']), prefs.scale)),
+      lab('Channel sidebar', sel('sidebar', ['212','252','292','332'].map(n => [n,n+' px']), prefs.sidebar)),
       lab('Font', sel('font', [['serif', 'Serif'], ['sans', 'Sans-serif'], ['mono', 'Monospace']], prefs.font)),
       lab('Motion', sel('motion', [['auto', 'Follow system'], ['reduce', 'Reduce motion']], prefs.motion)),
       ...voiceSettings(sel, lab),
+      section('Privacy'),
+      el('label',{className:'check'},el('input',{type:'checkbox',checked:!!user.screenDms,onchange:async e => {
+        try { const result = await api('PUT','/me/dm-settings',{screenDms:e.target.checked}); S.me.screenDms = result.screenDms; drawSidebar(); }
+        catch(error) { e.target.checked = !e.target.checked; toast(error.message); }
+      }}),' Send new DMs and group invites from non-friends to Message requests'),
       section('Notifications'),
       el('label', { className: 'chk' }, el('input', { type: 'checkbox', checked: !!prefs.linkPreviews, onchange: (e) => { prefs.linkPreviews = e.target.checked; savePrefs(); render(); } }), ' Show link previews. This sends the link to the Converune server, which fetches the page for you, even in encrypted chats. Off by default.'),
       btn('Turn on push notifications on this device', pushEnable), btn('Turn off push', pushDisable),
@@ -1105,7 +1590,7 @@ $('#settings').onclick = async () => {
       el('details', {}, el('summary', { textContent: 'Muted channels' }), ...allChans.map(([id, name]) => el('label', {}, el('input', { type: 'checkbox', checked: prefs.muted.includes(id), onchange: (e) => { prefs.muted = e.target.checked ? [...prefs.muted, id] : prefs.muted.filter((x) => x !== id); savePrefs(); drawNav(); drawSidebar(); updateTitle(); } }), ' ' + name))),
       section('Account · ' + user.username),
       el('div', { className: 'row' }, lab('Presence', (() => { const sl = el('select', { onchange: async (e) => { try { await api('PUT', '/me/presence', { mode: e.target.value }); S.me.presence = e.target.value; drawMembers(); toast('Presence updated'); } catch (x) { toast(x.message); } } }, ...[['online', 'Online'], ['idle', 'Idle'], ['dnd', 'Do not disturb'], ['invisible', 'Invisible']].map(([v, t]) => el('option', { value: v, textContent: t, selected: (user.presence ?? 'online') === v }))); return sl; })()),
-        btn('Edit bio', async () => { closeDlg(); const v = await ask('About you', [{ name: 'bio', label: 'Short bio (blank to clear)', value: user.bio ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', '/me/profile', { bio: v.bio || null }); S.me.bio = v.bio || null; toast('Bio saved'); } catch (x) { toast(x.message); } } }),
+        btn('Edit bio', async () => { closeDlg(); const v = await ask('About you', [{name:'displayName',label:'Display name',value:user.displayName ?? '',required:false,max:40},{name:'pronouns',label:'Pronouns',value:user.pronouns ?? '',required:false,max:40},{ name: 'bio', label: 'Short bio (blank to clear)', value: user.bio ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { try { Object.assign(S.me, await api('PUT', '/me/profile', v)); toast('Bio saved'); } catch (x) { toast(x.message); } } }),
         S.cur && S.mode === 'community' ? btn('Nickname here', async () => { closeDlg(); const cur = roster.list.find((m) => m.id === S.me.id)?.nickname ?? ''; const v = await ask('Nickname in ' + S.cur.name, [{ name: 'nickname', label: 'Nickname (blank to clear)', value: cur, max: 32, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', `/communities/${S.cur.id}/nickname`, { nickname: v.nickname || null }); toast('Nickname saved'); } catch (x) { toast(x.message); } } }) : null),
       el('div', { className: 'row' }, btn('Upload avatar', () => pickImage('avatar')), btn('Upload banner', () => pickImage('banner')), btn('Remove images', async () => { try { await api('DELETE', '/me/image?kind=avatar'); await api('DELETE', '/me/image?kind=banner'); avatars.delete(S.me.username); drawMe(); toast('Images removed'); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Set status', async () => { closeDlg(); const v = await ask('Status', [{ name: 'status', label: 'What are you up to? (blank to clear)', value: user.status ?? '', max: 80, required: false }], { ok: 'Save' }); if (v) await api('PUT', '/me/status', v).catch((e) => toast(e.message)); }),
@@ -1132,14 +1617,15 @@ $('#settings').onclick = async () => {
         }),
         btn('Suspend / unsuspend user', async () => { closeDlg(); const v = await ask('Suspend or unsuspend', [{ name: 'u', label: 'Username', max: 32 }, { name: 'act', label: 'Action', type: 'select', options: [['suspend', 'Suspend (signs them out everywhere)'], ['unsuspend', 'Unsuspend']] }], { ok: 'Apply' }); if (v) api('POST', `/admin/users/${encodeURIComponent(v.u)}/suspend`, { suspended: v.act === 'suspend' }).then(() => toast('Done'), (e) => toast(e.message)); }))] : []),
       section('About'),
-      el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Direct messages are end-to-end encrypted (unaudited library); channel messages are not.'),
+      el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Direct messages and encrypted communities use end-to-end encryption (unaudited library). Open communities are server-readable.'),
       el('div', { className: 'row' }, btn('Sign out', () => { api('POST', '/logout').finally(signedOut); }, '')));
   }
   await ask('Settings', [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
 };
 
 // ---------- notifications ----------
-const isMuted = (chId) => prefs.muted.includes(chId);
+const channelOwners = new Map();
+const isMuted = chId => prefs.muted.includes(chId) || (channelOwners.has(chId) && !!recalled('muted',channelOwners.get(chId)));
 function inQuietHours() {
   if (!prefs.quietFrom || !prefs.quietTo) return false;
   const d = new Date(), cur = d.getHours() * 60 + d.getMinutes(), p = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; }, a = p(prefs.quietFrom), b = p(prefs.quietTo);
@@ -1147,7 +1633,7 @@ function inQuietHours() {
 }
 function onIncoming(m) {
   if (m.authorId === S.me.id) return;
-  const here = S.chan?.id === m.channelId && !document.hidden;
+  const here = S.chan?.id === m.channelId && !document.hidden && atPresent();
   if (here) { markRead(); return; }
   let list = S.dms.find((d) => d.channelId === m.channelId), isDm = !!list, ch = null;
   if (!list) for (const c of S.communities) { ch = c.channels.find((x) => x.id === m.channelId); if (ch) { list = ch; break; } }
@@ -1155,7 +1641,7 @@ function onIncoming(m) {
   const mention = new RegExp(`@(${S.me.username}|everyone)\\b`, 'i').test(m.content);
   list.unread += 1; if (mention) list.mentions += 1;
   drawNav(); drawSidebar(); updateTitle();
-  if (isMuted(m.channelId) || prefs.notify === 'none' || inQuietHours() || (prefs.notify === 'mentions' && !mention && !isDm)) return;
+  if (S.me.presence === 'dnd' || isMuted(m.channelId) || prefs.notify === 'none' || inQuietHours() || (prefs.notify === 'mentions' && !mention && !isDm)) return;
   if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? 'New encrypted message' : m.content.slice(0, 140), tag: m.channelId, silent: true });
 }
 
@@ -1169,12 +1655,23 @@ function connect() {
     switch (e.type) {
       case 'ready':
         S.retry = 0; $('#conn').textContent = 'live'; $('#conn').className = 'on';
-        if (S.chan) { const r = await api('GET', `/channels/${S.chan.id}/messages?since=${S.maxRev}`).catch(() => null); r?.messages.forEach(ingest); render(); }
+        if (S.chan && !historical && S.chan.kind !== 'forum') {
+          const current = S.chan;
+          let cursor = S.maxRev;
+          while (current === S.chan && !historical) {
+            const page = await api('GET', `/channels/${current.id}/messages?since=${cursor}`).catch(() => null);
+            if (!page || current !== S.chan || historical) break;
+            page.messages.forEach(ingest); render();
+            const next = page.messages.at(-1)?.rev;
+            if (page.messages.length < 500 || !(next > cursor)) break;
+            cursor = next;
+          }
+        }
         await refresh().catch(() => {});
         break;
       case 'message.create': case 'message.update': case 'message.delete':
         if (e.type === 'message.create') stopTyping(e.message.channelId, e.message.authorId);
-        if (e.message.channelId === S.chan?.id) { ingest(e.message); render(); }
+        if (e.message.channelId === S.chan?.id && (!historical || S.msgs.has(e.message.id))) { ingest(e.message); render(); }
         if (e.type === 'message.create') onIncoming(e.message);
         break;
       case 'channel.update': {
@@ -1184,17 +1681,17 @@ function connect() {
       }
       case 'avatar': refreshMembersSoon(true); break;
       case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else toast('Your friends list changed'); break;
-      case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); } break; }
+      case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); if (S.chan) render(); } break; }
       case 'layout': refreshMembersSoon(true); // fall through to refresh the channel list too
-      case 'channel.create': case 'channel.delete': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
-      case 'community.removed': S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
+      case 'channel.create': case 'channel.delete': case 'dm.request': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
+      case 'community.removed': for (const ch of S.communities.find(c => c.id === e.communityId)?.channels ?? []) forgetChannel(ch.id); S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'typing': onTyping(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembers(); break;
       case 'member.join': case 'member.leave': refreshMembersSoon(true); break;
       case 'stage.state': if (S.voice?.ch === e.channelId) { S.voice.speakers = new Set(e.speakers); S.voice.hands = new Set(e.hands); S.voice.hand = S.voice.hands.has(S.me.id); applyMic(); drawStageBar(); } break;
       case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
-      case 'call.ring': if (!$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
+      case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
       case 'events': if ($('#dlg').open && $('#dlgTitle').textContent === 'Events') eventsDialog(); break;
       case 'voice.state': {
         for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) { ch.voiceUsers = e.users; ch.voiceMedia = e.media ?? {}; }
@@ -1229,6 +1726,7 @@ async function getMic() {
 function setSink(a) { if (prefs.speakerId && a.setSinkId) a.setSinkId(prefs.speakerId).catch(() => {}); a.volume = Math.max(0, Math.min(1, prefs.volume / 100)); }
 async function joinVoice(ch) {
   if (S.voice?.ch === ch.id) return;
+  if (prefs.route === 'relay' && !S.config.iceServers.some(s => [s.urls].flat().some(url => /^turns?:/i.test(url)))) return toast('No TURN relay configured. Change Voice route in Settings.');
   await leaveVoice();
   let stream;
   try { stream = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
@@ -1324,7 +1822,7 @@ async function volumeDialog(id) {
 function makePeer(id) {
   const v = S.voice; if (!v) return null;
   if (v.peers.has(id)) return v.peers.get(id);
-  const pc = new RTCPeerConnection({ iceServers: S.config.iceServers });
+  const pc = new RTCPeerConnection({ iceServers: S.config.iceServers, iceTransportPolicy: prefs.route === 'relay' ? 'relay' : 'all' });
   const audio = el('audio', { autoplay: true }); audio.muted = S.mic.deaf; audio.volume = userVol(id); setSink(audio); $('#audio').append(audio);
   const peer = { pc, audio, queue: [], meta: new Map(), senders: new Map(), micSenders: [], making: false, ignore: false, polite: S.me.id < id };
   v.peers.set(id, peer);
@@ -1412,7 +1910,7 @@ async function toggleScreen() {
   const v = S.voice; if (!v) return;
   if (v.local.screen) return stopLocal('screen');
   let stream;
-  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 30 }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: true }); }
+  try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: Number(prefs.fps ?? 30) }, width: { ideal: Math.round(Number(prefs.resolution ?? 1080)*16/9) }, height: { ideal: Number(prefs.resolution ?? 1080) } }, audio: prefs.shareAudio !== 'no' }); }
   catch (e) { if (e.name === 'NotAllowedError' || e.name === 'AbortError') return; return toast('Screen sharing unavailable: ' + (e.message || e.name)); }
   if (stream.getVideoTracks()[0]) stream.getVideoTracks()[0].contentHint = 'detail';
   startLocal('screen', stream);
@@ -1431,6 +1929,10 @@ function addTile(userId, name, kind, stream, local) {
   const full = el('button', { className: 'ghost tfull', type: 'button', textContent: 'Full screen', 'aria-label': 'Full screen: ' + label, onclick: (ev) => { ev.stopPropagation(); fig.requestFullscreen?.().catch(() => {}); } });
   const fig = el('figure', { className: 'tile ' + kind + (v.speaking.has(userId) ? ' speaking' : ''), 'data-uid': userId, tabIndex: 0, 'aria-label': label + '. Press Enter to enlarge.' }, video, el('figcaption', { textContent: label }), full);
   const focus = () => { const on = !fig.classList.contains('focus'); for (const t of v.tiles.values()) t.el.classList.remove('focus'); fig.classList.toggle('focus', on); $('#stage .grid').classList.toggle('has-focus', on); };
+  if (document.pictureInPictureEnabled) fig.append(el('button',{className:'ghost tfull popvideo', type:'button',textContent:'Pop out',onclick: async e => {
+    e.stopPropagation();
+    try { if (document.pictureInPictureElement === video) await document.exitPictureInPicture(); else await video.requestPictureInPicture(); } catch { toast('Picture-in-picture is unavailable'); }
+  }}));
   fig.onclick = focus; fig.onkeydown = (ev) => { if (ev.key === 'Enter' && ev.target === fig) focus(); };
   v.tiles.set(stream.id, { el: fig, userId, local });
   $('#stage .grid').append(fig); drawStage();

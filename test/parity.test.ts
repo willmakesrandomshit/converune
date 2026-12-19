@@ -187,3 +187,73 @@ test('reactions accept custom emoji of that community only', async () => {
     assert.deepEqual((await call(t.base, 'GET', `/channels/${t.ch}/messages`, t.member.token)).data.messages.at(-1).reactions.map((r: any) => r.emoji), [':party:']);
   } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
 });
+
+test('voice text, history links, search filters, member overrides and read cursors', async () => {
+  const t = await setup();
+  try {
+    const c = `/communities/${t.comm.id}`;
+    const room = (await call(t.base, 'POST', c+'/channels', t.owner.token, {name:'lounge', kind:'voice'})).data;
+    const route = `/channels/${room.id}`;
+    const post = await call(t.base, 'POST', route+'/messages', t.member.token, {content:'hi @olivia https://example.com'});
+    assert.equal(post.status,201);
+    const id = post.data.id;
+    assert.equal((await call(t.base,'PUT',`/messages/${id}/pin`,t.owner.token)).status,200);
+    const query = encodeURIComponent('hi from:mike in:lounge has:link pinned:true mentions:olivia after:2020-01-01');
+    const search = () => call(t.base,'GET',c+'/search?q='+query,t.member.token);
+    assert.equal((await search()).data.results[0].id,id);
+    const around = route+'/messages?around='+id;
+    assert.equal((await call(t.base,'GET',around,t.member.token)).data.messages[0].id,id);
+    assert.equal((await call(t.base,'GET',around,t.outsider.token)).status,404);
+    assert.equal((await call(t.base,'POST',route+'/read',t.member.token,{seq:post.data.seq+1})).status,400);
+    const set = (view:number,send:number) => call(t.base,'PUT',route+'/overrides',t.owner.token,{overrides:[
+      {roleId:'everyone', view:-1}, {roleId:'user:'+t.member.id, view, send}
+    ]});
+    assert.equal((await set(1,-1)).status,200);
+    assert.equal((await call(t.base,'GET',around,t.member.token)).status,200);
+    assert.equal((await call(t.base,'POST',route+'/messages',t.member.token,{content:'no'})).status,403);
+    await set(-1,1);
+    assert.equal((await call(t.base,'GET',around,t.member.token)).status,404);
+    assert.deepEqual((await search()).data.results,[]);
+  } finally { await t.app.close(); rmSync(t.dir, {recursive:true,force:true}); }
+});
+
+test('profile fields survive partial updates and event, audit and announcement permissions are independent', async () => {
+  const t = await setup();
+  try {
+    const c = `/communities/${t.comm.id}`;
+    await call(t.base,'PUT','/me/profile',t.member.token,{displayName:'Mika',pronouns:'they/them'});
+    await call(t.base,'PUT','/me/profile',t.member.token,{bio:'hello'});
+    const profile = (await call(t.base,'GET','/users/mike',t.owner.token)).data;
+    assert.equal(profile.displayName,'Mika'); assert.equal(profile.pronouns,'they/them');
+    assert.equal((await call(t.base,'GET',c+'/audit',t.member.token)).status,403);
+    const role = (await call(t.base,'POST',c+'/roles',t.owner.token,{name:'Publisher',perms:['view_audit','post_announcements']})).data;
+    await call(t.base,'PUT',c+'/members/'+t.member.id+'/roles',t.owner.token,{roles:[role.id]});
+    assert.equal((await call(t.base,'GET',c+'/audit',t.member.token)).status,200);
+    assert.equal((await call(t.base,'POST',c+'/events',t.member.token,{})).status,403);
+    const ch = (await call(t.base,'POST',c+'/channels',t.owner.token,{name:'news',kind:'announce'})).data;
+    assert.equal((await call(t.base,'POST','/channels/'+ch.id+'/messages',t.member.token,{content:'Update'})).status,201);
+  } finally { await t.app.close(); rmSync(t.dir, {recursive:true,force:true}); }
+});
+
+test('member-only artwork, request screening, hiding and accepting a conversation', async () => {
+  const t = await setup();
+  try {
+    const art = '/communities/'+t.comm.id+'/art?kind=icon';
+    const setArt = (token:string) => fetch(t.base+'/api'+art,{method:'PUT',headers:{authorization:'Bearer '+token},body:new Uint8Array(PNG)});
+    assert.equal((await setArt(t.member.token)).status,403);
+    assert.equal((await setArt(t.owner.token)).status,200);
+    assert.equal((await call(t.base,'GET',art,t.member.token)).status,200);
+    assert.equal((await call(t.base,'GET',art,t.outsider.token)).status,404);
+    assert.equal((await call(t.base,'PUT','/me/dm-settings',t.member.token,{screenDms:true})).status,200);
+    const dm = (await call(t.base,'POST','/dms',t.owner.token,{usernames:['mike']})).data;
+    const state = async () => (await call(t.base,'GET','/dms',t.member.token)).data.dms[0].requestState;
+    assert.equal(await state(),'pending');
+    const path = '/dms/'+dm.id+'/request';
+    assert.equal((await call(t.base,'PUT',path,t.owner.token,{action:'accept'})).status,404);
+    await call(t.base,'PUT',path,t.member.token,{action:'hide'});
+    assert.equal(await state(),'hidden');
+    await call(t.base,'PUT',path,t.member.token,{action:'accept'});
+    assert.equal(await state(),null);
+    assert.equal((await call(t.base,'GET','/dms',t.member.token)).data.dms[0].e2ee,true);
+  } finally { await t.app.close(); rmSync(t.dir, {recursive:true,force:true}); }
+});

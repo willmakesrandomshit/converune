@@ -11,7 +11,7 @@
     "start": "node src/main.ts",
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc -p .",
-    "e2e": "node e2e/two-users.e2e.ts && node e2e/features.e2e.ts",
+    "e2e": "node e2e/two-users.e2e.ts && node e2e/features.e2e.ts && node e2e/workspace.e2e.ts",
     "bench": "node scripts/bench.ts",
     "shots": "node scripts/shots.ts",
     "build:e2ee": "esbuild client/e2ee.js --bundle --format=esm --minify --target=es2022 --legal-comments=none --outfile=public/assets/e2ee.js",
