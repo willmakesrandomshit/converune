@@ -138,6 +138,11 @@ export async function createForwarder(options: MediaOptions) {
     c.chain = c.chain.then(() => run(c)).then(data => respond(data),() => respond(null,'Media request denied or unavailable'));
   }
   return { join, leave, silence, request,
-    onDeath(callback:()=>void) { worker.once('died',callback); if (worker.closed) callback(); },
+    onDeath(callback:()=>void) {
+      // Both a child crash and an explicit worker shutdown close its observer.
+      // The supervisor suppresses restart during application shutdown.
+      worker.observer.once('close',callback);
+      if (worker.closed) callback();
+    },
     close:() => worker.close() };
 }

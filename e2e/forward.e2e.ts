@@ -20,6 +20,8 @@ const iceServers = turn ? [{urls:'turn:127.0.0.1:34871?transport=udp',username:'
 // Verify the remote UDP ports observed by the SFU. Chromium may return no
 // selected candidate pair from getStats() when running with relay-only ICE.
 const selected = new Map<string,number>();
+const workers:types.Worker[] = [];
+observer.on('newworker',worker => workers.push(worker));
 observer.on('newworker',worker => worker.observer.on('newrouter',router => {
   router.observer.on('newtransport',t => {
     if (t.type !== 'webrtc') return;
@@ -137,6 +139,22 @@ try {
   await a.click('#stagebar button');
   await a.waitForSelector('#audio audio',{state:'detached'});
   await b.waitForSelector('#stagebar:has-text("audience")');
+  if (!turn) {
+    assert.equal(workers.length,1);
+    workers[0].close();
+    for (const page of [a,b]) await page.waitForSelector('#voicebar',{state:'hidden'});
+    for (let i=0;i<80 && workers.length<2;i++) await a.waitForTimeout(100);
+    assert.equal(workers.length,2);
+    await workers[1].dump();
+    for (const page of [a,b]) {
+      assert.equal(await page.locator('#audio audio').count(),0);
+      assert.ok(await page.isHidden('#voicebar'));
+      await page.click('#clist button:has-text("auditorium")');
+      await page.waitForSelector('#stagebar:not([hidden])');
+    }
+    await receiving(b,'audio');
+    console.log('Stopped a live test worker. Both clients disconnected and explicitly rejoined with audio.');
+  }
   assert.deepEqual(errors,[]);
   console.log('SFU OK: listener promoted, audio received, removed and consumer closed');
 } finally { turn?.kill(); await Promise.all(loadBrowsers.map(b => b.close())); await browser.close(); await app.close(); }

@@ -168,3 +168,64 @@ test('encrypted images: client-side AES-GCM, server holds an opaque blob, member
   assert.equal(hits, 0, 'raw image bytes never hit disk');
   rmSync(dir, { recursive: true, force: true });
 });
+
+test('community devices: link, read across devices, remove, peer-approved replacement',async () => {
+  const {app,base} = await setup();
+  try {
+    const a = await reg(base,'april'), b = await reg(base,'blake');
+    const A = await e2eeClient(base,a), B = await e2eeClient(base,b);
+    const c = await newCommunity(base,a,A), channel = c.channels[0].id;
+    await joinVia(base,a,A,c,b,B);
+    const linked = await e2eeClient(base,b);
+    await B.c.changeDevice(c.id,true,'link',linked.c.deviceId,b.name);
+    assert.deepEqual(await linked.c.syncWelcomes(),[c.id]);
+    await A.c.syncCommunity(c.id);
+    await linked.c.sendCommunity(c.id,channel,{t:'m',text:'new browser'});
+    assert.equal((await view(B,b,base,c,channel)).at(-1).content,'new browser');
+    await B.c.changeDevice(c.id,true,'remove',linked.c.deviceId);
+    await A.c.syncCommunity(c.id);
+    assert.deepEqual(await B.c.linkedDevices(c.id),[B.c.deviceId]);
+    await A.c.sendCommunity(c.id,channel,{t:'m',text:'after removal'});
+    await assert.rejects(linked.c.syncCommunity(c.id));
+    const replacement = await e2eeClient(base,b);
+    const path = '/e2ee/'+c.id+'/recovery', device = replacement.c.deviceId;
+    await assert.rejects(A.c.changeDevice(c.id,true,'recover',device,b.name,b.id),/active request/);
+    await replacement.api('POST',path,{device});
+    assert.equal((await A.api('GET',path)).requests.length,1);
+    await A.c.changeDevice(c.id,true,'recover',device,b.name,b.id);
+    assert.deepEqual(await replacement.c.syncWelcomes(),[c.id]);
+    await A.c.sendCommunity(c.id,channel,{t:'m',text:'after recovery'});
+    const rows = await view(replacement,b,base,c,channel);
+    assert.equal(rows.at(-1).content,'after recovery');
+    assert.ok(!rows.some((m:any) => m.content === 'after removal'));
+    await assert.rejects(B.c.syncCommunity(c.id));
+    const ownerNew = await e2eeClient(base,a);
+    await ownerNew.api('POST',path,{device:ownerNew.c.deviceId,reviewer:b.name});
+    assert.equal((await replacement.api('GET',path)).requests.length,1);
+    await replacement.c.changeDevice(c.id,true,'recover',ownerNew.c.deviceId,a.name,a.id);
+    await ownerNew.c.syncWelcomes();
+    assert.equal(await ownerNew.c.fingerprint(c.id),await replacement.c.fingerprint(c.id));
+  } finally { await app.close(); }
+});
+
+test('MLS delivery log withholds private channel ciphertext and advances the sync cursor',async () => {
+  const {app,base} = await setup();
+  try {
+    const a = await reg(base,'apple'), b = await reg(base,'berry');
+    const A = await e2eeClient(base,a), B = await e2eeClient(base,b);
+    const c = await newCommunity(base,a,A);
+    await joinVia(base,a,A,c,b,B);
+    const hidden = await A.api('POST','/communities/'+c.id+'/channels',{name:'staff'});
+    await A.api('PUT','/channels/'+hidden.id+'/overrides',{overrides:[{roleId:'everyone',view:-1}]});
+    const secret = await A.c.sendCommunity(c.id,hidden.id,{t:'m',text:'staff only'});
+    const log = await B.api('GET','/communities/'+c.id+'/mls/log?epoch='+secret.epoch);
+    assert.equal(log.cursor,secret.seq);
+    assert.deepEqual(log.messages,[]);
+    assert.ok(!JSON.stringify(log).includes(secret.ciphertext));
+    await B.c.syncCommunity(c.id);
+    assert.equal(await B.store.get('pt:'+secret.id),undefined);
+    const visible = await A.c.sendCommunity(c.id,c.channels[0].id,{t:'m',text:'public'});
+    await B.c.syncCommunity(c.id);
+    assert.equal((await B.store.get('pt:'+visible.id)).text,'public');
+  } finally {await app.close();}
+});

@@ -13,7 +13,7 @@ Accounts with optional TOTP 2FA and recovery codes · communities, text and voic
 
 Threads support manual archiving, forums have tags, and events can repeat. Open channels have timed polls. Search encrypted history locally, with an optional device index. Under **Inbox → Import a transcript**, browse and copy text from your own [Discord data package](https://support.discord.com/hc/en-us/articles/360004957991-Your-Discord-Data-Package) or authorized [Slack export](https://slack.com/help/articles/220556107-How-to-read-Slack-data-exports). Select up to 100 transcript files totaling at most 8 MiB and 50,000 rows. Closing the dialog clears the import. No files or history are posted.
 
-Settings includes optional passkeys, recovery code replacement and encrypted backups of cached history. To link another device to a DM or add a friend to a group you created, open **People**. Review [history and device limitations](docs/adr/0003-e2ee.md) first.
+Settings includes optional passkeys, recovery code replacement and encrypted backups of cached history. Open **People** in an encrypted DM or community to link or remove a device, request recovery or review a replacement. Group creators can add friends there too. Review [history and device limitations](docs/adr/0003-e2ee.md) first.
 
 See [mobile builds](mobile/README.md), [bot helpers](docs/API.md) and the [remaining roadmap](ROADMAP.md). MLS remains unaudited. Bots and webhooks require open communities. **An operator who enables server forwarding can access call media.** See [deployment instructions](docs/DEPLOY.md).
 

@@ -116,7 +116,6 @@ export class E2EE {
     const joined = [];
     for (const w of welcomes) {
       const isComm = w.kind === 'community';
-      if (!isComm && await this.hasGroup(w.communityId)) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
       const msg = decode(mlsMessageDecoder, base64ToBytes(w.welcome));
       if (!msg || msg.wireformat !== wireformats.mls_welcome) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
       const kps = (await this.store.get('kps')) ?? [];
@@ -132,7 +131,8 @@ export class E2EE {
       const problem = isComm ? this._checkRoster(state, new Set([...w.roster, ...w.members.map((m) => m.id)])) : this._checkMembers(state, w.members);
       if (problem) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); throw new Error('rejected group: ' + problem); }
       kps.splice(used, 1); await this.store.set('kps', kps);
-      if (isComm && await this.hasGroup(w.communityId) && Number((await this._load(w.communityId)).groupContext.epoch) >= Number(state.groupContext.epoch)) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
+      if (await this.hasGroup(w.communityId) && Number((await this._load(w.communityId)).groupContext.epoch) >= Number(state.groupContext.epoch)) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
+      await this.store.del('broken:'+w.communityId);
       await this._save(w.communityId, state); await this.store.del('pend:' + w.communityId);
       await this.api('DELETE', `/e2ee/welcomes/${w.id}`);
       joined.push(w.communityId);
@@ -200,26 +200,31 @@ export class E2EE {
       let dirty = false;
       for (const m of log.messages) {
         after = m.seq;
-        if (m.deleted || !m.ciphertext || m.authorId === this.userId || await this.store.get('pt:' + m.id)) continue;
+        if (m.deleted || !m.ciphertext || await this.store.get('pt:' + m.id)) continue;
         let res;
         try {
           const x = await processMessage({ context: this.ctx, state: st, message: decode(mlsMessageDecoder, base64ToBytes(m.ciphertext)) });
+          if (x.kind !== 'applicationMessage' || uidOf(st.ratchetTree[x.senderLeafIndex*2].leaf) !== m.authorId) throw Error('Unexpected sender');
           st = x.newState; x.consumed?.forEach(zeroOutUint8Array); dirty = true;
           const p = x.kind === 'newState' ? { t: 'ctl' } : sanitizePayload(JSON.parse(td.decode(x.message)));
           res = p && (p.t === 'ctl' || p.ch === m.channelId) ? p : { t: 'bad' }; // the channel is bound inside the ciphertext
         } catch { res = { t: 'lost', reason: 'it could not be decrypted' }; }
+        if (res.t === 'lost' && m.authorId === this.userId) continue;
         await this.store.set('pt:' + m.id, res); progressed = true;
       }
       if (dirty) await this._save(cid, st);
+      // A page can consist entirely of channels hidden from this member.
+      after = Math.max(after,log.cursor ?? 0);
       await this.store.set(cursorKey, after);
       if (log.more) continue;
       if (!log.commit) break;
-      if (log.commit.authorId === this.userId) {
-        const pend = await this.store.get('pend:' + cid);
-        if (!pend || pend.epoch !== epoch) { await this.store.set('broken:' + cid, 'this device lost track of its own membership change'); throw new Error('encryption state for this community is out of sync on this device'); }
+      const pend = await this.store.get('pend:' + cid);
+      if (log.commit.authorId === this.userId && pend?.epoch === epoch && (!pend.commit || pend.commit === log.commit.data)) {
         await this.store.set('grp:' + cid, pend.state); await this.store.del('pend:' + cid);
       } else {
         const x = await processMessage({ context: this.ctx, state: st, message: decode(mlsMessageDecoder, base64ToBytes(log.commit.data)) });
+        if (x.kind !== 'newState' || uidOf(st.ratchetTree[x.senderLeafIndex*2].leaf) !== log.commit.authorId) throw Error('Unexpected author of community change');
+        if (log.commit.deviceChange) this._validateDevices(st,x.newState,log.commit.deviceChange,log.commit.authorId);
         const bad = this._checkRoster(x.newState, allowed);
         if (bad) { await this.store.set('broken:' + cid, bad); throw new Error('rejected a membership change: ' + bad); }
         await this._save(cid, x.newState); x.consumed?.forEach(zeroOutUint8Array);
@@ -257,7 +262,7 @@ export class E2EE {
         }
         if (!addedUsers.length && !removedUsers.length) return false;
         const r = await createCommit({ context: this.ctx, state: st, extraProposals: proposals, ratchetTreeExtension: true });
-        await this.store.set('pend:' + cid, { epoch, state: encode(clientStateEncoder, r.newState) });
+        await this.store.set('pend:' + cid, { epoch, commit:bytesToBase64(encode(mlsMessageEncoder,r.commit)), state: encode(clientStateEncoder, r.newState) });
         try {
           await this.api('POST', `/communities/${cid}/mls/commit`, {
             baseEpoch: epoch, commit: bytesToBase64(encode(mlsMessageEncoder, r.commit)),
@@ -332,7 +337,8 @@ export class E2EE {
         const old = identities(state), next = identities(x.newState);
         const added = next.filter(i => !old.includes(i));
         const account = added[0]?.split('.')[0];
-        if (added.length !== 1 || next.length !== old.length+1 || old.some(i => !next.includes(i)) ||
+        if (log.change.deviceChange) this._validateDevices(state,x.newState,log.change.deviceChange,log.change.author);
+        else if (added.length !== 1 || next.length !== old.length+1 || old.some(i => !next.includes(i)) ||
           !log.members.some(m => m.id === account) ||
           (account !== log.change.author && (log.kind !== 'group' || log.owner !== log.change.author || old.some(i => i.startsWith(account+'.')))))
           throw Error('Rejected unexpected DM roster change');
@@ -341,6 +347,54 @@ export class E2EE {
       await this.store.del('dm-pending:'+id);
       after = 0;
     }
+  }
+
+  async linkedDevices(id) {
+    const st = await this._load(id);
+    return E2EE.leaves(st).filter(l => uidOf(l) === this.userId).map(l => td.decode(l.credential.identity).split('.')[1]);
+  }
+
+  _validateDevices(before,after,{account,device,action},author) {
+    const identities = st => E2EE.leaves(st).map(l => td.decode(l.credential.identity));
+    const old = identities(before), next = identities(after);
+    const target = account+'.'+device;
+    if (!old.some(i => i.startsWith(account+'.')) || (action !== 'recover' && author !== account) ||
+        (action === 'recover' && author === account)) throw Error('Unexpected account in device change');
+    const expected = old.filter(i => action === 'recover' ? !i.startsWith(account+'.') : action !== 'remove' || i !== target);
+    if (action !== 'remove') expected.push(target);
+    if (!next.includes(this.identity) || next.length !== expected.length || new Set(next).size !== next.length ||
+      expected.some(i => !next.includes(i)) || !next.some(i => i.startsWith(account+'.'))) throw Error('Unexpected device roster');
+  }
+
+  changeDevice(id,community,action,device,username,account=this.userId) {
+    return this._lock(id,async () => {
+      const sync = () => community ? this._sync(id) : this._syncDm(id);
+      await sync();
+      const state = await this._load(id), epoch = Number(state.groupContext.epoch);
+      const target = account+'.'+device, proposals = [];
+      if (target === this.identity) throw Error('Use a different linked device');
+      const existing = E2EE.leaves(state).some(l => td.decode(l.credential.identity) === target);
+      if (existing !== (action === 'remove')) throw Error('Check the device ID and try again');
+      state.ratchetTree.forEach((n,i) => {
+        if (!n?.leaf || i%2 || uidOf(n.leaf) !== account) return;
+        if (action === 'recover' || (action === 'remove' && td.decode(n.leaf.credential.identity) === target))
+          proposals.push({proposalType:defaultProposalTypes.remove,remove:{removed:i/2}});
+      });
+      if (action !== 'remove') {
+        const {packages} = await this.api('GET',`/e2ee/users/${encodeURIComponent(username)}/keypackages?device=${encodeURIComponent(device)}`);
+        if (!packages.length) throw Error('Open the other device to refresh its encryption setup');
+        const msg = decode(mlsMessageDecoder,base64ToBytes(packages[0].keyPackage));
+        if (td.decode(msg.keyPackage.leafNode.credential.identity) !== target) throw Error('Device identity mismatch');
+        proposals.push(await processKeyPackage({context:this.ctx,state,keyPackage:msg.keyPackage}));
+      }
+      const r = await createCommit({context:this.ctx,state,extraProposals:proposals,ratchetTreeExtension:true});
+      this._validateDevices(state,r.newState,{account,device,action},this.userId);
+      const commit = bytesToBase64(encode(mlsMessageEncoder,r.commit));
+      await this.store.set((community?'pend:':'dm-pending:')+id,{epoch,commit,state:encode(clientStateEncoder,r.newState)});
+      await this.api('POST',`/e2ee/${id}/devices`,{epoch,commit,action,device,
+        welcome:r.welcome ? bytesToBase64(encode(mlsMessageEncoder,r.welcome)) : undefined});
+      await sync();
+    });
   }
 
   addToDm(id,username,device) {

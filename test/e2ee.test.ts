@@ -199,3 +199,34 @@ test('DM changes: verified device, private history, stale sends, group friend an
     }
   } finally {await app.close();}
 });
+
+test('DM replacement requires an active request, expires on cancellation and excludes previous devices',async () => {
+  const {app,base} = await setup();
+  try {
+    const a = await reg(base,'alpha'), b = await reg(base,'bravo');
+    const A = await e2eeClient(base,a), B = await e2eeClient(base,b);
+    const dm = await newDm(base,a,A,[b.name]);
+    await B.c.syncWelcomes();
+    const old = await A.c.send(dm.id,dm.channelId,{t:'m',text:'history'});
+    const other = await e2eeClient(base,b);
+    const device = other.c.deviceId, path = '/e2ee/'+dm.id+'/recovery';
+    await other.api('POST',path,{device});
+    await other.api('DELETE',path);
+    const replace = () => A.c.changeDevice(dm.id,false,'recover',device,b.name,b.id);
+    await assert.rejects(replace(),/active request/);
+    await other.api('POST',path,{device});
+    await replace();
+    assert.deepEqual(await other.c.syncWelcomes(),[dm.id]);
+    assert.equal((await other.c.decrypt(dm.id,old)).t,'lost');
+    const m = await A.c.send(dm.id,dm.channelId,{t:'m',text:'recovered'});
+    assert.equal((await other.c.decrypt(dm.id,m)).text,'recovered');
+    assert.equal((await B.c.decrypt(dm.id,m)).t,'lost');
+    await assert.rejects(B.c.send(dm.id,dm.channelId,{t:'m',text:'obsolete'}),/membership/);
+    const third = await e2eeClient(base,b);
+    await other.c.changeDevice(dm.id,false,'link',third.c.deviceId,b.name);
+    await third.c.syncWelcomes();
+    await other.c.changeDevice(dm.id,false,'remove',third.c.deviceId);
+    await A.c.syncDm(dm.id);
+    assert.equal(await A.c.fingerprint(dm.id),await other.c.fingerprint(dm.id));
+  } finally {await app.close();}
+});

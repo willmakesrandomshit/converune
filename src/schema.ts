@@ -111,6 +111,8 @@ const COLUMNS: [string, string, string][] = [
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
   ['attachments','backend',"TEXT NOT NULL DEFAULT 'disk'"],
+  ['device_requests','reviewer','TEXT'],
+  ['mls_commits','device_change','TEXT'],
   ['members','dm_join_epoch','INTEGER NOT NULL DEFAULT 1'], ['welcomes','dm_epoch','INTEGER NOT NULL DEFAULT 1'],
   ['communities', 'e2ee', 'INTEGER NOT NULL DEFAULT 0'], ['communities', 'mls_ready', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'ciphertext', 'BLOB'], ['communities', 'mls_epoch', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'epoch', 'INTEGER'], ['users', 'ephemeral', 'INTEGER NOT NULL DEFAULT 0'],
 ];
@@ -148,6 +150,15 @@ CREATE TABLE IF NOT EXISTS user_images (user_id TEXT NOT NULL REFERENCES users(i
 CREATE TABLE IF NOT EXISTS devices (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS key_packages (id INTEGER PRIMARY KEY AUTOINCREMENT, device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE, user_id TEXT NOT NULL, data BLOB NOT NULL, used INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS kp_dev ON key_packages(device_id, used);
+CREATE TABLE IF NOT EXISTS device_requests (
+  community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL REFERENCES devices(id) ON DELETE CASCADE,
+  expires INTEGER NOT NULL, PRIMARY KEY(community_id,user_id)
+);
+CREATE TRIGGER IF NOT EXISTS clear_device_request AFTER DELETE ON members BEGIN
+  DELETE FROM device_requests WHERE community_id=OLD.community_id AND user_id=OLD.user_id;
+END;
 CREATE TABLE IF NOT EXISTS mls_commits (id INTEGER PRIMARY KEY AUTOINCREMENT, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, author_id TEXT NOT NULL, data BLOB NOT NULL, created_at INTEGER NOT NULL, UNIQUE(community_id, epoch));
 CREATE TABLE IF NOT EXISTS mls_roster (community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL, PRIMARY KEY (community_id, user_id));
 CREATE TABLE IF NOT EXISTS mls_pending (community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL, PRIMARY KEY (community_id, user_id));

@@ -1772,23 +1772,56 @@ $('#people').onclick = async () => {
   const id = S.cur?.id ?? S.chan?.dmId; if (!id) return;
   const canMod = S.mode === 'community' && isAdminRole(S.cur?.role), isOwner = S.cur?.role === 'owner';
   const box = el('div'), verBox = el('div');
-  if (S.mode === 'dm' && S.chan?.e2ee && S.e2ee) {
-    const dm = S.dms.find(d => d.id === id);
-    const add = async device => {
-      closeDlg();
-      const v = await ask(device ? 'Link my other device' : 'Add a friend to this group',
-        [{name:'target',label:device ? 'Device ID from Settings on your other device' : 'Friend username',max:64}],
-        {ok:'Add',content:el('p',{textContent:'Only add a device or friend you trust. They can read future messages and see past message metadata. Everyone should compare safety codes again.'})});
-      if (!v) return;
-      try {
-        await S.e2ee.addToDm(id,device ? S.me.username : v.target.trim(),device ? v.target.trim() : undefined);
-        await refresh();
-        toast('Added. Compare the updated safety code in People.');
-      } catch (e) { toast(e.message); }
+  const community = S.mode === 'community', dm = S.dms.find(d => d.id === id);
+  if ((community ? S.cur?.e2ee : dm?.e2ee) && S.e2ee) {
+    const path = '/e2ee/'+id+'/recovery';
+    const run = async fn => {
+      try { await fn(); await refresh(); toast('Updated. Compare the safety codes in People.'); }
+      catch(e) { toast(e.message); }
     };
-    if (await S.e2ee.hasGroup(id)) verBox.append(el('div',{className:'row'},
-      btn('Link my other device',() => add(true)),
-      dm?.kind === 'group' && dm.owner ? btn('Add a friend',() => add(false)) : null));
+    const link = async friend => {
+      closeDlg();
+      const v = await ask(friend ? 'Add a friend to this group' : 'Link my other device',
+        [{name:'target',label:friend ? 'Friend username' : 'Device ID from Settings on your other device',max:64}],
+        {ok:'Add',content:el('p',{textContent:'Only add a device or friend you trust. They can read future messages and see past message metadata. Everyone should compare safety codes again.'})});
+      if (v) await run(() => friend ? S.e2ee.addToDm(id,v.target.trim()) : S.e2ee.changeDevice(id,community,'link',v.target.trim(),S.me.username));
+    };
+    const have = await S.e2ee.hasGroup(id);
+    const {requests} = await api('GET',path).catch(() => ({requests:[]}));
+    if (have) {
+      verBox.append(el('div',{className:'row'},
+        btn('Link my other device',() => link(false)),
+        !community && dm?.kind === 'group' && dm.owner ? btn('Add a friend',() => link(true)) : null));
+      for (const device of await S.e2ee.linkedDevices(id)) {
+        if (device === S.e2ee.deviceId) continue;
+        verBox.append(item(el('code',{className:'blk',textContent:device}),btn('Remove device',async () => {
+          const v = await ask('Remove device from this conversation?',[],{needsOk:true,ok:'Remove',content:el('p',{textContent:'This removes '+device+' from future encryption here. It retains old history and account access. Sign out lost sessions in Settings too.'})});
+          if (v) await run(() => S.e2ee.changeDevice(id,community,'remove',device));
+        },'danger')));
+      }
+      for (const r of requests.filter(r => r.id !== S.me.id)) {
+        verBox.append(item('Recovery for '+r.username,btn('Review request',async () => {
+          const v = await ask('Replace all devices for '+r.username+'?', [{name:'check',label:'Enter the full device ID they gave you independently',max:64}],
+            {ok:'Approve replacement',content:el('p',{textContent:'Verify this person by another trusted channel first. All of their previous devices will lose access to future messages in this conversation.'})});
+          if (!v) return;
+          if (v.check.trim() !== r.device) return toast('Device ID mismatch. No changes made.');
+          await run(() => S.e2ee.changeDevice(id,community,'recover',r.device,r.username,r.id));
+        })));
+      }
+    } else {
+      verBox.append(section('Lost access to this conversation?'),
+        el('p',{textContent:'If you still have another trusted device, link this device from People there. Otherwise request a replacement. Give this ID privately to your chat partner, group owner or community administrator. Requests expire in ten minutes.'}),
+        el('code',{className:'blk',textContent:S.e2ee.deviceId}),
+        btn('Request device replacement',async () => {
+          const fields = isOwner || (dm?.owner && dm.kind === 'group') ? [{name:'reviewer',label:'Trusted member username to review this request',max:32}] : [];
+          const v = await ask('Replace all your devices here?',fields,{needsOk:true,ok:'Request',content:el('p',{textContent:'After approval only this device will decrypt future messages. Old messages require a separate backup.'})});
+          if (!v) return;
+          try { await api('POST',path,{device:S.e2ee.deviceId,reviewer:v.reviewer?.trim()}); toast('Request sent. Ask your reviewer to open People.'); } catch(e) { toast(e.message); }
+        }));
+    }
+    if (requests.some(r => r.id === S.me.id)) verBox.append(btn('Cancel device replacement',async () => {
+      try { await api('DELETE',path); closeDlg(); toast('Request canceled'); } catch(e) { toast(e.message); }
+    }));
   }
   if (S.mode === 'dm' && S.chan?.e2ee && S.e2ee) S.e2ee.fingerprint(S.chan.dmId).then((fp) => verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Everyone in this conversation should see the same code. Compare it in person or over a call you trust; if it differs, someone is not who they appear to be.' }), el('code', { className: 'blk', textContent: fp }))).catch(() => verBox.append(el('p', { className: 'fine', textContent: 'No encryption code is available on this device.' })));
   if (S.mode === 'community' && S.cur?.e2ee && S.e2ee) S.e2ee.memberCodes(S.cur.id).then((codes) => { verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Each person has a code for their keys. Compare yours with theirs in person or on a call you trust. If a code ever differs, they are not who they appear to be. Codes change when someone adds a new device.' }), ...[...codes].map(([u, c]) => el('div', { className: 'fine' }, `${S.names.get(u) ?? u}: `, el('code', { textContent: c }))), ); }).catch(() => {});
@@ -2109,6 +2142,12 @@ function connect() {
       case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); if (S.chan) render(); } break; }
       case 'layout': refreshMembersSoon(true); await refresh(); break;
       case 'commands.changed': await loadCommands(); break;
+      case 'device.request':
+        if (gidOf(S.chan ?? {}) === e.communityId) toast('Device requests updated. Open People to review.');
+        break;
+      case 'device.changed':
+        toast('Encryption devices changed. Compare safety codes in People.');
+        await refresh(); break;
       case 'dm.changed':
         toast('Encrypted chat membership changed. Compare safety codes in People.');
         await refresh();

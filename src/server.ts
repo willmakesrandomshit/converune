@@ -1572,6 +1572,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const c = one<any>("SELECT * FROM communities WHERE id = ? AND kind = 'community' AND e2ee = 1", r![1]);
       if (!c || !c.mls_ready) throw new HttpError(400, 'encryption is not ready');
       const b = await jbody(req);
+      requireRole(c.id,user.id,'member');
+      if (one('SELECT mls_epoch FROM communities WHERE id=?',c.id)?.mls_epoch !== c.mls_epoch) throw new HttpError(409,'stale epoch');
       const b64 = (x: unknown, max: number) => typeof x === 'string' && x.length > 0 && x.length <= max && /^[A-Za-z0-9+/]+={0,2}$/.test(x);
       if (b.baseEpoch !== c.mls_epoch) throw new HttpError(409, 'stale epoch', { epoch: c.mls_epoch });
       if (!b64(b.commit, 400_000)) throw new HttpError(400, 'invalid commit');
@@ -1607,11 +1609,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!Number.isInteger(epoch) || epoch < 0) throw new HttpError(400, 'epoch required');
       const rows = all<any>(`SELECT m.id, m.seq, m.channel_id, m.author_id, m.ciphertext, m.deleted FROM messages m JOIN channels ch ON ch.id = m.channel_id
         WHERE ch.community_id = ? AND m.epoch = ? AND m.seq > ? ORDER BY m.seq LIMIT 500`, r![1], epoch, after);
-      const commit = rows.length < 500 ? one<any>('SELECT author_id, data FROM mls_commits WHERE community_id = ? AND epoch = ?', r![1], epoch) : undefined;
+      const access = new Map<string,boolean>();
+      const visible = rows.filter(row => {
+        if (!access.has(row.channel_id)) access.set(row.channel_id,chanAccess({id:row.channel_id,community_id:r![1]},user.id,'view'));
+        return access.get(row.channel_id);
+      });
+      const commit = rows.length < 500 ? one<any>('SELECT author_id, data,device_change FROM mls_commits WHERE community_id = ? AND epoch = ?', r![1], epoch) : undefined;
       return [200, {
-        epoch: c.mls_epoch, more: rows.length >= 500,
-        messages: rows.map((x) => ({ id: x.id, seq: x.seq, channelId: x.channel_id, authorId: x.author_id, deleted: !!x.deleted, ciphertext: x.deleted || !x.ciphertext ? undefined : Buffer.from(x.ciphertext).toString('base64') })),
-        commit: commit ? { authorId: commit.author_id, data: Buffer.from(commit.data).toString('base64') } : null,
+        epoch: c.mls_epoch, more: rows.length >= 500, cursor:rows.at(-1)?.seq ?? after,
+        messages: visible.map((x) => ({ id: x.id, seq: x.seq, channelId: x.channel_id, authorId: x.author_id, deleted: !!x.deleted, ciphertext: x.deleted || !x.ciphertext ? undefined : Buffer.from(x.ciphertext).toString('base64') })),
+        commit: commit ? { deviceChange:JSON.parse(commit.device_change),authorId: commit.author_id, data: Buffer.from(commit.data).toString('base64') } : null,
       }];
     }
 
@@ -1651,6 +1658,67 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       });
       return [200, { userId: tu.id, packages }];
     }
+    if (m(`/e2ee/${ID}/recovery`) && ['POST','DELETE','GET'].includes(method)) {
+      const cid = r![1], body = method === 'POST' ? await jbody(req) : {};
+      requireRole(cid,user.id,'member');
+      if (!one('SELECT 1 FROM communities WHERE id=? AND e2ee=1 AND mls_ready=1',cid) || dmRequest(cid,user.id))
+        throw new HttpError(403,'Unavailable conversation');
+      if (method === 'GET') {
+        return [200,{requests:all(`SELECT d.user_id AS id,u.username,d.device_id AS device,d.expires FROM device_requests d
+          JOIN members m ON m.community_id=d.community_id AND m.user_id=d.user_id JOIN users u ON u.id=d.user_id
+          WHERE d.community_id=? AND d.expires>? AND (d.user_id=? OR d.reviewer=? OR (d.reviewer IS NULL AND ?=1))`,cid,now(),user.id,user.id,
+          Number(commKind(cid)==='dm' || role(cid,user.id)!=='member'))}];
+      }
+      if (method === 'DELETE') run('DELETE FROM device_requests WHERE community_id=? AND user_id=?',cid,user.id);
+      else {
+        lim('device-recover:'+user.id,10,3600000);
+        if (!one('SELECT 1 FROM devices WHERE id=? AND user_id=?',String(body.device),user.id)) throw new HttpError(400,'Unknown device');
+        let reviewer = null;
+        if (body.reviewer) {
+          const peer = one(`SELECT u.id FROM users u JOIN members m ON m.user_id=u.id
+            WHERE m.community_id=? AND u.username=? AND u.is_bot=0 AND u.suspended=0 AND u.deleted_at IS NULL AND m.request_state IS NULL`,cid,String(body.reviewer));
+          if (role(cid,user.id) !== 'owner' || !peer || peer.id === user.id || blocked(peer.id,user.id))
+            throw new HttpError(400,'Choose a trusted member of this conversation');
+          reviewer = peer.id;
+          notifyUser(reviewer,{type:'device.request',communityId:cid});
+        }
+        run('INSERT OR REPLACE INTO device_requests (community_id,user_id,device_id,expires,reviewer) VALUES(?,?,?,?,?)',cid,user.id,body.device,now()+600000,reviewer);
+      }
+      for (const reviewer of all("SELECT user_id FROM members WHERE community_id=? AND (role!='member' OR user_id=? OR ?=1)",cid,user.id,Number(commKind(cid)==='dm')))
+        notifyUser(reviewer.user_id,{type:'device.request',communityId:cid});
+      return [200,{ok:true}];
+    }
+    if (method === 'POST' && m(`/e2ee/${ID}/devices`)) {
+      const cid = r![1], b = await jbody(req);
+      lim('devices:'+user.id,30,3600000);
+      requireRole(cid,user.id,'member');
+      const c = one('SELECT * FROM communities WHERE id=? AND e2ee=1 AND mls_ready=1',cid);
+      if (!c || dmRequest(cid,user.id)) throw new HttpError(403,'Unavailable conversation');
+      const epoch = c.kind === 'community' ? c.mls_epoch : c.mls_epoch || 1;
+      if (epoch !== b.epoch) throw new HttpError(409,'Conversation changed. Refresh and retry.');
+      const device = String(b.device), target = one('SELECT user_id AS id FROM devices WHERE id=?',device);
+      if (!target || !role(cid,target.id) || !['link','remove','recover'].includes(b.action)) throw new HttpError(400,'Unknown device');
+      if (b.action === 'recover') {
+        const request = one('SELECT reviewer FROM device_requests WHERE community_id=? AND user_id=? AND device_id=? AND expires>?',cid,target.id,device,now());
+        const eligible = request?.reviewer ? request.reviewer === user.id && role(cid,target.id)==='owner'
+          : c.kind === 'dm' || role(cid,user.id)!=='member';
+        if (target.id === user.id || blocked(target.id,user.id) || !eligible || !request)
+          throw new HttpError(403,'An active request and an eligible reviewer are required');
+      } else if (target.id !== user.id) throw new HttpError(403,'Only manage your own devices');
+      const valid = (x:unknown) => typeof x === 'string' && /^[a-zA-Z0-9+/]+={0,2}$/.test(x);
+      if (!valid(b.commit) || (b.action !== 'remove' && !valid(b.welcome))) throw new HttpError(400,'Invalid device change');
+      const detail = JSON.stringify({action:b.action,account:target.id,device});
+      tx(() => {
+        run('INSERT INTO mls_commits (community_id,epoch,author_id,data,created_at,device_change) VALUES (?,?,?,?,?,?)',cid,epoch,user.id,Buffer.from(b.commit,'base64'),now(),detail);
+        run('UPDATE communities SET mls_epoch=? WHERE id=?',epoch+1,cid);
+        if (b.action === 'recover') run('DELETE FROM welcomes WHERE community_id=? AND device_id IN (SELECT id FROM devices WHERE user_id=?)',cid,target.id);
+        else run('DELETE FROM welcomes WHERE community_id=? AND device_id=?',cid,device);
+        run('DELETE FROM device_requests WHERE community_id=? AND user_id=?',cid,target.id);
+        if (b.action !== 'remove') run('INSERT INTO welcomes (community_id,device_id,data,created_at,dm_epoch) VALUES (?,?,?,?,?)',cid,device,Buffer.from(b.welcome,'base64'),now(),epoch+1);
+      });
+      broadcast(cid,{type:'device.changed',communityId:cid});
+      return [200,{epoch:epoch+1}];
+    }
     if (method === 'GET' && m(`/dms/${ID}/changes`)) {
       const cid = r![1];
       requireRole(cid,user.id,'member');
@@ -1658,13 +1726,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!c) throw new HttpError(404,'No encrypted DM');
       const epoch = Number(url.searchParams.get('epoch'));
       if (!Number.isSafeInteger(epoch) || epoch < 1) throw new HttpError(400,'Invalid epoch');
-      const change = one('SELECT author_id,data FROM mls_commits WHERE community_id=? AND epoch=?',cid,epoch);
+      const change = one('SELECT author_id,data,device_change FROM mls_commits WHERE community_id=? AND epoch=?',cid,epoch);
       const rows = change ? all(`SELECT m.id,m.seq,m.author_id,m.ciphertext FROM messages m JOIN channels ch ON ch.id=m.channel_id
         WHERE ch.community_id=? AND COALESCE(m.epoch,1)=? AND m.seq>? AND m.deleted=0 ORDER BY m.seq LIMIT 200`,cid,epoch,Number(url.searchParams.get('after') || 0)) : [];
       return [200,{epoch:c.mls_epoch || 1,owner:c.owner_id,kind:c.kind,
         members:all('SELECT user_id AS id FROM members WHERE community_id=?',cid),
         messages:rows.map(row => ({id:row.id,seq:row.seq,authorId:row.author_id,ciphertext:Buffer.from(row.ciphertext).toString('base64')})),
-        change:change && {author:change.author_id,data:Buffer.from(change.data).toString('base64')}}];
+        change:change && {deviceChange:JSON.parse(change.device_change),author:change.author_id,data:Buffer.from(change.data).toString('base64')}}];
     }
     if (method === 'POST' && m(`/dms/${ID}/changes`)) {
       const cid = r![1], b = await jbody(req);
@@ -2160,6 +2228,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const backupTimer = opts.backupDir ? setInterval(backup, 6 * 3600_000) : null;
   // throwaway demo accounts (website live demo) never outlive 30 minutes, even if the visitor closes the tab
   const sweepDemo = () => {
+    run('DELETE FROM device_requests WHERE expires<=?',now());
     try { for (const u of all<{ id: string }>('SELECT id FROM users WHERE ephemeral = 1 AND deleted_at IS NULL AND created_at < ?', now() - 30 * 60_000)) tx(() => removeUserData(u.id)); }
     catch (e) { console.error('demo sweep failed', e); }
   };

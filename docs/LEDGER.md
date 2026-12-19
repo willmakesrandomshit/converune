@@ -2,6 +2,10 @@
 
 ## Latest verification
 
+- Local tests cover linking and removing devices in encrypted communities and DMs, including replacement after losing every device for one account, cancellation, owner nomination and unreadable prior history. A regression test checks that the MLS delivery log skips private-channel ciphertext while allowing later messages. These are functional checks of an unaudited implementation.
+- `e2e/forward.e2e.ts` stops an active local test worker. Both clients disconnect and deliberately rejoin with audio on a replacement worker. The separate TURN run checks the receiving server's selected UDP ports against a disposable relay's allocation range.
+
+
 - `npm test` passed 55 local tests. Added coverage for DM commits across multiple devices, scoped app access and revocation, backup authentication, worker supervision and two gateway processes sharing one origin.
 - [GitHub Actions on 76f5e0e](https://github.com/willmakesrandomshit/converune/actions/runs/50441452765) tested PostgreSQL uploads, access checks, restart and durable deletion. It packaged and installed the JavaScript and Python SDKs. SQLite remains the primary database.
 - The local Chromium suites exercised a virtual WebAuthn authenticator, single-use recovery, encrypted history backup and restore, 1,321-row paging, JSON transcript import and two transmitted camera encodings. `STAGE_LOAD=1` exercised 25 Stage participants across four local browser processes with synthetic streams. The 23 extra viewers reported zero lost packets during startup. This is not a network capacity estimate.
