@@ -191,6 +191,21 @@ try {
   assert.deepEqual(cRoles, ['Builder']);
   console.log('onboarding role picks: offered, picked, saved');
 
+  // ---- following announcements: Hall's owner follows Squad #announcements into Hall #general
+  await A.evaluate(async (base) => { await fetch(base + '/api/invites/squad-hq/join', { method: 'POST', headers: { authorization: 'Bearer ' + localStorage.cc_token } }); }, api);
+  await A.reload(); await A.waitForSelector('#conn.on');
+  await A.click('#communities button[aria-label^="Squad"], #communities button[title^="Squad"]');
+  await A.waitForSelector('dialog[open] h2:has-text("Pick your roles")'); await A.click('dialog[open] button:has-text("Skip")');
+  await A.click('#clist :text("announcements")', { button: 'right' }); await A.click('dialog[open] button:has-text("Follow in another community")');
+  await A.waitForSelector('dialog[open] h2:has-text("Follow #announcements")');
+  await A.selectOption('dialog[open] select[name=target]', { label: 'Hall #general' }); await A.click('dialog[open] button:has-text("Follow")');
+  await A.waitForFunction(() => document.querySelector('#toast')?.textContent?.startsWith('Following'));
+  await B.click('#clist :text("announcements")'); await say(B, 'Patch notes are up'); await msg(B, 'Patch notes are up').waitFor();
+  await A.click('#communities button[aria-label^="Hall"], #communities button[title^="Hall"]'); await A.click('#clist :text("general")');
+  const copy = msg(A, 'Patch notes are up'); await copy.waitFor();
+  assert.equal((await copy.locator('.xpost').textContent())?.trim(), 'From Squad #announcements');
+  console.log('announcement following: post copied with its source');
+
   // ---- drafts survive a reload in the same tab
   await C.fill('#text', 'half-written thought'); await C.waitForTimeout(500); await C.reload(); await C.waitForSelector('#conn.on');
   await C.waitForFunction(() => (document.querySelector('#text') as HTMLTextAreaElement).value === 'half-written thought', null, { timeout: 5000 });

@@ -52,7 +52,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Threads | Yes | Start from any message in a text or announcement channel. Inherit the parent channel's permissions. Manual archive and reopen. |
 | Forum channels | Partial | Title and tag filters with sorting. |
 | Stage channels | Partial | Speakers and audience with raise-hand. The optional SFU enforces speaker status. Mesh clients cooperate. Media has transport encryption. |
-| Announcement channels | Partial | Only admins can post. No following or cross-posting to other communities. |
+| Announcement channels | Partial | Only admins and authorized roles can post. Following: a manager of another community can copy new posts into one of their text channels, labelled with the source. Text only: edits, deletions and attachments are not copied, and encrypted communities can neither follow nor be followed (the server cannot read them). |
 | Voice channel text chat | Yes | Open the envelope beside a voice channel to chat without using the mic. |
 
 ## Messaging

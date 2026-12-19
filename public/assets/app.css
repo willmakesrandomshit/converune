@@ -509,3 +509,4 @@ dialog code.vlink{display:block;background:var(--panel);padding:.6rem .7rem;bord
 .pickrole:has(input:checked){border-color:var(--role);background:color-mix(in srgb,var(--role) 18%,var(--panel))}
 .pickrole:has(input:focus-visible){outline:2px solid var(--signal);outline-offset:2px}
 .pickrole:hover{border-color:color-mix(in srgb,var(--role) 60%,var(--line))}
+#msgs .xpost{font-size:.78rem;font-weight:650;color:var(--signal);margin:0 0 2px}

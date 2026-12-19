@@ -220,6 +220,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       components: m.components ? JSON.parse(m.components) : undefined, thread: (() => { const t = one<any>("SELECT id FROM channels WHERE parent_message_id = ?", m.id); return t ? { id: t.id, count: one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND deleted = 0', t.id).n } : undefined; })(),
       id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
+      crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
       reactions: m.deleted ? [] : reactions,
       attachments: m.deleted ? [] : all('SELECT id, name, mime, size FROM attachments WHERE message_id = ?', m.id),
@@ -455,7 +456,18 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     });
     const msg = msgById(id);
     broadcast(ch.community_id, { type: 'message.create', message: msg });
+    if (ch.kind === 'announce' && !poll && content.trim()) crosspost(ch, user.id, content);
     return [201, msg] as const;
+  }
+  // Following: a post in an (unencrypted) announcement channel is copied, as text only, into each channel that follows it.
+  function crosspost(src: { id: string; community_id: string }, authorId: string, content: string) {
+    const from = one<any>('SELECT c.name AS community, ch.name AS channel FROM channels ch JOIN communities c ON c.id = ch.community_id WHERE ch.id = ?', src.id);
+    for (const f of all<{ target_id: string; community_id: string; e2ee: number }>('SELECT f.target_id, t.community_id, c.e2ee FROM channel_follows f JOIN channels t ON t.id = f.target_id JOIN communities c ON c.id = t.community_id WHERE f.source_id = ?', src.id)) {
+      if (f.e2ee) continue; // never copy plaintext into an encrypted community
+      const id = randomUUID();
+      run('INSERT INTO messages (id, channel_id, author_id, content, nonce, created_at, rev, crosspost) VALUES (?,?,?,?,?,?,?,?)', id, f.target_id, authorId, content, null, now(), nextRev(), JSON.stringify({ community: from.community, channel: from.channel, channelId: src.id }));
+      broadcast(f.community_id, { type: 'message.create', message: msgById(id) });
+    }
   }
 
   // ---------- HTTP ----------
@@ -1416,6 +1428,36 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       run('INSERT INTO invites (code_hash, community_id, created_by, expires_at, max_uses) VALUES (?,?,?,?,?)', sha(code), r![1], user.id, now() + hours * 3600_000, maxUses);
       audit(r![1], user.id, 'invite.create');
       return [201, { code }]; // shown once; only the hash is stored
+    }
+    if (method === 'POST' && m(`/channels/${ID}/follow`)) {
+      const src = one<any>('SELECT ch.id, ch.community_id, ch.kind, c.e2ee FROM channels ch JOIN communities c ON c.id = ch.community_id WHERE ch.id = ?', r![1]);
+      if (!src || src.kind !== 'announce' || !role(src.community_id, user.id) || !chanAccess(src, user.id, 'view')) throw new HttpError(404, 'not found');
+      if (src.e2ee) throw new HttpError(400, 'announcements in encrypted communities cannot be followed: the server cannot read them');
+      const b = await jbody(req);
+      const tgt = one<any>('SELECT ch.id, ch.community_id, ch.kind, c.e2ee, c.kind AS ckind FROM channels ch JOIN communities c ON c.id = ch.community_id WHERE ch.id = ?', String(b.targetChannelId ?? ''));
+      if (!tgt || tgt.ckind !== 'community' || !role(tgt.community_id, user.id)) throw new HttpError(404, 'channel not found');
+      requirePerm(tgt.community_id, user.id, 'manage_channels');
+      if (tgt.kind !== 'text') throw new HttpError(400, 'pick a text channel');
+      if (tgt.e2ee) throw new HttpError(400, 'pick a channel in an unencrypted community: copying posts in would put plaintext inside an encrypted one');
+      if (tgt.id === src.id) throw new HttpError(400, 'a channel cannot follow itself');
+      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM channel_follows WHERE target_id = ?', tgt.id)!.n >= 10) throw new HttpError(400, 'a channel can follow up to 10 announcement channels');
+      run('INSERT OR IGNORE INTO channel_follows (source_id, target_id, created_by, created_at) VALUES (?,?,?,?)', src.id, tgt.id, user.id, now());
+      audit(tgt.community_id, user.id, 'channel.follow', tgt.id, src.id);
+      return [201, { ok: true }];
+    }
+    if (method === 'GET' && m(`/channels/${ID}/following`)) {
+      const tgt = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![1]);
+      if (!tgt || !role(tgt.community_id, user.id)) throw new HttpError(404, 'not found');
+      requirePerm(tgt.community_id, user.id, 'manage_channels');
+      return [200, { following: all<any>('SELECT f.source_id AS id, ch.name AS channel, c.name AS community FROM channel_follows f JOIN channels ch ON ch.id = f.source_id JOIN communities c ON c.id = ch.community_id WHERE f.target_id = ? ORDER BY f.created_at', tgt.id) }];
+    }
+    if (method === 'DELETE' && m(`/channels/${ID}/follow/${ID}`)) {
+      const tgt = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![2]);
+      if (!tgt || !role(tgt.community_id, user.id)) throw new HttpError(404, 'not found');
+      requirePerm(tgt.community_id, user.id, 'manage_channels');
+      run('DELETE FROM channel_follows WHERE source_id = ? AND target_id = ?', r![1], tgt.id);
+      audit(tgt.community_id, user.id, 'channel.unfollow', tgt.id, r![1]);
+      return [200, { ok: true }];
     }
     if (method === 'PUT' && m(`/communities/${ID}/vanity`)) {
       // A vanity code is a permanent, public invite chosen by the owner (like a custom invite URL). Setting null removes it.

@@ -954,6 +954,7 @@ function msgEl(m, cont) {
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
   col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  if (m.crosspost) col.prepend(el('div', { className: 'xpost', textContent: `From ${m.crosspost.community} #${m.crosspost.channel}` }));
   if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
   const body = el('div', { className: 'body', dir:'auto' });
   { const poll = parsePoll(m.content), stk = stickerOf(m.content);
@@ -1428,11 +1429,28 @@ function channelMenu(ch) {
     prefs.muted = prefs.muted.includes(ch.id) ? prefs.muted.filter(x => x !== ch.id) : [...prefs.muted,ch.id];
     savePrefs(); drawSidebar(); drawNav(); updateTitle(); closeDlg();
   };
-  menu('# '+ch.name, el('div',{className:'row'},
+  menu('# '+ch.name, el('div', {}, el('div',{className:'row'},
     btn('Open chat', () => { closeDlg(); open(ch); }),
     btn('Copy channel link', () => { closeDlg(); copyLink(ch.id); }),
     btn(prefs.muted.includes(ch.id) ? 'Unmute' : 'Mute', toggle),
-    btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })));
+    btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })),
+    el('div', { className: 'row' },
+      ch.kind === 'announce' && !S.cur?.e2ee ? btn('Follow in another community', () => { closeDlg(); followAnnouncements(ch); }) : null,
+      ch.kind === 'text' && hasPerm('manage_channels') && !S.cur?.e2ee ? btn('Followed announcements', () => { closeDlg(); followedList(ch); }) : null)));
+}
+async function followAnnouncements(src) {
+  // Targets: text channels in unencrypted communities where you can manage channels.
+  const canManage = (c) => c.role === 'owner' || c.role === 'admin' || c.myPerms?.includes('manage_channels');
+  const opts = S.communities.filter((c) => !c.e2ee && canManage(c)).flatMap((c) => c.channels.filter((x) => x.kind === 'text' && x.id !== src.id && !x.parentChannelId).map((x) => [x.id, `${c.name} #${x.name}`]));
+  if (!opts.length) { toast('You need a text channel in an unencrypted community you manage'); return; }
+  const v = await ask('Follow #' + src.name, [{ name: 'target', label: 'Copy new posts into', type: 'select', options: opts }], { ok: 'Follow', content: el('p', { className: 'fine', textContent: 'New posts here are copied as text into the channel you pick. Edits, deletions and attachments are not copied. Encrypted communities cannot follow or be followed.' }) });
+  if (!v) return;
+  try { await api('POST', `/channels/${src.id}/follow`, { targetChannelId: v.target }); toast('Following: new posts will appear in ' + opts.find(([id]) => id === v.target)[1]); } catch (e) { toast(e.message); }
+}
+async function followedList(ch) {
+  const box = el('div');
+  const fill = async () => { const { following } = await api('GET', `/channels/${ch.id}/following`); box.replaceChildren(...(following.length ? following.map((f) => item(el('span', { textContent: `${f.community} #${f.channel}` }), btn('Unfollow', async () => { try { await api('DELETE', `/channels/${f.id}/follow/${ch.id}`); toast('Unfollowed'); fill(); } catch (e) { toast(e.message); } }))) : [el('p', { className: 'fine', textContent: 'This channel follows no announcement channels. Open an announcement channel\'s menu and choose Follow in another community.' })])); };
+  await ask('Followed in #' + ch.name, [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
 }
 setIcon($('#inbox'),'mail','Inbox');
 async function importTranscript() {
