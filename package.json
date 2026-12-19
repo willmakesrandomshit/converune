@@ -8,6 +8,7 @@
     "node": ">=24"
   },
   "scripts": {
+    "gateway": "node src/gateway.ts",
     "start": "node src/main.ts",
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc -p .",

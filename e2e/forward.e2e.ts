@@ -1,10 +1,22 @@
+import {spawn} from 'node:child_process';
+import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {chromium, type Page} from 'playwright';
 import {createApp} from '../src/server.ts';
 import {reg,call,PW} from '../test/helpers.ts';
 
 // Let the worker bind available UDP and TCP ports on shared CI runners.
-const app = await createApp({rateLimit:false,iceServers:[],media:{stageCap:25,ip:'127.0.0.1'}});
+// Test-only, disposable loopback TURN. No operator configuration or credentials.
+const credential = randomUUID();
+const turn = process.env.TEST_RELAY === '1' ? spawn('turnserver',[
+  '-n','--no-cli','--no-tls','--no-dtls','--no-multicast-peers','--allow-loopback-peers',
+  '--listening-ip=127.0.0.1','--relay-ip=127.0.0.1','--listening-port=34871',
+  '--min-port=31000','--max-port=31999','--lt-cred-mech','--realm=localhost',
+  '--user=browser:'+credential,'--pidfile=/tmp/converune-turn-'+process.pid+'.pid'
+],{stdio:'ignore'}) : null;
+process.once('exit',() => turn?.kill());
+const iceServers = turn ? [{urls:'turn:127.0.0.1:34871?transport=udp',username:'browser',credential}] : [];
+const app = await createApp({rateLimit:false,iceServers,media:{stageCap:25,ip:'127.0.0.1'}});
 const base = `http://localhost:${app.port}`;
 const browser = await chromium.launch({args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--allow-loopback-in-peer-connection']});
 const errors:string[] = [];
@@ -17,6 +29,14 @@ async function login(name:string) {
     const m = JSON.parse(String(payload));
     if (m.type === 'sfu.response' && m.error) errors.push(m.error);
   }));
+  if (turn) await page.addInitScript(() => {
+    localStorage.setItem('cc_prefs',JSON.stringify({route:'relay'}));
+    const peers:RTCPeerConnection[] = [];
+    (window as any).connections = peers;
+    window.RTCPeerConnection = class extends RTCPeerConnection {
+      constructor(config?:RTCConfiguration) { super(config); peers.push(this); }
+    };
+  });
   await page.goto(base+'/app');
   await page.fill('input[name=username]',name);
   await page.fill('input[name=password]',PW);
@@ -45,6 +65,21 @@ try {
   await receiving(b,'video');
   await a.waitForFunction(async () => (await (window as any).__converune.forwardedStats()).filter((s:any) => s.kind === 'outbound-camera' && s.frames > 0).length === 2);
   console.log('Two simulcast layers encoded and forwarded camera frames decoded');
+  if (turn) {
+    for (const page of [a,b]) {
+      const types = await page.evaluate(async () => {
+        const selected:string[] = [];
+        for (const pc of (window as any).connections) {
+          const stats = await pc.getStats();
+          for (const row of stats.values()) if (row.type === 'transport' && row.selectedCandidatePairId)
+            selected.push(stats.get(stats.get(row.selectedCandidatePairId).localCandidateId).candidateType);
+        }
+        return selected;
+      });
+      assert.ok(types.length && types.every(type => type === 'relay'));
+    }
+    console.log('TURN-only publisher and subscriber selected relay candidates');
+  }
   if (process.env.STAGE_LOAD) {
     // Independent WebRTC transports in one renderer to keep the test host's memory cost low.
     for (const size of [8,25]) {
@@ -92,4 +127,4 @@ try {
   await b.waitForSelector('#stagebar:has-text("audience")');
   assert.deepEqual(errors,[]);
   console.log('SFU OK: listener promoted, audio received, removed and consumer closed');
-} finally { await browser.close(); await app.close(); }
+} finally { turn?.kill(); await browser.close(); await app.close(); }

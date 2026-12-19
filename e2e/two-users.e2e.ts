@@ -367,6 +367,22 @@ try {
   await B.fill('#text', 'encrypted picture'); await B.press('#text', 'Enter');
   await A.locator('#msgs .atts img[src^="blob:"]').waitFor({ timeout: 10000 });
   await A.waitForFunction(() => { const i = document.querySelector('#msgs .atts img') as HTMLImageElement | null; return !!i && i.complete && i.naturalWidth > 0; }, null, { timeout: 8000 }).catch(() => assert.fail('encrypted image decrypted and decoded'));
+  // Keep the generated recovery key in the test process and never log it.
+  await B.click('#settings');
+  await B.click('dialog button:has-text("Back up history")');
+  await B.click('#dlgOk');
+  const download = B.waitForEvent('download');
+  await B.click('dialog a[download="converune.cvhistory"]');
+  const historyFile = await (await download).path();
+  const historyKey = await B.locator('dialog code.blk').innerText();
+  await B.click('#dlgCancel');
+  await B.click('#settings');
+  await B.click('dialog button:has-text("Restore history")');
+  await B.setInputFiles('dialog input[type=file]',historyFile);
+  await B.fill('dialog [name=key]',historyKey);
+  await B.click('#dlgOk');
+  await B.waitForSelector('#toast:has-text("Restored")');
+  console.log('Encrypted history backup and non-destructive restore OK');
   await B.click('#recordNote');
   await B.waitForSelector('dialog[open] button:has-text("Stop and review")');
   await B.waitForTimeout(1050);
