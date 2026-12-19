@@ -26,19 +26,20 @@ try {
   await post(prefix+'/channels',{name:'lounge',kind:'voice'});
   const path = '/channels/'+channel+'/messages';
   const target = await post(path,{content:'The original sketch'});
-  for (let i=0;i<420;i++) await post(path,{content:'Archive note '+i});
+  for (let i=0;i<1320;i++) await post(path,{content:'Archive note '+i});
   await page.goto(base+'/app');
   await page.fill('input[name=username]',owner.name);
   await page.fill('input[name=password]',PW);
   await page.click('button[value=login]');
   await page.waitForSelector('#conn.on');
-  await page.waitForSelector('#msgs li:has-text("Archive note 419")');
-  for (let i=0;i<8;i++) {
+  await page.waitForSelector('#msgs li:has-text("Archive note 1319")');
+  for (let i=0;i<26;i++) {
     const first = await page.locator('#msgs li').first().getAttribute('data-id');
     await page.click('#older');
     await page.waitForFunction(id => document.querySelector('#msgs li')?.getAttribute('data-id') !== id,first);
   }
   assert.ok(await page.locator('#msgs li').count() <= 150);
+  assert.ok(await page.evaluate(() => (window as any).__converune.historySize() <= 1200));
   await page.waitForSelector('#msgs li:has-text("The original sketch")');
   await page.click('#present');
   await page.fill('#text','Unsent idea');
@@ -100,10 +101,13 @@ try {
   assert.equal(await page.locator('dialog article img').count(),0);
   await page.fill('dialog input[type=search]','orch');
   assert.equal(await page.locator('dialog article').count(),1);
+  await upload.setInputFiles([transcript([{Timestamp:'2026',Contents:'Orchid'}]),transcript([{type:'message',ts:'1712567201.234',text:'Tulip'}])]);
+  await page.waitForSelector('dialog article:has-text("Tulip")');
+  assert.equal(await page.locator('dialog article').count(),2);
   await page.click('#dlgCancel');
   await page.waitForSelector('dialog article',{state:'detached'});
   assert.deepEqual(errors,[]);
-  console.log('Workspace OK: 421 messages, paging, drafts, filtered jumps, voice text, multiline, saved IDs, mobile composer');
+  console.log('Workspace OK: 1,321 messages, paging, drafts, filtered jumps, voice text, multiline, saved IDs, mobile composer');
 } finally {
   await browser.close(); await app.close();
 }

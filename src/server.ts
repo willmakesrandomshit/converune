@@ -23,6 +23,7 @@ const SESSION_TTL = 30 * 24 * 3600_000;
 
 import {passkeys} from './passkeys.ts';
 export interface AppOptions {
+  postgresUploads?: boolean;
   passkeyOrigin?: string;
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string;
@@ -38,6 +39,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const stageCap = opts.media ? Math.min(25,Math.max(VOICE_CAP,Math.floor(opts.media.stageCap || VOICE_CAP))) : VOICE_CAP;
   const db = new DatabaseSync(opts.dbPath ?? ':memory:');
   initDb(db);
+  const blobs = opts.postgresUploads ? await (await import('./uploads.ts')).postgresUploads(db) : null;
+  if (!blobs && db.prepare("SELECT 1 FROM attachments WHERE backend='postgres' LIMIT 1").get()) {
+    db.close(); throw Error('Existing uploads require UPLOAD_BACKEND=postgres');
+  }
   const keys = opts.passkeyOrigin ? passkeys(db,opts.passkeyOrigin) : null;
   const base = (opts.basePath ?? '').replace(/\/+$/, '');
   const legacy = (opts.legacyBasePath ?? '').replace(/\/+$/, ''); // pre-rename URL prefix, redirected to the new one
@@ -261,6 +266,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM members WHERE user_id = ?', uid);
     run('DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?', uid, uid);
     run('DELETE FROM channel_reads WHERE user_id = ?', uid);
+    run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
@@ -796,12 +802,33 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!x || !role(x.community_id, user.id)) throw new HttpError(404, 'not found');
       return { raw: true, status: 200, headers: { 'content-type': x.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' }, body: Buffer.from(x.data) };
     }
+    if (m(`/channels/${ID}/apps`) && ['GET','POST','DELETE'].includes(method)) {
+      const b = method === 'GET' ? {} : await jbody(req);
+      const ch = channelFor(r![1],user.id);
+      assertCommunity(ch.community_id);
+      requireRole(ch.community_id,user.id,'admin');
+      if (user.is_bot || isE2eeCommunity(ch.community_id) || ch.kind !== 'text') throw new HttpError(403,'Apps require an open text channel');
+      if (method === 'GET') return [200,{apps:all('SELECT u.id,u.username FROM command_grants g JOIN users u ON g.bot_id=u.id WHERE g.channel_id=?',ch.id)}];
+      const bot = one('SELECT id,username FROM users WHERE username=? AND is_bot=1 AND owner_user_id IS NOT NULL AND deleted_at IS NULL AND suspended=0',String(b.username));
+      if (!bot) throw new HttpError(404,'App unavailable');
+      if (method === 'POST') {
+        if (role(ch.community_id,bot.id)) throw new HttpError(409,'This bot already has community membership');
+        run('INSERT OR IGNORE INTO command_grants VALUES(?,?)',ch.id,bot.id);
+      } else {
+        run('DELETE FROM command_grants WHERE channel_id=? AND bot_id=?',ch.id,bot.id);
+        for (const [id,e] of interactions) if (e.bot === bot.id && e.channel === ch.id) interactions.delete(id);
+      }
+      audit(ch.community_id,user.id,method === 'POST'?'app.authorize':'app.revoke',bot.id,ch.id);
+      broadcast(ch.community_id,{type:'commands.changed',channelId:ch.id});
+      return [200,{ok:true}];
+    }
     // Private interactions are single-use, in memory, and delivered only to the initiating account.
     if (method === 'POST' && m(`/interactions/${ID}/reply`)) {
       const text = str((await jbody(req)).content,1,500,'reply');
       const entry = interactions.get(r![1]);
       if (!entry || entry.bot !== user.id || entry.expires <= now()) throw new HttpError(404,'interaction unavailable');
-      channelFor(entry.channel,user.id); channelFor(entry.channel,entry.recipient);
+      if (!one('SELECT 1 FROM command_grants WHERE channel_id=? AND bot_id=?',entry.channel,user.id)) channelFor(entry.channel,user.id);
+      channelFor(entry.channel,entry.recipient);
       interactions.delete(r![1]);
       notifyUser(entry.recipient,{type:'interaction.reply',id:r![1],channelId:entry.channel,bot:one<any>('SELECT username FROM users WHERE id=?',user.id).username,content:text});
       return [200,{ok:true}];
@@ -836,17 +863,28 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/commands`)) {
       requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
-      return [200, { commands: all<any>('SELECT c.name, c.description, c.options, u.username AS bot, u.id AS botId FROM commands c JOIN users u ON u.id = c.bot_id JOIN members m ON m.user_id = c.bot_id WHERE m.community_id = ? AND u.deleted_at IS NULL ORDER BY c.name', r![1]).map(c => ({...c,options:JSON.parse(c.options)})) }];
+      const cid = r![1];
+      const commands = all(`SELECT c.name,c.description,c.options,u.username AS bot,u.id AS botId FROM commands c
+        JOIN users u ON u.id=c.bot_id JOIN members m ON m.user_id=c.bot_id
+        WHERE m.community_id=? AND u.deleted_at IS NULL AND u.suspended=0 ORDER BY c.name`,cid);
+      const scoped = all(`SELECT c.name,c.description,c.options,u.username AS bot,u.id AS botId,ch.id AS channelId FROM command_grants g
+        JOIN users u ON u.id=g.bot_id JOIN commands c ON c.bot_id=u.id JOIN channels ch ON ch.id=g.channel_id
+        WHERE ch.community_id=? AND u.deleted_at IS NULL AND u.suspended=0 ORDER BY c.name`,cid)
+        .filter(row => chanAccess({id:row.channelId,community_id:cid},user.id,'view'));
+      return [200,{commands:[...commands,...scoped].map(c => ({...c,options:JSON.parse(c.options)}))}];
     }
     if (method === 'POST' && m(`/channels/${ID}/commands`)) {
       const ch = channelFor(r![1], user.id); if (commKind(ch.community_id) !== 'community') throw new HttpError(400, 'commands work in communities'); lim(`cmd:${user.id}`, 30, 60_000);
       if (!chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot send messages in this channel');
       const b = await jbody(req), name = String(b.name ?? '').toLowerCase(), args = typeof b.args === 'string' ? b.args.slice(0, 1000) : '';
-      const cands = all<any>('SELECT c.bot_id, c.options FROM commands c JOIN members m ON m.user_id = c.bot_id AND m.community_id = ? WHERE c.name = ?', ch.community_id, name).filter((x) => !b.bot || one<any>('SELECT 1 FROM users WHERE id = ? AND username = ? COLLATE NOCASE', x.bot_id, String(b.bot)));
+      channelFor(ch.id,user.id);
+      if (!chanAccess(ch,user.id,'send')) throw new HttpError(403,'Cannot send');
+      const cands = all<any>(`SELECT c.bot_id,c.options FROM commands c JOIN users u ON u.id=c.bot_id WHERE c.name=? AND u.suspended=0 AND u.deleted_at IS NULL AND
+        (EXISTS (SELECT 1 FROM members WHERE user_id=c.bot_id AND community_id=?) OR EXISTS (SELECT 1 FROM command_grants WHERE bot_id=c.bot_id AND channel_id=?))`,name,ch.community_id,ch.id).filter((x) => !b.bot || one<any>('SELECT 1 FROM users WHERE id = ? AND username = ? COLLATE NOCASE', x.bot_id, String(b.bot)));
       if (!cands.length) throw new HttpError(404, 'no bot here has that command');
       if (cands.length > 1) throw new HttpError(409, 'more than one bot has that command; say which with the bot field');
       const botId = cands[0].bot_id;
-      channelFor(ch.id,botId);
+      if (!one('SELECT 1 FROM command_grants WHERE channel_id=? AND bot_id=?',ch.id,botId)) channelFor(ch.id,botId);
       if (isE2eeCommunity(ch.community_id)) throw new HttpError(403,'commands disabled here');
       const options:Record<string,unknown> = Object.create(null);
       for (const field of JSON.parse(cands[0].options)) {
@@ -1738,17 +1776,30 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const used = one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n;
       if (used + buf.length > USER_QUOTA) throw new HttpError(413, 'upload quota reached');
       const id = randomUUID();
-      await writeFile(join(uploadDir, id), buf);
       const name = encrypted ? 'encrypted' : (url.searchParams.get('name') ?? 'image').replace(/[^\w. -]+/g, '_').slice(0, 80) || 'image';
-      run('INSERT INTO attachments (id, uploader_id, channel_id, name, mime, size, created_at) VALUES (?,?,?,?,?,?,?)', id, user.id, ch.id, name, mime, buf.length, now());
+      const commit = () => tx(() => {
+        if (authUser(auth)?.id !== user.id) throw new HttpError(401,'Session expired');
+        channelFor(ch.id,user.id);
+        if (one('SELECT COALESCE(SUM(size),0) AS n FROM attachments WHERE uploader_id=?',user.id).n+buf.length > USER_QUOTA)
+          throw new HttpError(413,'upload quota reached');
+        run('INSERT INTO attachments (id,uploader_id,channel_id,name,mime,size,created_at,backend) VALUES (?,?,?,?,?,?,?,?)',
+          id,user.id,ch.id,name,mime,buf.length,now(),blobs?'postgres':'disk');
+        if (blobs) run('DELETE FROM attachment_cleanup WHERE id=?',id);
+      });
+      if (blobs) await blobs.put(id,buf,commit);
+      else {
+        await writeFile(join(uploadDir,id),buf);
+        try { commit(); } catch (e) { rmFile(id); throw e; }
+      }
       return [201, { id, name, mime, size: buf.length }];
     }
     if (method === 'GET' && m(`/files/${ID}`)) {
       const a = one<any>('SELECT * FROM attachments WHERE id = ?', r![1]);
       if (!a) throw new HttpError(404, 'not found');
       channelFor(a.channel_id, user.id); // membership checked on every download
-      const body = await readFile(join(uploadDir, a.id)).catch(() => null);
-      if (!body) throw new HttpError(404, 'not found');
+      const body = a.backend === 'postgres' ? await blobs?.get(a.id) : await readFile(join(uploadDir, a.id)).catch(() => null);
+      channelFor(a.channel_id,user.id);
+      if (authUser(auth)?.id !== user.id || !one('SELECT 1 FROM attachments WHERE id=?',a.id) || !body) throw new HttpError(404, 'not found');
       return { raw: true, status: 200, headers: { 'content-type': a.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'content-disposition': 'inline', 'x-content-type-options': 'nosniff' }, body };
     }
     if ((method === 'PATCH' || method === 'DELETE') && m(`/messages/${ID}`)) {
@@ -2121,7 +2172,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     close: () => new Promise<void>((done) => {
       media?.close(); clearInterval(hb); clearInterval(sweepTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
-      wss.close(() => server.close(() => { db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
+      wss.close(() => server.close(async () => { await blobs?.close(); db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),
   };
 }

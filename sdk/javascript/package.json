@@ -1,0 +1,10 @@
+{
+  "name": "converune-bot",
+  "version": "0.0.1",
+  "description": "Converune command and interaction helpers",
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": "./converune.mjs",
+  "files": ["converune.mjs"],
+  "repository": "github:willmakesrandomshit/converune"
+}

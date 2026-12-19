@@ -74,7 +74,7 @@ let toastTimer;
 function toast(t) { const n = $('#toast'); n.textContent = t; n.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => n.classList.remove('show'), 4000); }
 function download(name, text) {
   const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name });
-  document.body.append(a); a.click(); a.remove();
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href),30000);
 }
 
 // ---------- dialogs (native <dialog>: focus trap, Esc to close) ----------
@@ -224,7 +224,61 @@ $('#forgot').onclick = async () => {
 function idbStore(name) {
   const open = new Promise((res, rej) => { const r = indexedDB.open(name, 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); res(r.result); }; r.onerror = () => rej(r.error); });
   const tx = async (mode, fn) => { const db = await open; return new Promise((res, rej) => { const t = db.transaction('kv', mode); const out = fn(t.objectStore('kv')); t.oncomplete = () => res(out.result); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); };
-  return { clear: () => tx('readwrite',st => st.clear()), get: (k) => tx('readonly', (st) => st.get(k)), set: (k, v) => tx('readwrite', (st) => st.put(v, k)), del: (k) => tx('readwrite', (st) => st.delete(k)) };
+  return {
+    history: () => tx('readonly',st => {
+      const out = {result:[]};
+      const cursor = st.openCursor(IDBKeyRange.bound('pt:', 'pt:~'));
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return;
+        const clean = S.e2eeLib.sanitizePayload(row.value);
+        if (clean) out.result.push([row.key,clean]);
+        row.continue();
+      };
+      return out;
+    }),
+    restore: entries => tx('readwrite',st => {
+      const out = {result:0};
+      for (const [key,value] of entries) {
+        const existing = st.get(key);
+        existing.onsuccess = () => {
+          if (!existing.result || existing.result.t === 'lost') { st.put(value,key); out.result++; }
+        };
+      }
+      return out;
+    }),
+    clear: () => tx('readwrite',st => st.clear()), get: (k) => tx('readonly', (st) => st.get(k)), set: (k, v) => tx('readwrite', (st) => st.put(v, k)), del: (k) => tx('readwrite', (st) => st.delete(k)) };
+}
+async function historyBackup(restore) {
+  closeDlg();
+  const scope = location.origin+BASE+'/'+S.me.id;
+  const file = el('input',{type:'file',accept:'.cvhistory','aria-label':'Encrypted history file'});
+  const warning = 'Includes cached messages (even previously deleted text) and attachment keys. Media files, account access and live sending keys are excluded. Link this device to the conversation separately.';
+  const answer = await ask(restore?'Restore history':'Back up history',
+    restore?[{name:'key',type:'password',label:'Backup key',max:60}]:[],
+    {needsOk:true,ok:restore?'Restore':'Create backup',content:el('div',{},el('p',{textContent:restore?'Only restore your own trusted file on the same account and server. Existing readable messages will be kept.':warning}),restore?file:null)});
+  if (!answer) return;
+  try {
+    const {sealHistory,openHistory} = await import('./history-backup.js');
+    if (restore) {
+      if (!file.files.length) return toast('Choose your backup file');
+      const entries = await openHistory(scope,file.files[0],answer.key,S.e2eeLib.sanitizePayload);
+      const count = await S.e2ee.store.restore(entries);
+      await localIndex?.clear();
+      await rebuild();
+      toast('Restored '+count+' cached entries');
+    } else {
+      const entries = await S.e2ee.store.history();
+      if (!entries.length) return toast('No cached encrypted messages yet');
+      const result = await sealHistory(scope,entries);
+      const url = URL.createObjectURL(result.file);
+      const box = el('div',{},el('p',{textContent:'Save this key separately from your download. It cannot be recovered. Anyone with both can read your backup.'}),
+        el('code',{className:'blk',textContent:result.key}),el('a',{href:url,download:'converune.cvhistory',textContent:'Download encrypted history'}));
+      try { await ask('Save your backup key',[],{content:box}); }
+      finally { box.replaceChildren(); URL.revokeObjectURL(url); }
+    }
+  } catch (e) { toast(restore?'Cannot restore this file. Check the account, backup and key.':e.message); }
+  finally { file.value=''; $('#dlgBody input[name=key]')?.remove(); }
 }
 async function eraseLocalData() {
   closeDlg();
@@ -723,6 +777,7 @@ async function open(ch, title, dmId) {
     if (!ok) return;
     accepted.add(restricted.id);
   }
+  $('#present').textContent = 'Jump to present ↓';
   threadTools(ch); switchDraft(ch.id); timelineStart = null; historical = false; $('#present').hidden = true;
   if (S.cur && !ch.parentChannelId) remember('last', S.cur.id, ch.id);
   $('#msgs').replaceChildren();
@@ -752,9 +807,18 @@ async function open(ch, title, dmId) {
 }
 // Keep the most recent contiguous range. A manual scroll or an encrypted search
 // may temporarily extend it. Never evict the newer edits/reactions of an older page.
+function trimArchive() {
+  const source = S.chan.e2ee ? S.raw : S.msgs;
+  if (source.size <= 1200) return;
+  const oldest = [...source.values()].sort((a,b) => a.seq-b.seq);
+  for (const m of oldest.slice(1050)) { source.delete(m.id); S.msgs.delete(m.id); }
+  historical = true;
+  $('#present').textContent = S.chan.e2ee ? 'History snapshot · newer edits may be missing · Jump to present' : 'History snapshot · Jump to present';
+}
 function trimLiveHistory() {
   const source = S.chan?.e2ee ? S.raw : S.msgs;
-  if (source.size <= 1200 || historical || loadingOlder || timelineStart !== null || !atPresent()) return;
+  if (source.size <= 1200 || historical || loadingOlder) return;
+  if (timelineStart !== null || !atPresent()) return trimArchive();
   const rows = [...source.values()].sort((a,b) => b.seq-a.seq);
   for (const row of rows.slice(1050)) {
     source.delete(row.id);
@@ -933,11 +997,12 @@ async function loadOlder() {
   try {
     const { messages } = await api('GET', `/channels/${channel.id}/messages?before=${S.minSeq}&limit=50`);
     if (channel !== S.chan) return;
-    const count = S.msgs.size;
+    const anchor = timelineStart === null ? null : ordered()[timelineStart]?.id;
     messages.forEach(ingest); S.hasOlder = messages.length === 50;
+    trimArchive();
     if (channel.e2ee) await rebuild();
     if (channel !== S.chan) return;
-    if (timelineStart !== null) timelineStart += S.msgs.size - count;
+    if (anchor) timelineStart = Math.max(0,ordered().findIndex(m => m.id === anchor));
     render();
   } catch (e) { toast(e.message); S.hasOlder = false; }
   finally { loadingOlder = false; }
@@ -1037,7 +1102,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     }
     const sl = /^\/([a-z0-9_-]*)$/.exec(input.value);
     if (sl && S.mode === 'community') {
-      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, ...S.commands].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
+      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, ...S.commands.filter(c => !c.channelId || c.channelId === S.chan?.id)].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
       if (!items.length) return hide(); range = [0, input.value.length]; sel = 0; box.hidden = false; return draw();
     }
     const pos = input.selectionStart ?? input.value.length, m = /(?:^|\s):([A-Za-z0-9_]{2,})$/.exec(input.value.slice(0, pos));
@@ -1277,7 +1342,7 @@ function channelMenu(ch) {
 setIcon($('#inbox'),'mail','Inbox');
 async function importTranscript() {
   closeDlg();
-  const file = el('input',{type:'file',accept:'.json,application/json','aria-label':'Discord messages.json'});
+  const file = el('input',{type:'file',multiple:true,accept:'.json,application/json','aria-label':'Discord or Slack message transcripts'});
   const query = el('input',{type:'search',placeholder:'Filter imported text',maxLength:100,disabled:true,'aria-label':'Filter imported text'});
   const status = el('p',{role:'status'}), results = el('div',{}), more = btn('Show more',() => draw(limit+25));
   let rows = [], limit = 25;
@@ -1296,23 +1361,30 @@ async function importTranscript() {
   }
   query.oninput = () => draw();
   file.onchange = async () => {
-    const selected = file.files[0];
+    const selected = [...file.files];
     rows = []; query.value = ''; query.disabled = true; results.replaceChildren(); more.hidden = true;
-    if (!selected || selected.size > 8*1024*1024) { status.textContent = 'Choose a JSON transcript up to 8 MB.'; return; }
+    if (!selected.length || selected.length > 100 || selected.reduce((n,f) => n+f.size,0) > 8*1024*1024) {
+      status.textContent = 'Choose up to 100 JSON transcripts totaling 8 MB.'; return;
+    }
     try {
-      const data = JSON.parse(await selected.text());
-      if (!file.isConnected || selected !== file.files[0]) return;
-      if (!Array.isArray(data) || data.length > 50000) throw Error();
-      rows = data.map(entry => {
-        const text = entry.Contents ?? entry.contents, date = entry.Timestamp ?? entry.timestamp;
-        if (typeof text !== 'string' || typeof date !== 'string' || date.length > 100) throw Error();
-        return {text,date};
-      }).filter(row => row.text.trim());
-      query.disabled = false; draw();
-    } catch { if (selected === file.files[0]) status.textContent = 'Choose a messages.json transcript with up to 50,000 entries.'; }
+      const incoming = [];
+      for (const [i,f] of selected.entries()) {
+        const data = JSON.parse(await f.text());
+        if (!file.isConnected || selected[0] !== file.files[0]) return;
+        if (!Array.isArray(data) || data.length+incoming.length > 50000) throw Error();
+        for (const entry of data) {
+          const slack = entry.type === 'message' && typeof entry.ts === 'string';
+          const text = slack ? entry.text : entry.Contents ?? entry.contents;
+          const date = slack ? new Date(Number(entry.ts)*1000).toISOString() : entry.Timestamp ?? entry.timestamp;
+          if (typeof text !== 'string' || typeof date !== 'string' || date.length > 100) throw Error();
+          if (text.trim()) incoming.push({text,date:(selected.length>1?'File '+(i+1)+' · ':'')+date});
+        }
+      }
+      rows = incoming; query.disabled = false; draw();
+    } catch { if (selected[0] === file.files[0]) status.textContent = 'Choose a messages.json or Slack daily JSON transcript with up to 50,000 entries total.'; }
   };
   const box = el('div',{},
-    el('p',{textContent:'Choose one messages.json from your own unzipped Discord data package. Text stays in this dialog until you close it. Attachments are skipped. Nothing is posted.'}),
+    el('p',{textContent:'Choose messages.json files from your own Discord package or daily JSON files from an authorized Slack export. Text stays in this dialog until you close it. Attachments are skipped. Nothing is posted.'}),
     file,query,status,results,more);
   await ask('Import a transcript',[],{content:box});
   rows = []; file.value = ''; box.replaceChildren();
@@ -1491,10 +1563,11 @@ $('#composer').addEventListener('submit', async (ev) => {
     if (parts.length < 3 || parts.length > 11) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('Use /poll Question | option | option (2 to 10 options)'); }
     pollText = ['📊 ' + parts[0], ...parts.slice(1).map((o, i) => `${POLL_NUM[i]} ${o}`)].join('\n'); // the input strips newlines, so carry the poll text separately
   } else if (raw.startsWith('/') && S.mode === 'community' && S.chan && !isVoice(S.chan.kind)) {
-    const [name, ...rest] = raw.slice(1).split(/\s+/), cmd = S.commands.find((c) => c.name === name.toLowerCase());
+    const [name, ...rest] = raw.slice(1).split(/\s+/), cmd = S.commands.find((c) => c.name === name.toLowerCase() && (!c.channelId || c.channelId === S.chan.id));
     if (cmd) {
       ev.preventDefault(); ev.stopImmediatePropagation();
       const channel = S.chan, options = {};
+      if (cmd.channelId && !await ask('Send to '+cmd.bot+'?',[],{needsOk:true,ok:'Continue',content:el('p',{textContent:'This app receives the command, arguments, your username and account ID, and the community and channel IDs.'})})) return;
       if (cmd.options?.length) {
         const values = await ask('/'+cmd.name+' · '+cmd.bot,cmd.options.map(o => ({
           name:o.name,label:o.name,type:o.type === 'boolean' || o.choices?.length ? 'select' : o.type === 'integer' ? 'number' : 'text',
@@ -1788,6 +1861,22 @@ $('#manage').onclick = async () => {
           btn('Add sticker', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sticker name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}&sticker=1`, file); await loadEmoji(); toast('Sticker added'); } catch (e) { toast(e.message); } }; f.click(); }),
           ...sounds.map((x) => item(el('span', { textContent: '🔊 ' + x.name }), btn('Remove', async () => { try { await api('DELETE', `/sounds/${x.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
           btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
+      if (!c.e2ee && S.chan?.kind === 'text' && c.channels.some(ch => ch.id === S.chan.id)) {
+        const channel = S.chan, path = '/channels/'+channel.id+'/apps';
+        const {apps} = await api('GET',path);
+        box.append(section('Command apps in #'+channel.name),
+          el('p',{className:'fine',textContent:'Grant command access and private replies only. This does not grant membership or message history. Inviting a bot as a member separately gives it broader access.'}),
+          ...apps.map(app => item(app.username,btn('Revoke',async () => {
+            try { await api('DELETE',path,{username:app.username}); await loadCommands(); await fill(); }
+            catch(e) { toast(e.message); }
+          }))),
+          btn('Authorize command app',async () => {
+            closeDlg();
+            const v = await ask('Authorize commands in #'+channel.name,[{name:'username',label:'Bot username',max:32}],
+              {ok:'Authorize',content:el('p',{textContent:'When invoked the bot gets arguments, the calling username and ID, and channel and community IDs. It can respond privately once.'})});
+            if (v) try { await api('POST',path,v); await loadCommands(); toast('App authorized'); } catch(e) { toast(e.message); }
+          }));
+      }
       box.append(section('Join protection'),btn('Set join limits',async () => {
         try {
           const path = `/communities/${c.id}/join-policy`, policy = await api('GET',path);
@@ -1908,6 +1997,8 @@ $('#settings').onclick = async () => {
         S.cur && S.mode === 'community' ? btn('Nickname here', async () => { closeDlg(); const cur = roster.list.find((m) => m.id === S.me.id)?.nickname ?? ''; const v = await ask('Nickname in ' + S.cur.name, [{ name: 'nickname', label: 'Nickname (blank to clear)', value: cur, max: 32, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', `/communities/${S.cur.id}/nickname`, { nickname: v.nickname || null }); toast('Nickname saved'); } catch (x) { toast(x.message); } } }) : null),
       el('div', { className: 'row' }, btn('Upload avatar', () => pickImage('avatar')), btn('Upload banner', () => pickImage('banner')), btn('Remove images', async () => { try { await api('DELETE', '/me/image?kind=avatar'); await api('DELETE', '/me/image?kind=banner'); avatars.delete(S.me.username); drawMe(); toast('Images removed'); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Set status', async () => { closeDlg(); const v = await ask('Status', [{ name: 'status', label: 'What are you up to? (blank to clear)', value: user.status ?? '', max: 80, required: false }], { ok: 'Save' }); if (v) await api('PUT', '/me/status', v).catch((e) => toast(e.message)); }),
+        S.e2ee ? btn('Back up history',() => historyBackup(false)) : null,
+        S.e2ee ? btn('Restore history',() => historyBackup(true)) : null,
         S.e2ee ? btn('Encryption device ID',() => ask('Encryption device ID',[],{content:el('div',{},el('p',{textContent:'On a device already in your encrypted DM, open People and select Link my other device. Only use IDs from your own devices.'}),el('code',{className:'blk',textContent:S.e2ee.deviceId}))})) : null,
         S.config.passkeys ? btn('Passkeys',showPasskeys) : null,
         btn('Replace recovery code',() => manageKey('Replace recovery code')),
@@ -1991,7 +2082,7 @@ function connect() {
           while (current === S.chan && !historical) {
             const page = await api('GET', `/channels/${current.id}/messages?since=${cursor}`).catch(() => null);
             if (!page || current !== S.chan || historical) break;
-            page.messages.forEach(ingest); render();
+            page.messages.forEach(ingest); trimLiveHistory(); render();
             const next = page.messages.at(-1)?.rev;
             if (page.messages.length < 500 || !(next > cursor)) break;
             cursor = next;
@@ -2015,7 +2106,8 @@ function connect() {
       case 'avatar': refreshMembersSoon(true); break;
       case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else toast('Your friends list changed'); break;
       case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); if (S.chan) render(); } break; }
-      case 'layout': refreshMembersSoon(true); // fall through to refresh the channel list too
+      case 'layout': refreshMembersSoon(true); await refresh(); break;
+      case 'commands.changed': await loadCommands(); break;
       case 'dm.changed':
         toast('Encrypted chat membership changed. Compare safety codes in People.');
         await refresh();
@@ -2333,7 +2425,7 @@ function drawStage() { $('#stage').hidden = !S.voice; $('#stage .grid').hidden =
 $('#vcam').onclick = toggleCamera; $('#vscreen').onclick = toggleScreen;
 $('#vleave').onclick = () => leaveVoice();
 // Diagnostic hook used by the automated end-to-end test to prove real audio and video flow between browsers.
-window.__converune = { async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
+window.__converune = { historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {

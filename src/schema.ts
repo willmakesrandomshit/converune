@@ -110,6 +110,7 @@ const COLUMNS: [string, string, string][] = [
   ['users', 'display_name', 'TEXT'], ['users', 'pronouns', 'TEXT'], ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
+  ['attachments','backend',"TEXT NOT NULL DEFAULT 'disk'"],
   ['members','dm_join_epoch','INTEGER NOT NULL DEFAULT 1'], ['welcomes','dm_epoch','INTEGER NOT NULL DEFAULT 1'],
   ['communities', 'e2ee', 'INTEGER NOT NULL DEFAULT 0'], ['communities', 'mls_ready', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'ciphertext', 'BLOB'], ['communities', 'mls_epoch', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'epoch', 'INTEGER'], ['users', 'ephemeral', 'INTEGER NOT NULL DEFAULT 0'],
 ];
@@ -123,6 +124,11 @@ CREATE TABLE IF NOT EXISTS community_art (
   community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
   kind TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL,
   PRIMARY KEY (community_id,kind));
+CREATE TABLE IF NOT EXISTS command_grants (
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE,
+  bot_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  PRIMARY KEY(channel_id,bot_id)
+);
 CREATE TABLE IF NOT EXISTS channel_overrides (channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, role_id TEXT NOT NULL, view INTEGER NOT NULL DEFAULT 0, send INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (channel_id, role_id));
 CREATE TRIGGER IF NOT EXISTS clear_member_access_v2 AFTER DELETE ON members
 BEGIN
@@ -155,4 +161,7 @@ export function initDb(db: DatabaseSync) {
   for (const [t, c, def] of COLUMNS) {
     if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }
+  db.exec(`CREATE TABLE IF NOT EXISTS attachment_cleanup(id TEXT PRIMARY KEY);
+    CREATE TRIGGER IF NOT EXISTS queue_postgres_delete AFTER DELETE ON attachments WHEN OLD.backend='postgres'
+    BEGIN INSERT OR IGNORE INTO attachment_cleanup VALUES(OLD.id); END;`);
 }

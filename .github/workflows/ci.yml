@@ -45,3 +45,48 @@ jobs:
           xcodegen generate
           xcodebuild -quiet -project Converune.xcodeproj -scheme Converune -sdk iphonesimulator -configuration Debug CODE_SIGNING_ALLOWED=NO build
         working-directory: mobile/ios
+
+  postgres:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - run: npm ci --omit=optional
+      - name: Create disposable database with local peer authentication
+        run: |
+          sudo systemctl start postgresql
+          sudo -u postgres createuser "$USER"
+          sudo -u postgres createdb -O "$USER" converune_test
+      - run: node e2e/postgres.e2e.ts
+        env:
+          PGHOST: /var/run/postgresql
+          PGDATABASE: converune_test
+
+  sdk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Package and check imports
+        run: |
+          mkdir packages
+          cp LICENSE sdk/javascript/
+          cp LICENSE sdk/python/
+          npm pack ./sdk/javascript --pack-destination packages
+          python -m pip wheel --no-deps ./sdk/python -w packages
+          cd packages
+          npm install --ignore-scripts --no-audit --no-fund ./*.tgz
+          node --input-type=module -e "import {ConveruneBot} from 'converune-bot'; new ConveruneBot(() => {})"
+          python -m pip install --no-deps ./*.whl
+          python -c "from converune import ConveruneBot"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: converune-sdks
+          path: |
+            packages/*.tgz
+            packages/*.whl
+          if-no-files-found: error

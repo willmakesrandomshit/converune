@@ -321,3 +321,25 @@ test('bot field types, menu values, private reply ownership and single use',asyn
     botSocket.ws.close(); client.ws.close();
   } finally { await done(t); }
 });
+
+test('command grants allow a private response without giving a bot channel membership',async () => {
+  const t = await setup();
+  try {
+    const bot = (await call(t.base,'POST','/bots',t.outsider.token,{name:'clockwork'})).data;
+    await call(t.base,'POST','/bots/'+bot.id+'/commands',t.outsider.token,{name:'tick'});
+    const path = '/channels/'+t.ch, body = {username:'clockwork'};
+    assert.equal((await call(t.base,'POST',path+'/apps',t.member.token,body)).status,403);
+    assert.equal((await call(t.base,'POST',path+'/apps',t.owner.token,body)).status,200);
+    assert.equal((await call(t.base,'GET',path+'/messages',bot.token)).status,404);
+    const ws = listen(t.app.port,bot.token);
+    await ws.waitFor(e => e.type === 'ready');
+    const invoke = async () => (await call(t.base,'POST',path+'/commands',t.member.token,{name:'tick'})).data.id;
+    const reply = async (id:string) => (await call(t.base,'POST','/interactions/'+id+'/reply',bot.token,{content:'tock'})).status;
+    assert.equal(await reply(await invoke()),200);
+    const pending = await invoke();
+    assert.equal((await call(t.base,'DELETE',path+'/apps',t.owner.token,body)).status,200);
+    assert.equal(await reply(pending),404);
+    assert.equal((await call(t.base,'POST',path+'/commands',t.member.token,{name:'tick'})).status,404);
+    ws.ws.close();
+  } finally { await done(t); }
+});
