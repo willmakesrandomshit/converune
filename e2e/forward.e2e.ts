@@ -31,11 +31,6 @@ async function login(name:string) {
   }));
   if (turn) await page.addInitScript(() => {
     localStorage.setItem('cc_prefs',JSON.stringify({route:'relay'}));
-    const peers:RTCPeerConnection[] = [];
-    (window as any).connections = peers;
-    window.RTCPeerConnection = class extends RTCPeerConnection {
-      constructor(config?:RTCConfiguration) { super(config); peers.push(this); }
-    };
   });
   await page.goto(base+'/app');
   await page.fill('input[name=username]',name);
@@ -65,20 +60,11 @@ try {
   await receiving(b,'video');
   await a.waitForFunction(async () => (await (window as any).__converune.forwardedStats()).filter((s:any) => s.kind === 'outbound-camera' && s.frames > 0).length === 2);
   console.log('Two simulcast layers encoded and forwarded camera frames decoded');
-  if (turn) {
-    for (const page of [a,b]) {
-      const types = await page.evaluate(async () => {
-        const selected:string[] = [];
-        for (const pc of (window as any).connections) {
-          const stats = await pc.getStats();
-          for (const row of stats.values()) if (row.type === 'transport' && row.selectedCandidatePairId)
-            selected.push(stats.get(stats.get(row.selectedCandidatePairId).localCandidateId).candidateType);
-        }
-        return selected;
-      });
-      assert.ok(types.length && types.every(type => type === 'relay'));
-    }
-    console.log('TURN-only publisher and subscriber selected relay candidates');
+  for (const page of [a,b]) {
+    const types:string[] = await page.evaluate(() => (window as any).__converune.mediaRoutes());
+    console.log('Selected ICE candidate types',types);
+    assert.ok(types.length);
+    if (turn) assert.ok(types.every(type => type === 'relay'));
   }
   if (process.env.STAGE_LOAD) {
     // Independent WebRTC transports in one renderer to keep the test host's memory cost low.

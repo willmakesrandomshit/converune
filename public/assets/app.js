@@ -568,7 +568,7 @@ function drawNav() {
     }
     for (const c of group) {
     const { u, m } = commCounts(c);
-    const cb = el('button', { title: c.name, 'aria-label': c.name + (u ? `, ${u} unread` : ''), textContent: initials(c.name), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, u ? el('span', { className: 'badge', textContent: num(m || u) }) : null); cb.style.setProperty('--vc', voiceOf(c.name)); const image = artwork(c,'icon'); if (image) cb.prepend(image);
+    const cb = el('button', { title: c.name, 'aria-label': initials(c.name) + ' · ' + c.name + (u ? `, ${u} unread` : ''), textContent: initials(c.name), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, u ? el('span', { className: 'badge', textContent: num(m || u) }) : null); cb.style.setProperty('--vc', voiceOf(c.name)); const image = artwork(c,'icon'); if (image) cb.prepend(image);
     cb.draggable = true;
     cb.ondragstart = e => e.dataTransfer.setData('application/x-converune',c.id);
     cb.ondragover = e => { if (e.dataTransfer.types.includes('application/x-converune')) e.preventDefault(); };
@@ -698,10 +698,11 @@ function drawMembers() {
   const sorted = [...roster.list].sort((a, b) => (rank[a.role] ?? 3) - (rank[b.role] ?? 3) || a.username.localeCompare(b.username));
   const row = (m) => {
     const pres = S.presence.get(m.id)?.status ?? m.status;
-    const b = el('button', { className: 'member' + (on(m) ? ' online' : ''), 'data-uid': m.id, title: m.id === S.me.id ? 'You' : 'Message ' + m.username, 'aria-label': m.username + (on(m) ? ', online' : ', offline') + (m.role !== 'member' ? ', ' + m.role : ''), onclick: () => showProfile(m.username) },
+    const b = el('button', { className: 'member' + (on(m) ? ' online' : ''), 'data-uid': m.id, title: m.id === S.me.id ? 'You' : 'Message ' + m.username, onclick: () => showProfile(m.username) },
       el('span', { className: 'pav' }, avatar(m.username), el('i', { className: 'pdot ' + (m.id === S.me.id ? S.me.presence : S.presence.get(m.id)?.mode ?? m.mode ?? '') })),
       el('span', { className: 'mtext' }, el('b', {}, m.nickname || m.username, ...(m.nickname ? [el('span', { className: 'nick', textContent: m.username })] : []), ...badgeEls(m.badges)), pres ? el('small', { textContent: pres }) : null),
       m.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : m.role !== 'member' ? el('span', { className: 'rtag ' + m.role, textContent: m.role }) : null);
+    b.append(el('span',{className:'visuallyHidden',textContent:on(m)?' online':' offline'}));
     b.style.setProperty('--vc', voiceOf(m.username)); { const nb = b.querySelector('.mtext b'), c = roleColors.get(m.username); if (nb && c) nb.style.setProperty('color', c); } return b;
   };
   const online = sorted.filter(on), offline = sorted.filter((m) => !on(m));
@@ -2144,6 +2145,7 @@ function connect() {
     }
   };
   ws.onclose = (ev) => {
+    if (S.voice) { leaveVoice(true); toast('Call ended when the connection dropped. Rejoin after reconnecting.'); }
     $('#conn').className = '';
     if (ev.code === 4401) { signedOut(); return; } // session revoked, expired or suspended
     $('#conn').textContent = 'reconnecting…'; setTimeout(connect, Math.min(15000, 500 * 2 ** S.retry++));
@@ -2212,6 +2214,7 @@ async function joinVoice(ch) {
   await leaveVoice();
   let stream;
   try { stream = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
+  if (S.ws?.readyState !== WebSocket.OPEN) { stream.getTracks().forEach(t => t.stop()); return toast('Reconnect before joining a call'); }
   S.voice = { stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
   $('#voicebar').hidden = false; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : ' · peer to peer');
   $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
@@ -2425,7 +2428,7 @@ function drawStage() { $('#stage').hidden = !S.voice; $('#stage .grid').hidden =
 $('#vcam').onclick = toggleCamera; $('#vscreen').onclick = toggleScreen;
 $('#vleave').onclick = () => leaveVoice();
 // Diagnostic hook used by the automated end-to-end test to prove real audio and video flow between browsers.
-window.__converune = { historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
+window.__converune = { mediaRoutes:() => S.voice?.forwarder?.routes() ?? [], historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {
@@ -2439,9 +2442,17 @@ document.addEventListener('keydown', (e) => {
     const i = ids.indexOf(S.chan?.id), n = i + (e.key === 'ArrowDown' ? 1 : -1);
     if (n >= 0 && n < list.length) { e.preventDefault(); list[n](); }
   } else if (e.key === '/' && !typing && !$('#dlg').open) { e.preventDefault(); $('#text').focus(); }
-  else if (e.key === 'Escape') { $('#channels').classList.remove('open'); clearReply(); }
+  else if (e.key === 'Escape') {
+    if ($('#channels').classList.contains('open')) {
+      $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded','false'); $('#menu').focus();
+    } else clearReply();
+  }
 });
-document.addEventListener('visibilitychange', () => { if (!document.hidden && S.chan) markRead(); });
+window.addEventListener('pagehide', () => { if (S.voice) leaveVoice(); });
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && S.chan) markRead();
+  if (document.hidden && S.voice && prefs.ptt) { S.voice.pttDown = false; applyMic(); }
+});
 
 // ---------- chrome set-up ----------
 for (const [id, name, label] of [['#eventsbtn', 'cal', 'Events'], ['#callbtn', 'phone', 'Start a call'], ['#chanset', 'gear', 'Channel settings'], ['#pinsbtn', 'pin', 'Pinned messages'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);

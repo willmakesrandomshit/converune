@@ -21,3 +21,21 @@ For remote clients choose the local bind address and set `SFU_ANNOUNCED_ADDRESS`
 **Privacy** — The worker terminates WebRTC encryption. The operator can access forwarded audio, camera and screen streams, including calls in encrypted DMs. Notify members before enabling this. The client requests consent and labels forwarded calls. Mesh Stage permissions depend on client cooperation. Forwarded Stages enforce speaker permissions at the server. TURN and the SFU are separate settings.
 
 Run `npm run build:media` after changing the browser transport. Run `STAGE_LOAD=1 node e2e/forward.e2e.ts` with Chromium installed for a local fan-out check. This measures loopback delivery with synthetic sources, without real NATs or mobile devices.
+
+## Passkey sign-in
+
+Set `PASSKEY_ORIGIN` to the exact trusted public origin such as `https://chat.example.org`, without a path or trailing slash. Use a dedicated hostname even when serving under `BASE_PATH`. Local development can use `http://localhost:8080`. Leave the setting unset to disable enrollment and login. Options and verification must reach the same process within two minutes. Use modern browser support for the WebAuthn JSON APIs. Keep password login available. Recovery resets registered passkeys and other sessions.
+
+## Upload storage
+
+The default remains local files. To store **new attachment bytes** in PostgreSQL set `UPLOAD_BACKEND=postgres` and configure the standard node-postgres connection environment for a dedicated database and restricted role. Use a protected local socket or verified TLS. The application creates `converune_uploads` on startup. Existing files stay in the uploads directory. The primary SQLite database still holds attachment references, access control, chat and account state.
+
+Take consistent backups of SQLite, the uploads directory and PostgreSQL during a write pause. Restore them as one set. SQLite tracks pending PostgreSQL deletes, including incomplete writes. Startup, a 30-second timer and graceful shutdown drain batches of up to 500 records. Access ends when the metadata is removed. Monitor cleanup failures. Do not disable this backend while it holds live attachments.
+
+## Realtime gateways
+
+`GATEWAY_UPSTREAM=http://127.0.0.1:8080/ws PORT=8081 npm run gateway` starts a loopback WebSocket gateway. For a remote origin use HTTPS and include its exact base path and `/ws`. The public reverse proxy should terminate TLS and distribute only that WebSocket route among gateways. Send HTTP requests to the primary application. No credentials belong in the upstream URL. Gateway `/healthz` measures the gateway process only.
+
+Each client has one upstream connection. The primary checks authentication, revocation and membership and coordinates delivery. This is a single-writer deployment. Do not start multiple writers against the SQLite file. Protect the origin against direct public ingress. Only trust forwarding headers from a controlled loopback proxy that replaces client-supplied headers. Without trusted forwarding the primary counts connections against the gateway address, with a 30-socket limit per address.
+
+Forwarded cameras use two VP8 layers. If the media worker dies, participants disconnect and must rejoin after restart. Failed restarts back off to 30 seconds. There is no automatic switch to peer-to-peer calls.

@@ -53,7 +53,7 @@ pages['security'] = ("Privacy and security", "Exactly what Converune encrypts, w
 <h2>Known limits</h2>
 <ul><li><strong>Not audited.</strong> No independent security review of the MLS library or of Converune exists yet.</li>
 <li>New members read only messages sent after they join, and another member must be online to add them.</li>
-<li>No multi-device sync and no key backup. Lose your browser's stored keys and you lose old messages.</li>
+<li>Link another device from an existing encrypted DM. History backups include cached text and attachment keys. Keep the file and key separate. Active encryption sessions cannot be recovered from that file.</li>
 <li>Trust on first use: nothing proves a key belongs to a person unless you compare safety codes.</li>
 <li>A community that turns encryption off lets the server read its messages, and says so on screen.</li></ul>
 <h2>Accounts and abuse</h2>
@@ -107,7 +107,7 @@ pages['roadmap'] = ("Roadmap", "What Converune is building next, honestly ordere
 <h2>Next</h2><ul>
 <li>Test relay-only calls behind strict networks and server-forwarded Stages across real networks</li>
 <li>Review call encryption independently and verify desktop push-to-talk on real hardware</li>
-<li>Adding devices and members to existing encrypted conversations; encrypted key backup</li>
+<li>Device removal, independent review and recovery after loss of every device</li>
 <li>Accessibility audit with real assistive technology</li>
 <li>Head-to-head benchmarks against other chat servers, published with method and limits</li></ul>
 <h2>Later</h2><ul>

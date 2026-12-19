@@ -5,7 +5,7 @@
 <p>Short version: no ads, no tracking, no data sales, no analytics. We store what is needed to run a chat service, and you can export or delete it.</p>
 <h2>What is stored</h2>
 <ul>
-<li><b>Account:</b> username, a salted scrypt hash of your password (never the password), a hash of your recovery code, optional two-factor secret, optional status text, creation time.</li>
+<li><b>Account:</b> username, a salted scrypt hash of your password (never the password), a hash of your recovery code, optional two-factor secret, registered passkey IDs, public keys, counters and registration times, optional status text, creation time.</li>
 <li><b>Sessions:</b> a hash of each sign-in token, creation and expiry time, and the browser&rsquo;s User-Agent string (so you can recognise your devices). No IP addresses are written to the database.</li>
 <li><b>Content:</b> messages, reactions, replies, uploaded images, community and channel settings, membership, blocks, reports you file, and moderation audit entries.</li>
 </ul>
@@ -23,6 +23,7 @@
 <h2>Network data</h2>
 <p>Rate limits use your IP address in server memory only, for a short time; it is not stored. Default calls connect browsers directly and can reveal your IP address to other participants. A configured TURN relay can hide that address from peers. If the app prompts you to join a server-forwarded call, the forwarding operator can access your audio, camera and shared screen. By default your browser also contacts Cloudflare&rsquo;s public STUN server (stun.cloudflare.com) to discover how to connect; no audio goes through it.</p>
 <p>Optional search snapshots are encrypted and stored alongside their browser key on your device. Anyone controlling that browser may read them. You can clear the index in Settings. Imported transcript text stays in the open import dialog unless you copy it.</p>
+<p>When you back up encrypted history, the file contains cached text and media keys, possibly including previously deleted text. Keep the separate backup key safe. Anyone with both can read it. Linking another device changes the conversation safety code. An authorized command app receives the command and submitted fields, your username and ID and the community and channel IDs.</p>
 <h2>Your controls</h2>
 <ul><li><b>Export:</b> Settings &rarr; Download my data gives you a JSON file.</li>
 <li><b>Delete:</b> Settings &rarr; Delete account removes your sign-ins and memberships, wipes your messages and uploads, and renames you to a deleted placeholder. Communities you own that still have other members must be transferred first.</li>

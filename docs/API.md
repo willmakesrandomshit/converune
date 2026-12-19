@@ -91,3 +91,9 @@ bot.dispatch(event)
 ```
 
 Commands accept up to eight named `options` with `type` set to `string`, `integer` or `boolean`. A string option may include `choices`. For a button or select, register a `component` handler by custom ID and read the selected `value` from the event.
+
+## Channel command grants
+
+An administrator can `GET /channels/:id/apps` or `POST` and `DELETE` at that path with `{"username":"clockwork"}`. Only unencrypted community text channels support grants. A scoped command returned by the community command list includes `channelId`. The bot receives the caller's username and ID, community ID, channel ID, command, arguments and submitted options. The grant permits a single private response for 30 seconds and does not provide message history or channel posting. Revoking it cancels pending replies. Remove any independent membership separately.
+
+The GitHub Actions `sdk` job builds, installs and checks the JavaScript tarball and Python wheel. Download the `converune-sdks` artifact from a successful run. Use `npm install ./converune-bot-0.0.1.tgz` or `python -m pip install ./converune_bot-0.0.1-py3-none-any.whl` after extraction. The respective imports are `import {ConveruneBot} from 'converune-bot'` and `from converune import ConveruneBot`.

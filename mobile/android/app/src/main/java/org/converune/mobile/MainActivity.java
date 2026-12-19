@@ -88,8 +88,15 @@ public final class MainActivity extends Activity {
             }
             @Override public boolean onShowFileChooser(WebView v,ValueCallback<Uri[]> cb,FileChooserParams params) {
                 if (picker!=null || v.getUrl()==null || !trusted(Uri.parse(v.getUrl()))) return false;
+                String[] allowed = {"image/*","audio/*","video/*"};
+                for (String type: params.getAcceptTypes()) {
+                    if (type.contains("json") || type.contains("cvhistory") || type.equals("application/octet-stream")) {
+                        allowed = new String[]{"application/json","text/plain","application/octet-stream"};
+                        break;
+                    }
+                }
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
-                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"image/*","audio/*","video/*"})
+                    .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES,allowed)
                     .putExtra(Intent.EXTRA_ALLOW_MULTIPLE,params.getMode()==FileChooserParams.MODE_OPEN_MULTIPLE);
                 picker=cb;
                 try { startActivityForResult(pick,11); } catch (android.content.ActivityNotFoundException e) {picker=null;return false;}

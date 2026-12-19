@@ -332,3 +332,6 @@ textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--p
   #phoneNav button{flex:1;min-height:44px;padding:4px 0;font-size:.85rem}
 }
 .transcriptText{white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+
+.visuallyHidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(max-width:700px){#channels:not(.open){visibility:hidden}}
