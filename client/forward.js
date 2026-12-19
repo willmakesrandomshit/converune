@@ -76,18 +76,6 @@ export function forward(channelId, send, options, hooks) {
       else if (msg.action === 'removed') queue(() => remove(msg.producerId));
     },
     set,
-    async routes() {
-      const routes = [];
-      for (const transport of [up,down]) {
-        if (!transport || transport.connectionState !== 'connected') continue;
-        const stats = await transport.getStats();
-        for (const r of stats.values()) if (r.type === 'transport' && r.selectedCandidatePairId) {
-          const pair = stats.get(r.selectedCandidatePairId);
-          routes.push(stats.get(pair.localCandidateId)?.candidateType ?? 'unknown');
-        }
-      }
-      return routes;
-    },
     async stats() {
       const out = [];
       const camera = sending.get('camera');

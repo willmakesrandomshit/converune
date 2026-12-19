@@ -11,12 +11,14 @@ Hosted alpha: **https://wilbot.link/converune** (run by one person on one machin
 ## What works (verified, see [docs/LEDGER.md](docs/LEDGER.md))
 Accounts with optional TOTP 2FA and recovery codes · communities, text and voice channels with camera and screen sharing (peer to peer, small groups), invites, roles, kick/ban/timeouts, audit log · realtime messages with edit, delete, replies, reactions, Markdown, search, unread and mention badges, offline resync · image uploads · DMs and group chats, blocking · presence and status · **WebRTC calls** (mesh by default, optional server forwarding) · reports and platform admin · bots and webhooks · public discovery (opt-in) · community structure export/import · personal data export and account deletion · automatic backups · themes, density, font, high-contrast, reduced-motion.
 
-Threads support manual archiving, forums have tags, and events can repeat. Open channels have timed polls. Search encrypted history locally, with an optional device index. Under **Inbox → Import a transcript**, browse and copy your own messages from one [Discord data package](https://support.discord.com/hc/en-us/articles/360004957991-Your-Discord-Data-Package) JSON transcript. Closing the dialog clears the import. No files or history are posted.
+Threads support manual archiving, forums have tags, and events can repeat. Open channels have timed polls. Search encrypted history locally, with an optional device index. Under **Inbox → Import a transcript**, browse and copy text from your own [Discord data package](https://support.discord.com/hc/en-us/articles/360004957991-Your-Discord-Data-Package) or authorized [Slack export](https://slack.com/help/articles/220556107-How-to-read-Slack-data-exports). Select up to 100 transcript files totaling at most 8 MiB and 50,000 rows. Closing the dialog clears the import. No files or history are posted.
+
+Settings includes optional passkeys, recovery code replacement and encrypted backups of cached history. To link another device to a DM or add a friend to a group you created, open **People**. Review [history and device limitations](docs/adr/0003-e2ee.md) first.
 
 See [mobile builds](mobile/README.md), [bot helpers](docs/API.md) and the [remaining roadmap](ROADMAP.md). MLS remains unaudited. Bots and webhooks require open communities. **An operator who enables server forwarding can access call media.** See [deployment instructions](docs/DEPLOY.md).
 
 ## Run it yourself
-Node 24+, one process, one SQLite file, `ws` and optional `mediasoup`.
+Node 24+, one authoritative process and one SQLite file by default. Optional media forwarding, PostgreSQL uploads and stateless WebSocket gateways are documented in [deployment](docs/DEPLOY.md).
 ```
 git clone https://github.com/willmakesrandomshit/converune && cd converune
 npm ci

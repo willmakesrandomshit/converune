@@ -1,6 +1,14 @@
 # Engineering ledger
 
-## Current roadmap checks
+## Latest verification
+
+- `npm test` passed 55 local tests. Added coverage for DM commits across multiple devices, scoped app access and revocation, backup authentication, worker supervision and two gateway processes sharing one origin.
+- [GitHub Actions on 76f5e0e](https://github.com/willmakesrandomshit/converune/actions/runs/50441452765) tested PostgreSQL uploads, access checks, restart and durable deletion. It packaged and installed the JavaScript and Python SDKs. SQLite remains the primary database.
+- The local Chromium suites exercised a virtual WebAuthn authenticator, single-use recovery, encrypted history backup and restore, 1,321-row paging, JSON transcript import and two transmitted camera encodings. `STAGE_LOAD=1` exercised 25 Stage participants across four local browser processes with synthetic streams. The 23 extra viewers reported zero lost packets during startup. This is not a network capacity estimate.
+- `e2e/accessibility.e2e.ts` tests login, the chat view, keyboard switcher and a 390-pixel viewport with axe. `e2e/background.e2e.ts` injects a synthetic Chromium push with the app page closed and checks the service worker's notification request. The OS notification sink is simulated. No physical-device or native delivery claim.
+- `test/media-recovery.test.ts` uses an injected worker lifecycle to simulate failure, a failed restart and subsequent recovery. It does not kill a live production media process.
+
+## Earlier roadmap checks
 
 - [CI on e7609b7](https://github.com/willmakesrandomshit/converune/actions/runs/50439401198) passed server tests, type checking, dependency audit, Docker build, browser suites, Android debug and unsigned iOS simulator builds. Device behavior and production deployment remain unverified.
 - `e2e/forward.e2e.ts` verified forwarded audio, camera frames and speaker removal. The optional local Stage test exercised 2, 8 and 25 participants with synthetic streams. This was a local fan-out test.

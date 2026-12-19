@@ -7,7 +7,8 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Feature | Status | Notes |
 |---|---|---|
 | Register / log in / log out | Yes | Username + password (scrypt). No email required. |
-| Two-factor authentication (TOTP) + recovery code | Yes | |
+| Two-factor authentication (TOTP) + recovery code | Yes | Recovery code rotation and single-use recovery. |
+| Passkeys | Partial | Explicit server origin and browser support required. Registration and login tested with a virtual authenticator. |
 | Active sessions list + revoke | Yes | |
 | Change password, export data, delete account | Yes | |
 | Platform admin + badges (verified, OG) | Yes | Granted by operator CLI only. |
@@ -87,7 +88,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 ## Direct messages
 | Feature | Status | Notes |
 |---|---|---|
-| 1:1 DMs, group DMs (E2EE) | Yes | |
+| 1:1 DMs, group DMs (E2EE) | Yes | Link a device or add a friend to a group as creator. New participants only decrypt future traffic. |
 | Block users | Yes | |
 | Friends list / friend requests | Yes | Request, accept, decline, cancel, remove. Blocked users look like missing users. Friends are not required to message anyone. |
 | Message requests | Partial | Opt in under Settings → Privacy. New DMs and groups from non-friends can be accepted or hidden. This filters delivery and alerts, not membership. |
@@ -117,7 +118,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Mobile app | Partial | PWA, Android debug and iOS simulator shells. No physical phone tests or store releases. |
 | Push notifications when closed | Partial | Web Push with no content in the notification (VAPID, no payload), for offline members. Delivery to real devices not yet verified. |
 | Desktop app | Partial | Rust/Tauri shell builds and launches; unsigned, no installers. |
-| Accessibility audit | No | |
+| Accessibility audit | Partial | Automated axe scans of four Chromium views. Independent testing with assistive technology pending. |
 
 ## Developer platform
 | Feature | Status | Notes |
@@ -125,7 +126,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Bots with tokens | Yes | |
 | Incoming webhooks | Yes | |
 | Outgoing webhooks / gateway for bots | Partial | Bots use the same REST + WebSocket as users. |
-| Slash commands, OAuth2 apps, embeds | Partial | Typed commands, buttons, selects, private replies and SDK helpers available. No full OAuth2 app ecosystem. |
+| Slash commands, OAuth2 apps, embeds | Partial | Typed commands, buttons, selects, private replies, scoped app grants and packaged SDKs available. No full OAuth2 app ecosystem. |
 | Public API docs | Yes | |
 
 ## Security and privacy (where Converune differs on purpose)

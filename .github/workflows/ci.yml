@@ -24,12 +24,12 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npx playwright install --with-deps chromium
-      - run: npm run e2e
       - name: Verify relay-only media on an isolated runner
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y coturn
           TEST_RELAY=1 node e2e/forward.e2e.ts
+      - run: npm run e2e
 
   android:
     runs-on: ubuntu-latest

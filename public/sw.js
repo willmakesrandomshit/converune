@@ -8,7 +8,12 @@ self.addEventListener('push', (e) => {
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
   e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
-    const open = list.find((c) => 'focus' in c); if (open) return open.focus();
-    return self.clients.openWindow('app');
+    const app = new URL('app', self.registration.scope);
+    const open = list.find(c => {
+      const current = new URL(c.url);
+      return current.origin === app.origin && current.pathname === app.pathname && 'focus' in c;
+    });
+    if (open) return open.focus();
+    return self.clients.openWindow(app.href);
   }));
 });

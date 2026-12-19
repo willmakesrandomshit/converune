@@ -4,19 +4,19 @@ Honest and unordered by promise: this is a one-person alpha. See [docs/LEDGER.md
 
 ## Available in source
 
-- Opt-in server forwarding with server-enforced Stage publishing. Default mesh relies on cooperative clients.
-- Device-only encrypted search snapshots, windowed history and live history trimming.
-- Thread archiving, forum tags, timed polls in open channels, recurring events and in-app RSVP reminders.
-- Join limits and pauses, role ordering, typed bot interactions and JavaScript and Python SDK source.
-- Android and iOS web shells, mobile navigation and swipe replies. Local browsing of a single official Discord messages transcript.
+- Default mesh calls and opt-in server forwarding with enforced Stage publishing, two camera quality layers and worker restart. A disconnected call requires a deliberate rejoin.
+- Local encrypted search snapshots and windowed timelines. Backward paging trims loaded rows over 1,200 to 1,050 and labels historical snapshots that may omit later encrypted edits.
+- Thread archiving, forum tags, timed open-channel polls, recurring events, RSVP reminders, join limits and role ordering.
+- Optional passkeys, email-free recovery code replacement, linking another device to a DM, adding a friend to an existing group DM and [encrypted cache backups](docs/adr/0003-e2ee.md). Backups exclude live sending state.
+- Channel-scoped command apps and installable [SDK packages](docs/API.md) published as GitHub Actions artifacts.
+- Android and iOS web shells. Mobile shortcuts and swipe replies. Local browsing of authorized Discord and Slack JSON transcripts.
+- Optional PostgreSQL attachment storage and separate WebSocket gateways with one authoritative SQLite application process. See [deployment](docs/DEPLOY.md) and [federation research](docs/adr/0004-federation.md).
 
 ## Still open
 
-- Verify relay-only calls behind strict NATs with operator TURN. Test distributed load, simulcast and recovery from media worker failures. Obtain an independent media privacy review.
-- Bound history during continuous backward paging and profile long encrypted sessions on phones.
-- Improve email-free recovery, add passkeys, support additional devices and members in existing encrypted DMs and provide encrypted key backup. Obtain an independent MLS audit.
-- Test with assistive technology and physical phones. Verify background delivery, mobile call handling and signed releases.
-- Expand import coverage using only official, user-authorised exports. Publish SDK packages and add application authorization.
-- Optional PostgreSQL storage, coordinated multi-node delivery and federation research.
+- Verify strict NATs with operator TURN, cross-host load and worker failures on production hardware. Obtain independent media privacy and MLS reviews.
+- Test prolonged encrypted sessions, calls, notification delivery and assistive technology on physical phones. Verify signed distributions and background call integration.
+- Device revocation and recovery after every trusted device is lost. Review private-channel cryptographic isolation and multi-device community support.
+- Full relational PostgreSQL storage and independent application writers. Public package registries and general third-party OAuth authorization require separate rollout decisions. Federation remains research only.
 
 **Not planned:** ads, tracking, ID/face-scan age checks, selling data.

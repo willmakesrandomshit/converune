@@ -2,6 +2,7 @@ import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {chromium, type Page} from 'playwright';
+import {observer,type types} from 'mediasoup';
 import {createApp} from '../src/server.ts';
 import {reg,call,PW} from '../test/helpers.ts';
 
@@ -16,10 +17,20 @@ const turn = process.env.TEST_RELAY === '1' ? spawn('turnserver',[
 ],{stdio:'ignore'}) : null;
 process.once('exit',() => turn?.kill());
 const iceServers = turn ? [{urls:'turn:127.0.0.1:34871?transport=udp',username:'browser',credential}] : [];
+// Verify the remote UDP ports observed by the SFU. Chromium may return no
+// selected candidate pair from getStats() when running with relay-only ICE.
+const selected = new Map<string,number>();
+observer.on('newworker',worker => worker.observer.on('newrouter',router => {
+  router.observer.on('newtransport',t => {
+    if (t.type !== 'webrtc') return;
+    (t as types.WebRtcTransport).observer.on('iceselectedtuplechange',tuple => selected.set(t.id,tuple.remotePort ?? -1));
+  });
+}));
 const app = await createApp({rateLimit:false,iceServers,media:{stageCap:25,ip:'127.0.0.1'}});
 const base = `http://localhost:${app.port}`;
 const browser = await chromium.launch({args:['--use-fake-ui-for-media-stream','--use-fake-device-for-media-stream','--allow-loopback-in-peer-connection']});
 const errors:string[] = [];
+const loadBrowsers:(typeof browser)[] = [];
 async function login(name:string) {
   const page = await browser.newPage();
   page.setDefaultTimeout(15000);
@@ -60,22 +71,30 @@ try {
   await receiving(b,'video');
   await a.waitForFunction(async () => (await (window as any).__converune.forwardedStats()).filter((s:any) => s.kind === 'outbound-camera' && s.frames > 0).length === 2);
   console.log('Two simulcast layers encoded and forwarded camera frames decoded');
-  for (const page of [a,b]) {
-    const types:string[] = await page.evaluate(() => (window as any).__converune.mediaRoutes());
-    console.log('Selected ICE candidate types',types);
-    assert.ok(types.length);
-    if (turn) assert.ok(types.every(type => type === 'relay'));
+  assert.ok(selected.size >= 2,'SFU must observe both publisher and subscriber');
+  if (turn) {
+    assert.equal(turn.exitCode,null);
+    assert.ok([...selected.values()].every(port => port >= 31000 && port <= 31999),'SFU must see only the test TURN allocation range');
+    console.log('Verified TURN allocation ports for both sides of the call');
   }
   if (process.env.STAGE_LOAD) {
-    // Independent WebRTC transports in one renderer to keep the test host's memory cost low.
+    // Distribute the audience across independent browser and renderer processes.
+    const audience:Page[] = [];
+    for (let i=0;i<3;i++) {
+      const worker = await chromium.launch({args:['--allow-loopback-in-peer-connection']});
+      loadBrowsers.push(worker);
+      const client = await worker.newPage();
+      await client.goto(base+'/app');
+      audience.push(client);
+    }
     for (const size of [8,25]) {
-      const viewers = [];
+      const viewers:string[] = [];
       for (let i=size === 8 ? 2 : 8; i<size; i++) {
         const user = await reg(base,'audience'+i);
         assert.equal((await call(base,'POST','/invites/'+code+'/join',user.token)).status,200);
         viewers.push(user.token);
       }
-      const result = await b.evaluate(async ({viewers,channelId}) => {
+      const results = await Promise.all(audience.map((page,index) => page.evaluate(async ({viewers,channelId}) => {
         const url = '/assets/forward.js';
         const {forward} = await import(url);
         const clients = (window as any).viewers ??= [];
@@ -101,9 +120,9 @@ try {
             return {additionalViewers:stats.length,ms:Math.round(performance.now()-start),lost:stats.flat().reduce((n,r) => n+(r.loss??0),0)};
         }
         throw Error('Some viewers did not decode media');
-      },{viewers,channelId:stage.id});
-      console.log('Stage size',size,result);
-      assert.equal(result.additionalViewers,size-2);
+      },{viewers:viewers.filter((_,i) => i%audience.length === index),channelId:stage.id})));
+      console.log('Stage size',size,results);
+      assert.equal(results.reduce((n,r) => n+r.additionalViewers,0),size-2);
     }
   }
   await b.click('#vhand'); await a.click('#stagebar button:has-text("Invite to speak")');
@@ -113,4 +132,4 @@ try {
   await b.waitForSelector('#stagebar:has-text("audience")');
   assert.deepEqual(errors,[]);
   console.log('SFU OK: listener promoted, audio received, removed and consumer closed');
-} finally { turn?.kill(); await browser.close(); await app.close(); }
+} finally { turn?.kill(); await Promise.all(loadBrowsers.map(b => b.close())); await browser.close(); await app.close(); }
