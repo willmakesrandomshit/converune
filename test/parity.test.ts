@@ -257,3 +257,15 @@ test('member-only artwork, request screening, hiding and accepting a conversatio
     assert.equal((await call(t.base,'GET','/dms',t.member.token)).data.dms[0].e2ee,true);
   } finally { await t.app.close(); rmSync(t.dir, {recursive:true,force:true}); }
 });
+
+test('pages stamp local stylesheets and scripts with a content hash so stale browser caches cannot mix versions', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-')); const app = await createApp({ dbPath: join(dir, 't.db'), rateLimit: false, basePath: '/cv' });
+  try {
+    for (const page of ['/cv/', '/cv/app', '/cv/compare']) {
+      const html = await (await fetch(`http://localhost:${app.port}${page}`)).text();
+      const refs = [...html.matchAll(/(?:href|src)="(\/cv\/assets\/[^"]+\.(?:css|js)[^"]*)"/g)].map((m) => m[1]);
+      assert.ok(refs.length > 0, page);
+      for (const r of refs) { assert.match(r, /\?v=[0-9a-f]{10}$/, r); assert.equal((await fetch(`http://localhost:${app.port}${r}`)).status, 200, r); }
+    }
+  } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
+});

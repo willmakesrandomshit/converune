@@ -232,3 +232,67 @@ pre.term{border-left:0;border-radius:12px;padding:22px 24px;box-shadow:0 0 0 1px
   .vault form{flex-direction:column}
 }
 @media(max-width:700px){nav.top a:not(.brand):not(.btn){display:none}nav.top{flex-wrap:nowrap}.brand{font-size:1.3rem}.brand svg{width:28px;height:28px}.frame img{max-width:420px;margin:0 auto}.frame{padding-bottom:56px}}
+
+/* ---------- inner pages (body.inner): the homepage's dark band as a page header, then quiet content ---------- */
+.subhero{padding-bottom:64px}
+.voices-sub{position:absolute;right:0;top:92px;bottom:0;width:40%;height:calc(100% - 92px);z-index:1;pointer-events:none}
+.voices-node{position:absolute;z-index:1;right:calc(40% * .75 - 9px);top:calc(92px + (100% - 92px) / 2 - 9px);width:18px;height:18px;border-radius:50%;background:#7CF2FF;box-shadow:0 0 24px #7CF2FF88;opacity:0;animation:node .5s 1.3s ease-out forwards}
+.voices-sub path{fill:none;stroke-width:2.5;vector-effect:non-scaling-stroke;stroke-linecap:round;opacity:.75}
+.voices-sub{animation:fadein .8s ease-out both}@keyframes fadein{from{opacity:0}}
+@media(prefers-reduced-motion:reduce){.voices-sub{animation:none}.voices-node{animation:none;opacity:1}}
+.subhero-body{padding:7vh 0 0;max-width:780px;position:relative;z-index:2}
+.subhero-body h1{font-size:clamp(2.5rem,5.4vw,4.6rem);margin-bottom:20px}
+.subhero-body .lede{font-size:1.2rem;max-width:56ch;margin:0}
+.subhero-body .lede a{color:#EEF2FF}
+body.inner .page{padding-top:56px}
+body.inner .page>p:first-child{margin-top:0}
+.page h2{padding-top:44px;margin-top:44px;border-top:1px solid var(--line)}
+.page h2:first-child,.page .toc+h2{border-top:0;padding-top:0;margin-top:8px}
+.page a:not(.btn){color:var(--ink)}
+.page pre{border-left:0;border-radius:12px;box-shadow:0 0 0 1px var(--line);padding:20px 22px}
+.toc{gap:8px;margin:0 0 40px}
+.toc a{color:var(--ink);text-decoration:none;padding:.35rem .8rem;border-radius:999px;box-shadow:inset 0 0 0 1.5px var(--line);font-size:.9rem}
+.toc a:hover{box-shadow:inset 0 0 0 1.5px var(--blue)}
+/* status tables: calm text, colour only in the marker */
+table{font-size:.96rem}
+th{color:var(--mute)}
+tbody th,tr>th:first-child{color:var(--ink);font-weight:750;font-size:.95rem;width:18%}
+td.y,td.n,td.p{color:var(--ink);font-weight:450;padding-left:34px;position:relative}
+td.y:before,td.n:before,td.p:before{content:"";position:absolute;left:12px;top:1.15em;width:.62em;height:.62em;border-radius:50%}
+td.y:before{background:var(--ok)}td.p:before{background:var(--warn)}td.n:before{background:none;box-shadow:inset 0 0 0 2px var(--v3)}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:.88rem;color:var(--mute);margin:0 0 14px}
+/* changelog */
+.release{display:grid;grid-template-columns:9.5rem minmax(0,1fr);gap:4px 28px;padding:30px 0}
+.release time{grid-column:1;grid-row:1}
+.release h3{grid-column:2;grid-row:1;font-size:1.3rem;letter-spacing:-.025em;margin:0 0 6px}
+.release time{padding-top:.3em}
+.release p{grid-column:2;color:var(--mute);margin:0}
+.page .release:first-of-type{border-top:0;padding-top:0}
+/* current page in the nav */
+body[data-page=compare] nav a[href$="/compare"],body[data-page=docs] nav a[href$="/docs"],body[data-page=security] nav a[href$="/security"],body[data-page=roadmap] nav a[href$="/roadmap"],body[data-page=changelog] nav a[href$="/changelog"]{color:#EEF2FF!important;text-decoration:underline;text-decoration-color:#7CF2FF;text-decoration-thickness:2px;text-underline-offset:8px}
+/* homepage: keep the whole screenshot inside the dark band so light mode has no hard edge across it */
+.home section.showcase{background:#0A0F22}
+.home .frame img{box-shadow:0 0 0 1px #25305F,0 30px 60px -24px #000c}
+.home .frame figcaption{color:#9AA6D6}
+@media(max-width:860px){
+  .subhero-body{padding-top:3vh}
+  .release{grid-template-columns:1fr}.release time,.release h3,.release p{grid-column:1;grid-row:auto}
+  tbody th,tr>th:first-child{width:auto}
+  .voices-sub,.voices-node{display:none}
+}
+.dot.partial{background:var(--warn)}.dot.miss{box-shadow:inset 0 0 0 2px var(--v3)}.legend .dot{margin-right:.4em}.legend .dot:not(.partial):not(.miss){background:var(--ok)}
+/* compare table on phones: area name on its own line, the two products side by side with their names above */
+@media(max-width:700px){
+  .versus-table thead{display:none}
+  .versus-table,.versus-table tbody{display:block}
+  .versus-table tr{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;border-bottom:1px solid var(--line);padding:14px 0}
+  .versus-table th,.versus-table td{border:0;padding:0}
+  .versus-table tbody th{grid-column:1/-1;width:auto;margin-bottom:8px;font-size:1rem}
+  .versus-table td.y,.versus-table td.n,.versus-table td.p{padding-left:20px;font-size:.92rem;line-height:1.45}
+  .versus-table td:before{left:0;top:2.05em}
+  .versus-table td:after{content:"Converune";position:absolute;left:20px;top:0;font-size:.78rem;font-weight:750;color:var(--mute)}
+  .versus-table td+td:after{content:"Discord"}
+  .versus-table td{padding-top:1.4em!important}
+}
+/* tablets: keep the nav on one line; roadmap, changelog and GitHub stay in the footer */
+@media(max-width:980px){nav.top{flex-wrap:nowrap}nav.top a[href$="/roadmap"],nav.top a[href$="/changelog"],nav.top a[href*="github.com"]{display:none}}

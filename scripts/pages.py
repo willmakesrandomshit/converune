@@ -8,8 +8,15 @@ HEAD = """<!doctype html>
 <meta property="og:title" content="{title} · Converune"><meta property="og:description" content="{desc}"><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
 <link rel="stylesheet" href="%BASE%/assets/site.css">
-</head><body><a class="skip" href="#main">Skip to content</a>
-<div class="wrap">%NAV%<main id="main" class="page">
+</head><body class="inner" data-page="{name}"><a class="skip" href="#main">Skip to content</a>
+<header class="hero subhero">
+<svg class="voices-sub" viewBox="0 0 600 400" preserveAspectRatio="none" aria-hidden="true">
+<path d="M300 0 C 260 90, 200 160, 150 200" stroke="#FFB347"/><path d="M520 0 C 400 90, 260 170, 150 200" stroke="#6FA0FF"/>
+<path d="M600 110 C 440 150, 280 190, 150 200" stroke="#FF8F5E"/><path d="M600 300 C 440 250, 280 210, 150 200" stroke="#B58CFF"/>
+<path d="M440 400 C 340 300, 240 230, 150 200" stroke="#FF6B8B"/><path d="M220 400 C 200 310, 175 250, 150 200" stroke="#3DDC97"/>
+</svg><span class="voices-node" aria-hidden="true"></span>
+<div class="wrap">%NAV%<div class="subhero-body">{intro}</div></div></header>
+<div class="wrap"><main id="main" class="page">
 """
 TAIL = "</main></div>\n%FOOT%\n</body></html>\n"
 pages = {}
@@ -17,7 +24,8 @@ pages = {}
 pages['compare'] = ("Converune compared with Discord", "An honest comparison: what Converune does better, what Discord does better, and what is not built yet.", """
 <h1>Converune and Discord, side by side.</h1>
 <p>Discord is a mature product used by hundreds of millions of people. Converune is a one-person public alpha. This page says where each one is ahead. Discord details come from Discord's own announcements as of December 2026; check them before relying on them.</p>
-<div class="tablewrap"><table>
+<p class="legend"><span><span class="dot" aria-hidden="true"></span>Ahead or done</span><span><span class="dot partial" aria-hidden="true"></span>Partial</span><span><span class="dot hollow miss" aria-hidden="true"></span>Missing or behind</span></p>
+<div class="tablewrap"><table class="versus-table">
 <thead><tr><th>Area</th><th>Converune</th><th>Discord</th></tr></thead><tbody>
 <tr><th>Text messages</th><td class="y">End-to-end encrypted by default in communities, DMs and groups</td><td class="n">Not end-to-end encrypted. Discord has said it does not plan to change this for text.</td></tr>
 <tr><th>Voice calls</th><td class="p">Default mesh supports eight participants. Optional server forwarding provides transport encryption and lets the operator access call media.</td><td class="y">End-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
@@ -178,6 +186,11 @@ pages['brand'] = ("Brand and design system", "The Converune logo, colours, type 
 """)
 
 os.makedirs('public/site', exist_ok=True)
+import re
 for name, (title, desc, body) in pages.items():
-    open(f'public/site/{name}.html', 'w').write(HEAD.format(title=title, desc=desc) + body + TAIL)
+    # The page's first heading, and the paragraph right after it, move into the dark header band.
+    m = re.match(r'\s*(<h1>.*?</h1>)\s*(<p>.*?</p>)?', body, re.S)
+    intro = m.group(1) + (m.group(2).replace('<p>', '<p class="lede">', 1) if m.group(2) else '') if m else ''
+    rest = body[m.end():] if m else body
+    open(f'public/site/{name}.html', 'w').write(HEAD.replace('{intro}', intro).format(title=title, desc=desc, name=name) + rest + TAIL)
 print('wrote', ', '.join(pages))
