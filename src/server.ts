@@ -35,6 +35,27 @@ export interface App { server: Server; port: number; close(): Promise<void> }
 type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
 type Raw = { raw: true; status: number; headers: Record<string, string>; body: Buffer | string };
 
+// Starting layouts for a new community. Each section becomes a category (or uncategorised channels when it has none);
+// the first channel listed is the one the creator lands in.
+type ChannelKind = 'text' | 'voice' | 'announce' | 'stage' | 'forum';
+export const COMMUNITY_TEMPLATES: { id: string; name: string; description: string; sections: { category: string | null; channels: [string, ChannelKind][] }[] }[] = [
+  { id: 'friends', name: 'Friends', description: 'A small place to talk and hang out.', sections: [
+    { category: null, channels: [['general', 'text'], ['photos', 'text'], ['plans', 'text']] },
+    { category: 'Voice', channels: [['hangout', 'voice']] }] },
+  { id: 'gaming', name: 'Gaming', description: 'Squads, clips and voice rooms for playing together.', sections: [
+    { category: 'Info', channels: [['announcements', 'announce'], ['rules', 'text']] },
+    { category: 'Chat', channels: [['general', 'text'], ['clips-and-screenshots', 'text'], ['looking-for-group', 'text']] },
+    { category: 'Voice', channels: [['lobby', 'voice'], ['squad-1', 'voice'], ['squad-2', 'voice']] }] },
+  { id: 'study', name: 'Study group', description: 'Questions, resources and quiet rooms to work in.', sections: [
+    { category: 'Start here', channels: [['welcome', 'announce'], ['resources', 'text']] },
+    { category: 'Study', channels: [['general', 'text'], ['questions', 'forum'], ['homework-help', 'text']] },
+    { category: 'Rooms', channels: [['focus-room', 'voice'], ['group-study', 'voice']] }] },
+  { id: 'club', name: 'Club or creators', description: 'Announcements, a forum for ideas, events on a stage.', sections: [
+    { category: 'Start here', channels: [['announcements', 'announce'], ['introductions', 'text']] },
+    { category: 'Community', channels: [['general', 'text'], ['ideas', 'forum'], ['show-and-tell', 'text']] },
+    { category: 'Live', channels: [['events', 'stage'], ['lounge', 'voice']] }] },
+];
+
 export async function createApp(opts: AppOptions = {}): Promise<App> {
   const stageCap = opts.media ? Math.min(25,Math.max(VOICE_CAP,Math.floor(opts.media.stageCap || VOICE_CAP))) : VOICE_CAP;
   const db = new DatabaseSync(opts.dbPath ?? ':memory:');
@@ -1226,17 +1247,27 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
       return [200, { communities: cs.map((c) => ({ ...c, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)) })) }];
     }
+    if (method === 'GET' && path === '/community-templates') {
+      return [200, { templates: COMMUNITY_TEMPLATES }];
+    }
     if (method === 'POST' && path === '/communities') {
       lim(`mk:${user.id}`, 10, 3600_000);
       const b = await jbody(req);
       const name = str(b.name, 1, 64, 'name');
       const cid = randomUUID(), chid = randomUUID(), t = now();
       const enc = b.encrypted === false ? 0 : 1; // new communities are end-to-end encrypted unless the creator opts out
+      const tpl = typeof b.template === 'string' ? COMMUNITY_TEMPLATES.find((x) => x.id === b.template) : undefined;
+      if (b.template !== undefined && b.template !== null && b.template !== '' && !tpl) throw new HttpError(400, 'unknown template');
       tx(() => {
         run('INSERT INTO communities (id, name, owner_id, created_at, e2ee) VALUES (?,?,?,?,?)', cid, name, user.id, t, enc);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', cid, user.id, 'owner', t);
         if (enc) run('INSERT INTO mls_roster (community_id, user_id) VALUES (?,?)', cid, user.id);
-        run("INSERT INTO channels (id, community_id, name, created_at, kind) VALUES (?,?,?,?,'text')", chid, cid, 'general', t);
+        if (!tpl) run("INSERT INTO channels (id, community_id, name, created_at, kind) VALUES (?,?,?,?,'text')", chid, cid, 'general', t);
+        else tpl.sections.forEach((sec, si) => {
+          const cat = sec.category ? randomUUID() : null;
+          if (cat) run('INSERT INTO categories (id, community_id, name, position) VALUES (?,?,?,?)', cat, cid, sec.category, si);
+          sec.channels.forEach(([name, kind], ci) => run('INSERT INTO channels (id, community_id, name, created_at, kind, category_id, position) VALUES (?,?,?,?,?,?,?)', si === 0 && ci === 0 ? chid : randomUUID(), cid, name, t, kind, cat, si * 100 + ci));
+        });
       });
       return [201, { id: cid, name, role: 'owner', e2ee: !!enc, ready: false, channels: channelsOf(cid, user.id) }];
     }

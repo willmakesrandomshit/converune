@@ -144,6 +144,13 @@ try {
   await over('sign in'); await M.fill('input[name=username]', 'alice'); await M.fill('input[name=password]', PW); await M.click('button[value=login]'); await M.waitForSelector('#conn.on'); await over('app');
   await M.click('#menu'); await over('channel list'); console.log('mobile layout: no horizontal overflow at 390px (emulated)');
 
+  // ---- community templates: start from Gaming and get its categories and channels
+  await B.click('button[title="Create community"]');
+  await dialog(B, 'Create a community', { name: 'Squad', template: 'gaming', privacy: 'open' }, 'Create'); await B.waitForSelector('#cname:has-text("Squad")');
+  for (const ch of ['announcements', 'looking-for-group', 'lobby', 'squad-2']) await B.waitForSelector(`#clist :text("${ch}")`);
+  for (const cat of ['Info', 'Chat', 'Voice']) await B.waitForSelector(`#clist .fold:has-text("${cat}")`);
+  console.log('community template: Gaming layout created');
+
   assert.deepEqual(errors, [], 'no unexpected page errors: ' + errors.join(' | '));
   console.log('FEATURES E2E OK');
 } catch (e) { failed = true; console.error('FEATURES E2E FAILED:', e); }

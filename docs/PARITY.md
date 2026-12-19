@@ -36,7 +36,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Auto-moderation rules, raid protection | Partial | Blocked words, link blocking and mention-spam limits for members, in unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. Join rate limits and temporary pauses are available. |
 | Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. No role-picking questions or verification levels. |
 | Server boosts, premium tiers | No | Out of scope (no payments). |
-| Server templates | No | |
+| Server templates | Partial | Four built-in starting layouts (Friends, Gaming, Study group, Club or creators) with categories and text, voice, announcement, forum and stage channels. You cannot save your own community as a shareable template yet. |
 | Community export | Yes | |
 | Scheduled events | Yes | Admins schedule, members RSVP, optional channel. Fixed UTC intervals and in-app RSVP reminders. |
 | Vanity URLs | No | |
@@ -63,7 +63,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Reactions (unicode) | Yes | |
 | Reactions with custom emoji | Yes | Works in plain and encrypted channels. |
 | Markdown: bold, italic, strike, inline code | Yes | |
-| Code blocks, block quotes, headings, bullet lists, underline, spoilers | Yes | Rendered with DOM APIs, not innerHTML. No syntax highlighting. |
+| Code blocks, block quotes, headings, bullet lists, underline, spoilers | Yes | Rendered with DOM APIs, not innerHTML. Code blocks take a language tag, get approximate syntax highlighting from a small built-in tokenizer, and have a Copy button. |
 | Mentions (@user, @everyone) with unread badge | Yes | Detected on the client, so it also works for encrypted channels. |
 | Role mentions, channel links | Partial | Channel autocomplete and links for simple names. No role pings. |
 | Pins | Yes | |
