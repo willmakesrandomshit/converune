@@ -1288,8 +1288,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const name = str(b.name, 1, 64, 'name');
       const cid = randomUUID(), chid = randomUUID(), t = now();
       const enc = b.encrypted === false ? 0 : 1; // new communities are end-to-end encrypted unless the creator opts out
-      const tpl = typeof b.template === 'string' ? COMMUNITY_TEMPLATES.find((x) => x.id === b.template) : undefined;
-      if (b.template !== undefined && b.template !== null && b.template !== '' && !tpl) throw new HttpError(400, 'unknown template');
+      let tpl: { sections: { category: string | null; channels: [string, ChannelKind][] }[]; roles?: { name: string; color: string; perms: string; selfAssign: boolean }[] } | undefined =
+        typeof b.template === 'string' ? COMMUNITY_TEMPLATES.find((x) => x.id === b.template) : undefined;
+      if (typeof b.templateCode === 'string' && b.templateCode) { const saved = one<any>('SELECT data FROM saved_templates WHERE code = ?', b.templateCode); if (!saved) throw new HttpError(400, 'unknown template'); tpl = JSON.parse(saved.data); }
+      else if (b.template !== undefined && b.template !== null && b.template !== '' && !tpl) throw new HttpError(400, 'unknown template');
       tx(() => {
         run('INSERT INTO communities (id, name, owner_id, created_at, e2ee) VALUES (?,?,?,?,?)', cid, name, user.id, t, enc);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', cid, user.id, 'owner', t);
@@ -1300,8 +1302,36 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           if (cat) run('INSERT INTO categories (id, community_id, name, position) VALUES (?,?,?,?)', cat, cid, sec.category, si);
           sec.channels.forEach(([name, kind], ci) => run('INSERT INTO channels (id, community_id, name, created_at, kind, category_id, position) VALUES (?,?,?,?,?,?,?)', si === 0 && ci === 0 ? chid : randomUUID(), cid, name, t, kind, cat, si * 100 + ci));
         });
+        (tpl?.roles ?? []).forEach((ro, i) => run('INSERT INTO roles (id, community_id, name, color, perms, position, self_assign) VALUES (?,?,?,?,?,?,?)', randomUUID(), cid, ro.name, ro.color, ro.selfAssign ? '' : ro.perms, i, ro.selfAssign ? 1 : 0));
       });
       return [201, { id: cid, name, role: 'owner', e2ee: !!enc, ready: false, channels: channelsOf(cid, user.id) }];
+    }
+    if (method === 'GET' && m(`/templates/${ID}`)) {
+      lim(`tplget:${user.id}`, 60, 60_000);
+      const t = one<any>('SELECT name, data FROM saved_templates WHERE code = ?', r![1]);
+      if (!t) throw new HttpError(404, 'template not found');
+      return [200, { name: t.name, ...JSON.parse(t.data) }];
+    }
+    if ((method === 'GET' || method === 'POST' || method === 'DELETE') && m(`/communities/${ID}/template`)) {
+      // A saved template is a public snapshot of channel names, categories and roles (never messages, members or channel permissions).
+      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      if (method === 'GET') { const t = one<any>('SELECT code, created_at FROM saved_templates WHERE community_id = ?', r![1]); return [200, { code: t?.code ?? null, createdAt: t?.created_at ?? null }]; }
+      if (method === 'DELETE') { run('DELETE FROM saved_templates WHERE community_id = ?', r![1]); audit(r![1], user.id, 'template.delete', r![1]); return [200, { ok: true }]; }
+      lim(`tpl:${user.id}`, 20, 3600_000);
+      const kinds = new Set(['text', 'voice', 'announce', 'stage', 'forum']);
+      const chans = all<any>('SELECT name, kind, category_id FROM channels WHERE community_id = ? AND parent_channel_id IS NULL ORDER BY position, rowid', r![1]).filter((c) => kinds.has(c.kind));
+      const cats = all<any>('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', r![1]);
+      const sections = [{ category: null as string | null, channels: chans.filter((c) => !c.category_id || !cats.some((k) => k.id === c.category_id)).map((c) => [c.name, c.kind]) },
+        ...cats.map((k) => ({ category: k.name, channels: chans.filter((c) => c.category_id === k.id).map((c) => [c.name, c.kind]) }))].filter((x) => x.channels.length || x.category).slice(0, 30);
+      if (!sections.some((x) => x.channels.length)) throw new HttpError(400, 'nothing to save');
+      if (!sections[0].channels.length) { const firstWith = sections.findIndex((x) => x.channels.length); sections.unshift(...sections.splice(firstWith, 1)); }
+      const roles = all<any>('SELECT name, color, perms, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map((x) => ({ name: x.name, color: x.color, perms: x.perms, selfAssign: !!x.self_assign }));
+      const name = one<any>('SELECT name FROM communities WHERE id = ?', r![1])!.name;
+      const code = one<any>('SELECT code FROM saved_templates WHERE community_id = ?', r![1])?.code ?? randomBytes(9).toString('base64url');
+      run('INSERT INTO saved_templates (code, community_id, name, data, created_by, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT(community_id) DO UPDATE SET name = excluded.name, data = excluded.data, created_by = excluded.created_by, created_at = excluded.created_at',
+        code, r![1], name, JSON.stringify({ sections, roles }), user.id, now());
+      audit(r![1], user.id, 'template.save', r![1]);
+      return [200, { code, sections, roles }];
     }
     if (method === 'POST' && path === '/communities/import') {
       lim(`mk:${user.id}`, 10, 3600_000);

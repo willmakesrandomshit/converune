@@ -438,7 +438,7 @@ async function boot() {
   S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = true; $('#app').hidden = false;
-  try { await refresh(); if (location.hash.startsWith('#/chat/') || location.hash.startsWith('#/invite/')) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
+  try { await refresh(); if (/^#\/(chat|invite|template)\//.test(location.hash)) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
@@ -651,7 +651,7 @@ function drawNav() {
     nav.append(cb);
     }
   }
-  nav.append(el('button', { title: 'Create community', 'aria-label': 'Create community', textContent: '+', onclick: createCommunity }),
+  nav.append(el('button', { title: 'Create community', 'aria-label': 'Create community', textContent: '+', onclick: () => createCommunity() }),
     el('button', { title: 'Join with invite code', 'aria-label': 'Join with invite code', textContent: '→', onclick: joinCommunity }),
     el('button', { title: 'Discover communities', 'aria-label': 'Discover communities', textContent: '✦', onclick: discover }));
   for (const [label, name] of [['Direct messages', 'mail'], ['Create community', 'plus'], ['Join with invite code', 'login'], ['Discover communities', 'compass']]) {
@@ -827,7 +827,7 @@ function clearChat(t) {
       el('h2', { textContent: dm ? 'Start a private conversation' : `Welcome, ${S.me.username}` }),
       el('p', { textContent: dm ? 'Direct messages and group chats are end-to-end encrypted. The server only ever stores ciphertext.' : 'Converune is made of communities. Start one for your friends, or join one with an invite code. New communities are end-to-end encrypted by default.' }),
       el('div', { className: 'row' },
-        dm ? btn('New message', () => $('#newChannel').click(), 'btn') : btn('Create a community', createCommunity, 'btn'),
+        dm ? btn('New message', () => $('#newChannel').click(), 'btn') : btn('Create a community', () => createCommunity(), 'btn'),
         dm ? null : btn('Join with a code', joinCommunity, 'ghost'),
         dm ? null : btn('Browse public communities', discover, 'ghost')),
       el('p', { className: 'fine', textContent: 'Tip: press ? for keyboard shortcuts. Your recovery code is the only way back in if you lose your password.' })));
@@ -1414,6 +1414,12 @@ async function navigate(channelId, messageId) {
 async function followLink() {
   const [, ,channel, message] = location.hash.split('/');
   if (location.hash.startsWith('#/chat/')) return navigate(channel,message);
+  if (location.hash.startsWith('#/template/') && S.me) {
+    const code = decodeURIComponent(channel ?? ''); history.replaceState(null, '', location.pathname);
+    let t; try { t = await api('GET', `/templates/${encodeURIComponent(code)}`); } catch { toast('That template link does not work any more'); return; }
+    await createCommunity({ ...t, code });
+    return;
+  }
   if (location.hash.startsWith('#/invite/') && S.me) {
     const code = decodeURIComponent(channel ?? ''); history.replaceState(null, '', location.pathname);
     if (code && await ask('Join this community?', [], { needsOk: true, ok: 'Join', content: el('p', { textContent: 'You opened an invite link. Joining shows you its channels and lets its members see you in the member list.' }) })) await joinByCode(code);
@@ -1800,11 +1806,25 @@ $('#menu').onclick = () => { const o = $('#channels').classList.toggle('open'); 
 $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist button, .tools button')) { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); } });
 
 // ---------- community / DM actions ----------
-async function createCommunity() { const templates = (await api('GET', '/community-templates').catch(() => ({ templates: [] }))).templates; const v = await ask('Create a community', [{ name: 'name', label: 'Community name', max: 64 }, { name: 'template', label: 'Start from', type: 'select', options: [['', 'Blank: one #general channel'], ...templates.map((t) => [t.id, `${t.name}: ${t.description}`])] }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' }); if (!v) return; try { const c = await api('POST', '/communities', { name: v.name, encrypted: v.privacy !== 'open', ...(v.template ? { template: v.template } : {}) }); S.cur = null; S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
+async function createCommunity(saved = null) {
+  const templates = (await api('GET', '/community-templates').catch(() => ({ templates: [] }))).templates;
+  const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [['', 'Blank: one #general channel'], ...templates.map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
+  const v = await ask('Create a community', [{ name: 'name', label: 'Community name', max: 64, value: saved ? saved.name : '' }, { name: 'template', label: 'Start from', type: 'select', options: opts }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' });
+  if (!v) return;
+  let templateCode = saved?.code;
+  if (v.template === 'link') {
+    const l = await ask('Template link', [{ name: 'link', label: 'Paste the template link', max: 300 }], { ok: 'Use template' }); if (!l) return;
+    templateCode = l.link.trim().match(/#\/template\/([\w-]+)/)?.[1] ?? l.link.trim().replace(/^.*\//, '');
+  }
+  const body = { name: v.name, encrypted: v.privacy !== 'open', ...(templateCode ? { templateCode } : v.template && v.template !== 'link' ? { template: v.template } : {}) };
+  try { const c = await api('POST', '/communities', body); await goToCommunity(c.id); } catch (e) { toast(e.message === 'unknown template' ? 'That template link does not work any more' : e.message); }
+}
 const inviteLink = (code) => location.origin + BASE + '/app#/invite/' + encodeURIComponent(code);
 // Accepts a bare code, a vanity name or a full invite link.
 const inviteCode = (v) => { const t = String(v).trim(); const m = t.match(/#\/invite\/([\w-]+)/); return m ? decodeURIComponent(m[1]) : t.replace(/^.*\//, ''); };
-async function joinByCode(code) { try { const c = await api('POST', `/invites/${encodeURIComponent(code)}/join`); S.e2ee?.gone.delete(c.id); S.chan = null; await refresh(); pick(c.id); toast('Joined ' + c.name); } catch (e) { toast(e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message); } }
+// Refresh and land in one community. Setting S.cur first makes refresh() pick it, so no second pick races it.
+async function goToCommunity(id) { S.mode = 'community'; S.cur = { id }; S.chan = null; await refresh(); if (S.cur?.id !== id) pick(id); }
+async function joinByCode(code) { try { const c = await api('POST', `/invites/${encodeURIComponent(code)}/join`); S.e2ee?.gone.delete(c.id); await goToCommunity(c.id); toast('Joined ' + c.name); } catch (e) { toast(e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message); } }
 async function joinCommunity() { const v = await ask('Join a community', [{ name: 'code', label: 'Invite link or code', max: 300, placeholder: 'https://… or a code' }], { ok: 'Join' }); if (v) await joinByCode(inviteCode(v.code)); }
 async function copyText(text, done = 'Copied') { try { await navigator.clipboard.writeText(text); toast(done); } catch { toast('Copy failed: select the text instead'); } }
 async function discover() {
@@ -2056,6 +2076,10 @@ $('#manage').onclick = async () => {
         } catch(e) {toast(e.message);}
       }));
       box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite link', [], { content: el('div', {}, el('p', { textContent: 'Anyone with this link can join for the next 7 days. It is shown once, so copy it now.' }), el('code', { className: 'blk', textContent: inviteLink(code) }), el('div', { className: 'row' }, btn('Copy link', () => copyText(inviteLink(code), 'Invite link copied'), ''), btn('Copy code only', () => copyText(code)))) }); } }, ''),
+        section('Template'), el('p', { className: 'fine', textContent: 'Share this community\'s layout: channel names, categories and roles. Messages, members and channel permissions are never included. Anyone with the link can see the layout.' }),
+        (() => { const out = el('div'); const show = (code) => out.replaceChildren(...(code ? [el('code', { className: 'vlink', textContent: location.origin + BASE + '/app#/template/' + code }), el('div', { className: 'row' }, btn('Copy link', () => copyText(location.origin + BASE + '/app#/template/' + code, 'Template link copied'), ''), btn('Update from current layout', save), btn('Delete template', async () => { try { await api('DELETE', `/communities/${c.id}/template`); show(null); toast('Template deleted'); } catch (e) { toast(e.message); } }, 'danger'))] : [btn('Save as template', save, '')]));
+          async function save() { try { const d = await api('POST', `/communities/${c.id}/template`); show(d.code); toast('Template saved'); } catch (e) { toast(e.message); } }
+          api('GET', `/communities/${c.id}/template`).then((d) => show(d.code)).catch(() => out.replaceChildren()); return out; })(),
         c.role === 'owner' ? el('div', { className: 'vanity' }, el('p', { className: 'fine', textContent: 'Custom invite link: a permanent, public link that never expires. Anyone who has it can join, subject to your join settings and bans.' }),
           (() => { const inp = el('input', { 'aria-label': 'Custom invite name', maxLength: 32, placeholder: 'your-name', autocomplete: 'off' }); const shown = el('code', { className: 'vlink' });
             const show = (v) => { inp.value = v ?? ''; shown.textContent = v ? inviteLink(v) : 'No custom link set'; };

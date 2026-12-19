@@ -206,6 +206,15 @@ try {
   assert.equal((await copy.locator('.xpost').textContent())?.trim(), 'From Squad #announcements');
   console.log('announcement following: post copied with its source');
 
+  // ---- saved template: Squad's owner saves it; a template link opens Create community with that layout
+  await B.click('#manage'); await B.click('dialog[open] button:has-text("Save as template")');
+  const tlink = (await (await B.waitForSelector('dialog[open] code.vlink:has-text("#/template/")')).textContent())!.trim(); await B.keyboard.press('Escape');
+  await C.goto(tlink.replace(/^https?:\/\/[^/]+/, origin)); await C.waitForSelector('dialog[open] h2:has-text("Create a community")');
+  assert.equal(await C.inputValue('dialog[open] input[name=name]'), 'Squad');
+  await C.fill('dialog[open] input[name=name]', 'Squad Two'); await C.selectOption('dialog[open] select[name=privacy]', 'open'); await C.click('dialog[open] button:has-text("Create")');
+  await C.waitForSelector('#cname:has-text("Squad Two")'); await C.waitForSelector('#clist :text("looking-for-group")'); await C.waitForSelector('#clist .fold:has-text("Voice")');
+  console.log('saved template: link opens Create community with the saved layout');
+
   // ---- drafts survive a reload in the same tab
   await C.fill('#text', 'half-written thought'); await C.waitForTimeout(500); await C.reload(); await C.waitForSelector('#conn.on');
   await C.waitForFunction(() => (document.querySelector('#text') as HTMLTextAreaElement).value === 'half-written thought', null, { timeout: 5000 });

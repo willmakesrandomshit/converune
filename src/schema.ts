@@ -176,6 +176,7 @@ export function initDb(db: DatabaseSync) {
     if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }
   db.exec('CREATE TABLE IF NOT EXISTS channel_follows (source_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, target_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (source_id, target_id))');
+  db.exec('CREATE TABLE IF NOT EXISTS saved_templates (code TEXT PRIMARY KEY, community_id TEXT NOT NULL UNIQUE REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL, data TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS communities_vanity ON communities(vanity) WHERE vanity IS NOT NULL');
   db.exec(`CREATE TABLE IF NOT EXISTS attachment_cleanup(id TEXT PRIMARY KEY);
     CREATE TRIGGER IF NOT EXISTS queue_postgres_delete AFTER DELETE ON attachments WHEN OLD.backend='postgres'
