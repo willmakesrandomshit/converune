@@ -1,0 +1,48 @@
+// Platform admin console. Uses the signed-in session token from the app and the existing /admin and /reports APIs.
+// All server text is inserted with textContent, never as HTML.
+const BASE = document.querySelector('meta[name=base]').content;
+const $ = (s) => document.querySelector(s);
+const token = localStorage.getItem('cc_token');
+const say = (t) => { $('#msg').textContent = t; };
+
+async function api(method, path, body) {
+  const r = await fetch(BASE + '/api' + path, { method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || r.statusText);
+  return d;
+}
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids); return e; };
+const when = (t) => t ? new Date(t).toLocaleDateString() : '';
+
+async function loadStats() {
+  const s = await api('GET', '/admin/stats'); const dl = $('#stats'); dl.replaceChildren();
+  for (const [k, v] of [['Users', s.users], ['Communities', s.communities], ['Messages', s.messages], ['Online', s.online], ['Sockets', s.sockets]])
+    dl.append(el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: String(v) })));
+}
+async function loadReports() {
+  const { reports } = await api('GET', '/admin/reports'); const ul = $('#reports'); ul.replaceChildren();
+  $('#noreports').hidden = reports.length > 0;
+  for (const r of reports) {
+    const act = async (action) => { try { await api('POST', `/reports/${r.id}/resolve`, { action }); say(action === 'delete' ? 'Message deleted, report resolved.' : 'Report dismissed.'); loadReports(); } catch (e) { say(e.message); } };
+    ul.append(el('li', { className: 'report' },
+      el('div', { className: 'meta', textContent: `Reported ${when(r.created_at)}: ${r.reason}` }),
+      el('div', { className: 'snap', textContent: r.snapshot || '(no text)' }),
+      el('div', { className: 'row' }, el('button', { className: 'danger', textContent: 'Delete message', onclick: () => act('delete') }), el('button', { className: 'ghost', textContent: 'Dismiss', onclick: () => act('dismiss') }))));
+  }
+}
+async function loadUsers(q = '') {
+  const { users } = await api('GET', '/admin/users?q=' + encodeURIComponent(q)); const tb = $('#users tbody'); tb.replaceChildren();
+  for (const u of users) {
+    const btn = u.isAdmin ? el('span', { className: 'meta', textContent: 'admin' }) : el('button', { className: u.suspended ? 'ghost' : 'danger', textContent: u.suspended ? 'Unsuspend' : 'Suspend',
+      onclick: async () => {
+        if (!u.suspended && !confirm(`Suspend ${u.username}? They are signed out everywhere.`)) return;
+        try { await api('POST', `/admin/users/${encodeURIComponent(u.username)}/suspend`, { suspended: !u.suspended }); say(`${u.username} ${u.suspended ? 'unsuspended' : 'suspended'}.`); loadUsers(q); } catch (e) { say(e.message); } } });
+    tb.append(el('tr', {}, el('td', { textContent: u.username + (u.badges.length ? ' [' + u.badges.join(', ') + ']' : '') }), el('td', { textContent: when(u.createdAt) }), el('td', { textContent: u.suspended ? 'suspended' : 'active' }), el('td', {}, btn)));
+  }
+  if (!users.length) tb.append(el('tr', {}, el('td', { colSpan: 4, textContent: 'No matching users.' })));
+}
+$('#search').addEventListener('submit', (e) => { e.preventDefault(); loadUsers(new FormData(e.target).get('q') || ''); });
+(async () => {
+  try { await loadStats(); } catch { $('#denied').hidden = false; return; }
+  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers()]);
+})();

@@ -2173,6 +2173,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         users: one<any>('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL AND is_bot = 0')!.n,
         communities: one<any>("SELECT COUNT(*) AS n FROM communities WHERE kind = 'community'")!.n,
         messages: one<any>('SELECT COUNT(*) AS n FROM messages')!.n, online: online.size, sockets: sockets.size }];
+      if (method === 'GET' && path === '/admin/users') {
+        const q = (url.searchParams.get('q') ?? '').slice(0, 32);
+        return [200, { users: all("SELECT username, is_admin, suspended, badges, created_at FROM users WHERE is_bot = 0 AND deleted_at IS NULL AND username LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 50", `%${esc(q)}%`).map((u: any) => ({ username: u.username, isAdmin: !!u.is_admin, suspended: !!u.suspended, badges: badgeList(u.badges), createdAt: u.created_at })) }];
+      }
       if (method === 'POST' && m('/admin/users/([A-Za-z0-9_]{3,32})/suspend')) {
         const tu = one<any>('SELECT id, is_admin FROM users WHERE username = ?', r![1]);
         if (!tu || tu.is_admin) throw new HttpError(404, 'not found');
@@ -2204,6 +2208,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     let rel: string;
     if (p === '' || p === '/') rel = 'index.html';
     else if (p === '/app' || p === '/app/') rel = 'app.html';
+    else if (p === '/admin' || p === '/admin/') rel = 'admin.html';
     else if (/^\/legal\/[a-z-]+$/.test(p)) rel = `legal/${p.slice(7)}.html`;
     else if (/^\/[a-z-]+$/.test(p) && !p.startsWith('/_') && existsSync(join(publicDir, 'site', `${p.slice(1)}.html`))) rel = `site/${p.slice(1)}.html`;
     else if (p === '/sw.js') rel = 'sw.js';

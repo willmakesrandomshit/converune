@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="base" content="%BASE%">
+<meta name="robots" content="noindex">
+<title>Converune admin</title>
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg">
+<link rel="stylesheet" href="%BASE%/assets/admin.css">
+</head>
+<body>
+<header><h1>Converune admin</h1><a href="%BASE%/app">Back to the app</a></header>
+<main>
+  <p id="denied" hidden role="alert">This page is for platform admins. Sign in to the app with an admin account first.</p>
+  <div id="panel" hidden>
+    <section aria-labelledby="h-stats"><h2 id="h-stats">Overview</h2><dl id="stats"></dl></section>
+    <section aria-labelledby="h-reports"><h2 id="h-reports">Open reports</h2><p id="noreports" hidden>No open reports.</p><ul id="reports"></ul></section>
+    <section aria-labelledby="h-users"><h2 id="h-users">Users</h2>
+      <form id="search"><label>Search usernames <input name="q" maxlength="32" autocomplete="off"></label><button>Search</button></form>
+      <table id="users"><thead><tr><th>Username</th><th>Joined</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
+    </section>
+    <p id="msg" role="status"></p>
+  </div>
+</main>
+<script type="module" src="%BASE%/assets/admin.js"></script>
+</body>
+</html>
