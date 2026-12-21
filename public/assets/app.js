@@ -108,6 +108,7 @@ async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, nee
   });
 }
 const closeDlg = () => $('#dlg').close();
+const showSecret = (id, secret) => ask('App credentials', [], { content: el('div', {}, el('p', { textContent: 'The secret is shown once. Keep it on your server, never in a web page.' }), el('label', {}, 'Client ID', el('code', { className: 'blk', textContent: id })), el('label', {}, 'Client secret', el('code', { className: 'blk', textContent: secret }))) });
 const section = (title) => el('h3', { textContent: title });
 const item = (left, ...acts) => el('div', { className: 'item' }, left, el('span', { className: 'acts' }, ...acts));
 const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', textContent: text, className: cls, onclick });
@@ -188,6 +189,7 @@ function inline(s, parent) {
 }
 function md(text) {
   const frag = document.createDocumentFragment();
+  if (/^@forwarded\s/.test(text)) { text = text.replace(/^@forwarded\s+/, ''); frag.append(el('span', { className: 'fwdmark', textContent: '↪ Forwarded' })); }
   if (/^@silent\s/.test(text)) { text = text.replace(/^@silent\s+/, ''); frag.append(el('span', { className: 'silentmark', title: 'Sent without a notification', role: 'img', 'aria-label': 'Silent message', textContent: '🔕 ' })); }
   for (const part of text.split(/(```[\s\S]*?```)/g)) {
     if (part.length >= 6 && part.startsWith('```') && part.endsWith('```')) { { const pre = codeBlock(part.slice(3, -3), el); pre.append(el('button', { type: 'button', className: 'copyCode', textContent: 'Copy', 'aria-label': 'Copy code', onclick: async (e) => { e.stopPropagation(); const b = e.currentTarget; try { await navigator.clipboard.writeText(pre.querySelector('code').textContent); b.textContent = 'Copied'; } catch { b.textContent = 'Copy failed'; } setTimeout(() => { b.textContent = 'Copy'; }, 2000); } })); frag.append(pre); } continue; }
@@ -942,13 +944,12 @@ function pruneMedia() {
     }
   }
 }
+function mediaBlob(id, key, type) {
+  const fetched = api('GET', `/files/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing'))));
+  return key ? fetched.then(async (b) => new Blob([await S.e2eeLib.decryptFile(new Uint8Array(await b.arrayBuffer()), key)], { type: S.e2eeLib.MEDIA_TYPES.includes(type) ? type : 'application/octet-stream' })) : fetched;
+}
 function imageUrl(id, key, type) {
-  if (!imgCache.has(id)) {
-    const fetched = api('GET', `/files/${id}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing'))));
-    imgCache.set(id, (key
-      ? fetched.then(async (b) => new Blob([await S.e2eeLib.decryptFile(new Uint8Array(await b.arrayBuffer()), key)], { type: S.e2eeLib.MEDIA_TYPES.includes(type) ? type : 'application/octet-stream' }))
-      : fetched).then((b) => URL.createObjectURL(b)));
-  }
+  if (!imgCache.has(id)) imgCache.set(id, mediaBlob(id, key, type).then((b) => URL.createObjectURL(b)));
   return imgCache.get(id);
 }
 const fmtTime = (t) => new Date(t).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -977,6 +978,7 @@ function msgEl(m, cont) {
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
   col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  if (m.forward) col.append(el('div', { className: 'xpost fwd', textContent: `↪ Forwarded from ${m.forward.author} · ${new Date(m.forward.createdAt).toLocaleDateString()}` }));
   if (m.crosspost) col.prepend(el('div', { className: 'xpost', textContent: `From ${m.crosspost.community} #${m.crosspost.channel}` }));
   if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', textContent: `↳ ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }));
   const body = el('div', { className: 'body', dir:'auto' });
@@ -1176,6 +1178,22 @@ function emojiMatches(q, withStickers = false) {
   q = q.toLowerCase();
   return [...[...S.emoji.keys()].filter((n) => n.includes(q) && (withStickers || !S.stickerNames.has(n))).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.filter(([n, g]) => n.includes(q) || EMOJI_LONG.get(g)?.includes(q)).map(([n, g]) => ({ value: toned(g), label: ':' + n + ':', node: () => document.createTextNode(toned(g)) }))];
 }
+async function gifPicker() {
+  const channel = S.chan; if (!channel) return;
+  const search = el('input', { type: 'search', placeholder: 'Search GIFs', 'aria-label': 'Search GIFs', maxLength: 50, autocomplete: 'off' }), grid = el('div', { className: 'gifs' }), urls = []; let timer, turn = 0;
+  const blob = (id, size) => api('GET', `/gifs/${id}${size ? '?size=' + size : ''}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('That GIF could not be loaded'))));
+  const load = async () => {
+    const mine = ++turn;
+    try {
+      const { results } = await api('GET', '/gifs?q=' + encodeURIComponent(search.value.trim())); if (mine !== turn) return;
+      grid.replaceChildren(...(results.length ? results.map((g) => { const img = el('img', { alt: g.title }); blob(g.id, 'small').then((b) => { const u = URL.createObjectURL(b); urls.push(u); img.src = u; }, () => {});
+        return el('button', { type: 'button', title: g.title, 'aria-label': g.title, onclick: async () => { closeDlg(); try { const b = await blob(g.id); if (S.chan === channel) await stageFiles([new File([b], 'gif.gif', { type: 'image/gif' })]); } catch (e) { toast(e.message); } } }, img); }) : [el('p', { textContent: 'No GIFs found.' })]));
+    } catch (e) { grid.replaceChildren(el('p', { textContent: e.message })); }
+  };
+  search.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
+  await ask('GIFs', [], { content: el('div', {}, search, grid, el('p', { className: 'fine', textContent: 'Powered by GIPHY. Your search goes through this server; GIPHY does not see who you are.' })), onOpen: () => { search.focus(); load(); } });
+  urls.forEach((u) => URL.revokeObjectURL(u));
+}
 async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = false } = {}) {
   const search = el('input', { type: 'search', placeholder: 'Search emoji', 'aria-label': 'Search emoji', maxlength: 32, autocomplete: 'off' });
   const grid = el('div', { className: 'egrid' });
@@ -1183,7 +1201,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     grid.replaceChildren(...(items.length ? items.map((it) => el('button', { type: 'button', title: it.label, 'aria-label': it.label, onclick: () => { closeDlg(); onPick(it.value); } }, it.node())) : [el('p', { textContent: 'No emoji match that name.' })])); };
   const tone = el('div', { className: 'tones', role: 'group', 'aria-label': 'Skin tone' }, ...SKIN.map((t, i) => el('button', { type: 'button', textContent: '✋' + t, 'aria-label': ['Default', 'Light', 'Medium light', 'Medium', 'Medium dark', 'Dark'][i] + ' skin tone', 'aria-pressed': String((prefs.tone ?? '') === t), onclick: (e) => { prefs.tone = t; savePrefs(); for (const b of tone.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); draw(); } })));
   search.oninput = draw; draw();
-  await ask(title, [], { content: el('div', {}, search, tone, grid), onOpen: () => search.focus() });
+  await ask(title, [], { content: el('div', {}, stickers && S.config.gifs ? btn('GIFs', () => { closeDlg(); gifPicker(); }) : null, search, tone, grid), onOpen: () => search.focus() });
 }
 // :name autocomplete in the composer
 (() => {
@@ -1257,10 +1275,28 @@ setInterval(() => {
 },5000);
 const stickerOf = (text) => { const n = emojiName(String(text ?? '').trim()); return n && S.stickerNames.has(n) ? n : null; };
 function stickerEl(n) { const i = emojiImg(n, S.emoji.get(n)); i.className = 'sticker'; return i; }
+const startedHere = new Set(); // interactions begun in this tab; forms for other devices are ignored here
+const started = (r) => { if (r?.id) startedHere.add(r.id); };
+async function botForm(e) {
+  for (let i = 0; i < 20 && !startedHere.has(e.interactionId); i++) await sleep(100); // the form can overtake the reply to our own request
+  if (!startedHere.delete(e.interactionId)) return;
+  const v = await ask(e.title, [], { ok: 'Submit', needsOk: true, content: el('div', {}, el('p', { className: 'fine', textContent: `This form is from the bot ${e.bot}. Never enter a password.` }),
+    ...e.fields.map((f) => el('label', {}, f.label + (f.required ? '' : ' (optional)'), el(f.long ? 'textarea' : 'input', { name: 'f_' + f.id, required: f.required, maxLength: f.max, value: f.value, autocomplete: 'off', ...(f.long ? { rows: 4 } : {}) })))) });
+  if (!v) return;
+  try { started(await api('POST', `/forms/${e.id}`, { values: Object.fromEntries(e.fields.map((f) => [f.id, v['f_' + f.id] ?? ''])) })); toast('Sent to ' + e.bot); } catch (x) { toast(x.message); }
+}
+function suggestions(channel, cmd) { // live suggestions from the bot for options that ask for them
+  cmd.options.filter((o) => o.autocomplete).forEach((o, n) => {
+    const input = $('#dlgBody').querySelector(`[name="${CSS.escape(o.name)}"]`); if (!input) return;
+    const list = el('datalist', { id: 'sug' + n }); input.after(list); input.setAttribute('list', list.id); let timer, turn = 0;
+    const load = () => { clearTimeout(timer); timer = setTimeout(async () => { const mine = ++turn; try { const { choices } = await api('POST', `/channels/${channel.id}/autocomplete`, { name: cmd.name, bot: cmd.bot, option: o.name, value: input.value }); if (mine === turn) list.replaceChildren(...choices.map((c) => el('option', { value: c }))); } catch { /* suggestions are optional */ } }, 200); };
+    input.addEventListener('input', load); load();
+  });
+}
 function componentsEl(m) {
   return el('div',{className:'comps'},...m.components.map(c => {
     const invoke = async value => {
-      try { await api('POST',`/messages/${m.id}/components/${encodeURIComponent(c.id)}`,{value}); }
+      try { started(await api('POST',`/messages/${m.id}/components/${encodeURIComponent(c.id)}`,{value})); }
       catch(e) { toast(e.message); }
     };
     if (c.choices) return el('select',{'aria-label':c.label,onchange:e => {invoke(e.target.value);e.target.selectedIndex=0;}},
@@ -1269,11 +1305,20 @@ function componentsEl(m) {
   }));
 }
 const previews = new Map();
+const previewPics = new Map(); // fetched through our server, so the linked site never sees who is looking
+function previewPicture(url) {
+  if (!previewPics.has(url)) {
+    if (previewPics.size >= 60) { const [k, v] = previewPics.entries().next().value; previewPics.delete(k); v.then((u) => setTimeout(() => URL.revokeObjectURL(u), 60_000), () => {}); }
+    previewPics.set(url, api('GET', `/preview/image?url=${encodeURIComponent(url)}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('none')))).then((b) => URL.createObjectURL(b)));
+  }
+  return previewPics.get(url);
+}
 function previewEl(m, col) {
   const url = /https?:\/\/[^\s<]+/.exec(m.content ?? '')?.[0]?.replace(/[.,!?);:]+$/, ''); if (!url) return;
   const card = el('a', { className: 'lpcard', href: url, target: '_blank', rel: 'noopener noreferrer nofollow', hidden: true });
   if (!previews.has(url)) previews.set(url, api('GET', `/preview?url=${encodeURIComponent(url)}`).catch(() => null));
-  previews.get(url).then((p) => { if (!p || (!p.title && !p.description)) return; card.replaceChildren(el('b', { textContent: p.title ?? url }), p.description ? el('span', { textContent: p.description }) : null, el('small', { textContent: p.site ?? new URL(url).hostname })); card.hidden = false; });
+  previews.get(url).then((p) => { if (!p || (!p.title && !p.description)) return; card.replaceChildren(el('b', { textContent: p.title ?? url }), p.description ? el('span', { textContent: p.description }) : null, el('small', { textContent: p.site ?? new URL(url).hostname }));
+    if (p.image) previewPicture(url).then((src) => card.append(el('img', { src, alt: '', loading: 'lazy' })), () => {}); card.hidden = false; });
   col.append(card);
 }
 const threadBtn = (m) => el('button', { type: 'button', className: 'threadbtn', textContent: `💬 ${m.thread.count} ${m.thread.count === 1 ? 'reply' : 'replies'} in thread`, onclick: () => openThread(m.thread.id) });
@@ -1591,15 +1636,24 @@ async function messageActions(m) {
   await menu('Message', box);
 }
 async function forwardTo(t, m) {
-  if (S.chan?.e2ee && !t.encrypted && !await ask('Forward outside encryption?', [], {
-    needsOk:true, ok:'Continue', content:el('p',{textContent:'This destination is unencrypted. Its server can read the message if you send it.'})
-  })) return;
+  const leaving = S.chan?.e2ee && !t.encrypted;
+  const v = await ask('Forward to ' + t.label, [{ name: 'body', label: 'Add a comment (optional)', max: 1000, required: false }], { ok: 'Forward', content: el('div', {},
+    el('blockquote', { textContent: (m.content || '').slice(0, 300) || `${m.attachments.length} attachment(s)` }),
+    leaving ? el('p', { className: 'fine', textContent: 'This destination is unencrypted. Its server can read the message once you forward it.' }) : null) });
+  if (!v) return;
+  const from = S.chan, trusted = !from.e2ee && !t.encrypted && !m.poll; // the server can vouch for the source only when it can read both sides
   await t.go();
-  if (S.chan?.id !== t.id || $('#composer').hidden || $('#text').disabled) return;
-  if ($('#text').value && !await ask('Replace your draft?', [], {needsOk:true,ok:'Replace'})) return;
-  if (S.chan?.id !== t.id) return;
-  const text = ('> ' + m.content.split('\n').join('\n> ') + `\n↪ forwarded from ${m.author}`).slice(0, 4000);
-  $('#text').value = text; $('#text').focus(); toast('Forward ready: review it, then send');
+  const ch = S.chan; if (ch?.id !== t.id || $('#composer').hidden || $('#text').disabled) return toast('You cannot send messages there');
+  try {
+    const files = [];
+    for (const a of m.attachments) { const b = await mediaBlob(a.id, a.key, a.mime); files.push(await uploadTo(new File([b], a.name, { type: b.type || a.mime }), ch)); }
+    const make = (content, extra = {}) => ({ nonce: crypto.randomUUID(), content, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, chObj: ch, ...extra });
+    const text = m.content.replace(/^@(forwarded|silent)\s+/, '');
+    const out = [make(trusted ? m.content : ('@forwarded ' + text).slice(0, 4000), { forwardOf: trusted ? m.id : undefined, attachmentIds: files.map((f) => f.id), files: files.filter((f) => f.key) })];
+    if (v.body.trim()) out.push(make(v.body.trim()));
+    for (const p of out) S.pending.set(p.nonce, p); render();
+    for (const p of out) await trySend(p);
+  } catch (e) { toast(e.message); }
 }
 function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: m.content.slice(0, 80) }; $('#replytext').textContent = `Replying to ${m.author}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
 function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
@@ -1710,19 +1764,17 @@ $('#file').onchange = ev => { const files = [...ev.target.files]; ev.target.valu
 field.addEventListener('paste', e => { if (e.clipboardData.files.length) { e.preventDefault(); stageFiles([...e.clipboardData.files]); } });
 $('#chat').ondragover = e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); };
 $('#chat').ondrop = e => { if (e.dataTransfer.files.length) { e.preventDefault(); if (!$('#composer').hidden) stageFiles([...e.dataTransfer.files]); } };
+async function uploadTo(f, channel) { // encrypted here, before it leaves the browser, when the conversation is
+  if (f.size > (S.config.limits?.upload ?? 5e6)) throw new Error('File is too large (5 MB max)');
+  if (!channel.e2ee) return api('POST', `/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}`, f);
+  if (!S.e2eeLib.MEDIA_TYPES.includes(f.type)) throw new Error('Unsupported media format');
+  const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer()));
+  const a = await api('POST', `/channels/${channel.id}/attachments`, new Blob([blob]));
+  return { id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size };
+}
 async function stageFile(f, channel) {
-  if (f.size > (S.config.limits?.upload ?? 5e6)) return toast('File is too large (5 MB max)');
-  try {
-    if (channel.e2ee) {
-      if (!S.e2eeLib.MEDIA_TYPES.includes(f.type)) return toast('Unsupported media format');
-      const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer())); // encrypted here, before it leaves the browser
-      const a = await api('POST', `/channels/${channel.id}/attachments`, new Blob([blob]));
-      if (S.chan !== channel) return;
-      S.staged.push({ id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size });
-    } else { const a = await api('POST', `/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}`, f); if (S.chan === channel) S.staged.push(a); }
-    drawStaged();
-  } catch (e) { toast(e.message); }
-};
+  try { const a = await uploadTo(f, channel); if (S.chan === channel) { S.staged.push(a); drawStaged(); } } catch (e) { toast(e.message); }
+}
 let pollText = null;
 $('#composer').addEventListener('submit', async (ev) => {
   if (historical) { ev.preventDefault(); toast('Jump to present to send your draft'); return; }
@@ -1752,12 +1804,12 @@ $('#composer').addEventListener('submit', async (ev) => {
         const values = await ask('/'+cmd.name+' · '+cmd.bot,cmd.options.map(o => ({
           name:o.name,label:o.name,type:o.type === 'boolean' || o.choices?.length ? 'select' : o.type === 'integer' ? 'number' : 'text',
           required:o.required,max:400,options:[['','Choose…'],...(o.type === 'boolean' ? ['true','false'] : o.choices ?? []).map(x=>[x,x])],
-        })),{ok:'Run command'});
+        })),{ok:'Run command',onOpen:() => suggestions(channel,cmd)});
         if (!values || channel !== S.chan) return;
         for (const o of cmd.options) if (values[o.name]) options[o.name] = o.type === 'integer' ? Number(values[o.name]) : o.type === 'boolean' ? values[o.name] === 'true' : values[o.name];
       }
       try {
-        await api('POST',`/channels/${channel.id}/commands`,{name:cmd.name,args:rest.join(' '),bot:cmd.bot,options});
+        started(await api('POST',`/channels/${channel.id}/commands`,{name:cmd.name,args:rest.join(' '),bot:cmd.bot,options}));
         if (channel === S.chan && field.value.trim() === raw) {field.value='';sizeField();saveDrafts();}
         toast(`Sent /${cmd.name} to ${cmd.bot}`);
       } catch(e) {toast(e.message);}
@@ -1779,7 +1831,7 @@ async function trySend(p) {
   }
   for (let i = 0; i < 5; i++) {
     try { // safe to retry: the server dedupes by nonce
-      const m = await api('POST', `/channels/${p.chan}/messages`, { content: p.content, poll:p.poll, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
+      const m = await api('POST', `/channels/${p.chan}/messages`, { content: p.forwardOf ? undefined : p.content, forwardOf: p.forwardOf, poll:p.poll, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
       S.pending.delete(p.nonce); if (S.chan?.id === p.chan) ingest(m); render(); return;
     } catch (e) {
       if (e.status && e.status < 500 && e.status !== 429) { p.status = 'failed'; p.error = e.message; render(); return; }
@@ -2131,7 +2183,18 @@ $('#manage').onclick = async () => {
             const v = await ask('Who can post', [{ name: 'level', label: 'New people must wait. Admins, bots and anyone you gave a role are exempt.', type: 'select', options: [...levels].sort((a, b) => (b[0] === cur) - (a[0] === cur)) }], { ok: 'Save' }); if (!v) return;
             try { await api('PUT', `/communities/${c.id}/onboarding`, { welcome: ob.welcome, rules: ob.rules, required: ob.required, verification: Number(v.level) }); toast('Saved'); } catch (e) { toast(e.message); } }),
           section('Auto-moderation'), el('p', { className: 'fine', textContent: am.encrypted ? 'This community is end-to-end encrypted, so the server cannot read messages and auto-moderation cannot run. It works in unencrypted communities only.' : 'Blocks messages from members (not admins) before they are stored. Each block is recorded in the audit log without the message text.' }),
-          btn('Edit rules for blocking', async () => { closeDlg(); const v = await ask('Auto-moderation', [{ name: 'words', label: 'Blocked words, comma separated', value: (am.words ?? []).join(', '), max: 1000, required: false }, { name: 'links', label: 'Block links', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] }, { name: 'mentions', label: 'Max mentions per message (0 = no limit)', value: String(am.maxMentions ?? 0), max: 2 }], { ok: 'Save' }); if (!v) return; try { await api('PUT', `/communities/${c.id}/automod`, { words: v.words.split(',').map((x) => x.trim()).filter(Boolean), blockLinks: v.links === 'yes', maxMentions: Number(v.mentions) || 0 }); toast('Saved'); } catch (e) { toast(e.message); } }));
+          am.encrypted ? null : btn('Edit rules for blocking', async () => { closeDlg();
+            const yes = (on) => (on ? [['yes', 'Yes'], ['no', 'No']] : [['no', 'No'], ['yes', 'Yes']]), mins = [['0', 'Only block the message'], ['5', 'Also time out for 5 minutes'], ['60', 'Also time out for 1 hour'], ['1440', 'Also time out for 1 day']], cur = String(am.timeoutMinutes ?? 0);
+            const given = roles.filter((x) => !x.selfAssign);
+            const v = await ask('Auto-moderation', [
+              { name: 'words', label: 'Blocked words, comma separated. Use * as a wildcard: bad* or *bad*', value: (am.words ?? []).join(', '), max: 4000, required: false },
+              { name: 'links', label: 'Block links', type: 'select', options: yes(am.blockLinks) }, { name: 'invites', label: 'Block invite links', type: 'select', options: yes(am.blockInvites) },
+              { name: 'spam', label: 'Stop floods and repeated messages', type: 'select', options: yes(am.spam) },
+              { name: 'mentions', label: 'Max mentions per message (0 = no limit)', value: String(am.maxMentions ?? 0), max: 2 }, { name: 'caps', label: 'Max share of capital letters, in % (0 = no limit)', value: String(am.maxCaps ?? 0), max: 3 },
+              { name: 'timeout', label: 'When a rule is broken', type: 'select', options: [...mins].sort((a, b) => (b[0] === cur) - (a[0] === cur)) }],
+              { ok: 'Save', content: given.length ? el('fieldset', {}, el('legend', { textContent: 'Roles these rules skip' }), ...given.map((x) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'ex_' + x.id, checked: !!am.exemptRoles?.includes(x.id) }), ' ' + x.name))) : undefined });
+            if (!v) return;
+            try { await api('PUT', `/communities/${c.id}/automod`, { words: v.words.split(',').map((x) => x.trim()).filter(Boolean), blockLinks: v.links === 'yes', blockInvites: v.invites === 'yes', spam: v.spam === 'yes', maxMentions: Number(v.mentions) || 0, maxCaps: Number(v.caps) || 0, timeoutMinutes: Number(v.timeout), exemptRoles: given.filter((x) => v['ex_' + x.id] === 'on').map((x) => x.id) }); toast('Saved'); } catch (e) { toast(e.message); } }));
         const { sounds } = await api('GET', `/communities/${c.id}/sounds`).catch(() => ({ sounds: [] }));
         box.append(section(`Stickers and sounds`), el('p', { className: 'fine', textContent: 'Stickers are large emoji (PNG, GIF or WebP up to 512 KB, max 30). Sounds are short clips (MP3, OGG, WAV or WebM up to 200 KB, max 20) that play for everyone in your voice channel. Both are stored on the server, not end-to-end encrypted.' }),
           btn('Add sticker', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sticker name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}&sticker=1`, file); await loadEmoji(); toast('Sticker added'); } catch (e) { toast(e.message); } }; f.click(); }),
@@ -2244,7 +2307,7 @@ $('#settings').onclick = async () => {
   const sel = (name, opts, cur) => el('select', { onchange: (e) => { prefs[name] = e.target.value; savePrefs(); } }, ...opts.map(([v, t]) => el('option', { value: v, textContent: t, selected: v === cur })));
   const lab = (t, input) => el('label', {}, t, input);
   async function fill() {
-    const [{ sessions }, { blocks }, { bots }, { user }] = await Promise.all([api('GET', '/sessions'), api('GET', '/blocks'), api('GET', '/bots'), api('GET', '/me')]);
+    const [{ sessions }, { blocks }, { bots }, { user }, { apps, connected }] = await Promise.all([api('GET', '/sessions'), api('GET', '/blocks'), api('GET', '/bots'), api('GET', '/me'), api('GET', '/oauth/apps')]);
     S.me = user;
     const quiet = (k) => el('input', { type: 'time', value: prefs[k], onchange: (e) => { prefs[k] = e.target.value; savePrefs(); } });
     const allChans = [...S.communities.flatMap((c) => c.channels.filter((x) => x.kind === 'text').map((x) => [x.id, `${c.name} › #${x.name}`])), ...S.dms.map((d) => [d.channelId, '✉ ' + dmName(d)])];
@@ -2297,6 +2360,8 @@ $('#settings').onclick = async () => {
       section('Blocked users'),
       ...(blocks.length ? blocks.map((b) => item(el('span', { textContent: b.username }), btn('Unblock', async () => { await api('DELETE', '/blocks/' + b.id); fill(); }))) : [el('p', { className: 'fine', textContent: 'No one blocked.' })]),
       btn('Block a user…', async () => { closeDlg(); const v = await ask('Block a user', [{ name: 'u', label: 'Username', max: 32 }], { ok: 'Block' }); if (v) { try { const u = await api('GET', '/users/' + encodeURIComponent(v.u)); await api('POST', '/blocks/' + u.id); toast('Blocked ' + u.username); } catch (er) { toast(er.message); } } }),
+      section('Connected apps'),
+      ...(connected.length ? connected.map((a) => item(el('span', { textContent: `${a.name} · since ${new Date(a.createdAt).toLocaleDateString()}` }), btn('Disconnect', async () => { try { await api('DELETE', `/oauth/apps/${a.id}/connection`); toast('Disconnected'); } catch (e) { toast(e.message); } fill(); }, 'danger'))) : [el('p', { className: 'fine', textContent: 'Apps you log in to with Converune appear here.' })]),
       section('Developers'),
       el('p', { className: 'fine', textContent: 'Bot accounts use the same REST API and WebSocket as people. See docs/API.md in the repository.' }),
       ...bots.map((b) => item(el('span', { textContent: b.username }), btn('Commands',async () => {
@@ -2314,6 +2379,10 @@ $('#settings').onclick = async () => {
         } catch(e) {toast(e.message);}
       }),btn('New token', async () => { const t = await api('POST', `/bots/${b.id}/token`); closeDlg(); await ask('Bot token', [], { content: el('div', {}, el('p', { textContent: 'Shown once. The old token stopped working.' }), el('code', { className: 'blk', textContent: t.token })) }); }), btn('Delete', async () => { await api('DELETE', '/bots/' + b.id); fill(); }, 'danger'))),
       btn('Create bot account', async () => { closeDlg(); const v = await ask('New bot', [{ name: 'name', label: 'Bot username', max: 32 }], { ok: 'Create' }); if (!v) return; try { const b = await api('POST', '/bots', v); await ask('Bot token', [], { content: el('div', {}, el('p', { textContent: `Token for ${b.username}. Shown once. Keep it secret.` }), el('code', { className: 'blk', textContent: b.token })) }); } catch (e) { toast(e.message); } }),
+      el('p', { className: 'fine', textContent: 'App logins let people sign in to your website with Converune (OAuth 2 with PKCE).' }),
+      ...apps.map((a) => item(el('span', {}, el('b', { textContent: a.name }), el('br'), el('small', { textContent: 'Client ID ' + a.id })), btn('New secret', async () => { try { const r = await api('POST', `/oauth/apps/${a.id}/secret`); closeDlg(); await showSecret(a.id, r.secret); } catch (e) { toast(e.message); } }), btn('Delete', async () => { try { await api('DELETE', '/oauth/apps/' + a.id); } catch (e) { toast(e.message); } fill(); }, 'danger'))),
+      btn('Create app login', async () => { closeDlg(); const v = await ask('New app login', [{ name: 'name', label: 'App name', max: 40 }, { name: 'body', label: 'Redirect addresses, one per line (https, or http on localhost)', max: 1600 }], { ok: 'Create' }); if (!v) return;
+        try { const a = await api('POST', '/oauth/apps', { name: v.name, redirectUris: v.body.split('\n').map((x) => x.trim()).filter(Boolean) }); await showSecret(a.id, a.secret); } catch (e) { toast(e.message); } }),
       ...(user.isAdmin ? [section('Platform admin'), el('div', { className: 'row' },
         btn('Instance stats', async () => { closeDlg(); try { const t = await api('GET', '/admin/stats'); await ask('Instance stats', [], { content: el('div', {}, ...Object.entries(t).map(([k, v]) => el('p', { textContent: `${k}: ${v}` }))) }); } catch (e) { toast(e.message); } }),
         btn('Platform reports', async () => {
@@ -2435,6 +2504,7 @@ function connect() {
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembers(); break;
       case 'member.join': case 'member.leave': refreshMembersSoon(true); break;
       case 'stage.state': if (S.voice?.ch === e.channelId) { S.voice.speakers = new Set(e.speakers); S.voice.hands = new Set(e.hands); S.voice.hand = S.voice.hands.has(S.me.id); applyMic(); drawStageBar(); } break;
+      case 'interaction.form': botForm(e); break;
       case 'interaction.reply': toast('Only you · '+e.bot+' · '+e.content); break;
       case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
       case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;

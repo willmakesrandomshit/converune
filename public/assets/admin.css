@@ -17,3 +17,4 @@ form#search{display:flex;gap:8px;align-items:end;margin-bottom:10px;flex-wrap:wr
 table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;border-bottom:1px solid var(--line);font-size:14px}th{color:var(--dim);font-weight:500}
 .row{display:flex;gap:8px;margin-top:8px;flex-wrap:wrap}#msg{color:var(--dim)}
 @media(max-width:560px){main{padding:10px}th:nth-child(2),td:nth-child(2){display:none}}
+#ask{text-transform:none;letter-spacing:0;color:var(--fg);font-size:18px}#consent ul{gap:4px}

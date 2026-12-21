@@ -33,7 +33,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Kick / ban / timeout | Yes | |
 | Audit log | Yes | |
 | Reports + moderation queue | Yes | |
-| Auto-moderation rules, raid protection | Partial | Blocked words, link blocking and mention-spam limits for members, in unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. Join rate limits and temporary pauses are available. |
+| Auto-moderation rules, raid protection | Partial | Blocked words with `*` wildcards (look-alike and invisible characters are folded), links, invite links, mention and capital-letter limits, floods and repeats, optional timeout, exempt roles. Applies to edits too. Unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. Join rate limits and temporary pauses are available. |
 | Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. Admins can mark roles as pickable; members who joined in the last hour are offered them once, and anyone can change them from the community menu. Pickable roles cannot grant permissions (channel overrides can still open channels to them). Up to 5 questions whose answers give pickable roles. Verification levels: account 5 minutes old, or also 10 minutes in the community (no email or phone checks; self-picked roles are not an exemption). |
 | Server boosts, premium tiers | No | Out of scope (no payments). |
 | Server templates | Yes | Four built-in starting layouts, and admins can save their own community as a template link (channel names, kinds, categories and roles with their permissions). Messages, members and channel permission overrides are never included. Saving again updates the same link; deleting it stops the link working. |
@@ -70,21 +70,21 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Typing indicators | Yes | |
 | Attachments / images (E2EE) | Yes | Up to four supported images, audio clips or videos. Encrypted in DMs and encrypted communities. |
 | Image previews inline | Yes | |
-| Link previews / embeds | Partial | Off by default and opt-in per device. The Converune server fetches the page (SSRF protections: public http/https only, ports 80/443, no credentials, redirects re-checked), so it learns the link even in encrypted chats. Title/description only; no image or video embeds. |
+| Link previews / embeds | Partial | Off by default and opt-in per device. The Converune server fetches the page (SSRF protections: public http/https only, ports 80/443, no credentials, redirects re-checked), so it learns the link even in encrypted chats. Title, description and one picture (2 MB, relayed by the server so the site never sees the reader). No video embeds. |
 | Custom emoji | Yes | Stored server-side, not E2EE. |
 | Stickers | Yes | Large custom images (512 KB, 30 per community). Stored server-side, not end-to-end encrypted. No built-in sticker packs. |
-| GIF picker | No | Needs a third-party API key. |
+| GIF picker | Partial | Off until the operator sets `GIPHY_API_KEY`. Searches and pictures go through the server, and a chosen GIF is sent as an ordinary (encrypted where applicable) attachment. Tested against a stand-in service, not GIPHY itself. |
 | Emoji picker / `:name:` autocomplete | Yes | About 1,500 Unicode emoji searchable by name, country flags, six skin tones (remembered on the device) and the community's custom ones. Joined sequences such as families and professions are not listed. |
 | Polls | Partial | `/poll Question \| option \| option` (up to 10). Votes are visible. Open channels support deadlines and manual closure. Encrypted polls use reactions. |
 | Scheduled messages | Partial | Clock button in a text or announcement channel header (up to 30 days ahead, 25 pending per person). Plaintext communities only: the server cannot encrypt for you, so encrypted communities and DMs refuse it. Sent by the server as you through the normal posting path, so permissions, timeouts, slowmode and auto-moderation are re-checked at send time; a removed member's message is marked failed. Delivery sweeps every 10 s. Attachments are not supported. |
 | Ban appeals | Yes | A banned person who tries an invite or public join is offered an appeal (10 to 1,000 characters, one waiting at a time, 7 day wait after a decline). Admins review in Manage → Ban appeals and accept (lifts the ban) or decline with an optional note the person can read. Submissions and decisions are in the moderation log. Works for unencrypted and encrypted communities (the appeal text is not end-to-end encrypted). |
-| Message forwarding | Partial | Opens a destination picker and pre-fills your composer with a quoted copy; you review and send. It is not a native forward object. |
+| Message forwarding | Yes | Text and attachments, with an optional comment. Between unencrypted channels the server copies the text and names the original author, and the forward cannot be edited. To or from an encrypted conversation your device re-encrypts it and it is only labelled "Forwarded", because nobody can verify the source. |
 | Bookmarks, drafts | Partial | Saved message IDs on the device. Draft text per conversation survives a reload in the same tab (session storage, cleared when the tab closes or you sign out); attachments in a draft do not. The app reopens the community and channel you were last in. |
 | Search (unencrypted channels) | Yes | |
 | Search in encrypted channels | Partial | Runs on your device over messages it has decrypted; pages back through history first. Opt-in local encrypted snapshots of up to 1,050 messages. |
 | Message history paging | Yes | |
 | Read state / unread badges | Yes | |
-| Slash commands / interactions / components | Partial | Bots register commands; `/name args` goes to the connected bot as an interaction, and bots can attach up to 5 buttons. Unencrypted communities only, and the bot must be online. Bots are exempt from the rules gate. No modals, select menus or option autocomplete. |
+| Slash commands / interactions / components | Partial | Bots register commands; `/name args` goes to the connected bot as an interaction, and bots can attach up to 5 buttons. Unencrypted communities only, and the bot must be online. Bots are exempt from the rules gate. Bots can answer with a form (up to 5 text fields) and suggest option values while you type. |
 | Voice messages | Partial | WebM or Ogg recording, preview, discard and attach. Browser support varies. |
 
 ## Direct messages
@@ -129,7 +129,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Bots with tokens | Yes | |
 | Incoming webhooks | Yes | |
 | Outgoing webhooks / gateway for bots | Partial | Bots use the same REST + WebSocket as users. |
-| Slash commands, OAuth2 apps, embeds | Partial | Typed commands, buttons, selects, private replies, scoped app grants and packaged SDKs available. No full OAuth2 app ecosystem. |
+| Slash commands, OAuth2 apps, embeds | Partial | Typed commands, buttons, selects, private replies, scoped app grants and packaged SDKs available. App logins use OAuth 2 authorization code with S256 PKCE and a client secret; scopes are `identify` and `communities`, tokens last 7 days with no refresh tokens. No app directory. |
 | Public API docs | Yes | |
 
 ## Security and privacy (where Converune differs on purpose)

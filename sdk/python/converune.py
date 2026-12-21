@@ -28,6 +28,15 @@ class ConveruneBot:
         return self.request("POST", f"/channels/{part(channel_id)}/messages",
                             {"content": content, "components": components or [], "nonce": str(uuid4())})
 
+    def form(self, event, form_id, title, fields):
+        """Answer a command or button with a form. Answers arrive as kind "form"."""
+        return self.request("POST", f"/interactions/{part(event['id'])}/form",
+                            {"id": form_id, "title": title, "fields": fields})
+
+    def suggest(self, event, choices):
+        """Answer kind "autocomplete" within 2.5 seconds."""
+        return self.request("POST", f"/interactions/{part(event['id'])}/suggest", {"choices": choices})
+
     def dispatch(self, event):
         if event.get("type") != "interaction":
             return False

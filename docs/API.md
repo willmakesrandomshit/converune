@@ -107,3 +107,9 @@ The GitHub Actions `sdk` job builds, installs and checks the JavaScript tarball 
 
 ## Onboarding, notes and thread auto-archive
 `PUT /api/communities/:id/onboarding` also takes `verification` (0, 1, 2) and `questions` `[{title, options:[{label, roleId}]}]` (admins; roles must be pickable) · `GET|PUT /api/users/:id/note` `{note}` (private to you) · `PATCH /api/threads/:id` `{autoArchiveDays: 0|1|3|7}`.
+
+## Forwarding, forms and suggestions
+`POST /api/channels/:id/messages` `{forwardOf}` copies a message you can read (plaintext only). Bots: `POST /api/interactions/:id/form` `{id, title, fields: [{id, label, long, required, max, value}]}` answers a command or button with a form (1 to 5 fields, open for 15 minutes); the answers arrive as an interaction with `kind: "form"`, `customId` and `values`. A text option registered with `autocomplete: true` sends `kind: "autocomplete"` with `option` and `value`; answer within 2.5 seconds with `POST /api/interactions/:id/suggest` `{choices}`.
+
+## App logins (OAuth 2)
+Create an app under Settings → Developers. Send people to `<server>/authorize?response_type=code&client_id=…&redirect_uri=…&scope=identify%20communities&state=…&code_challenge=…&code_challenge_method=S256`. PKCE is required and the redirect address must match a registered one exactly. Then, from your server: `POST /api/oauth/token` (form or JSON) with `grant_type=authorization_code, code, redirect_uri, client_id, client_secret, code_verifier`. Codes last 2 minutes and work once. With the returned Bearer token: `GET /api/oauth/me` and `GET /api/oauth/communities`. App tokens work nowhere else. `POST /api/oauth/revoke` `{token, client_id, client_secret}` ends one.

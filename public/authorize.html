@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%"><meta name="robots" content="noindex">
+<title>Connect an app · Converune</title>
+<link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/admin.css">
+</head>
+<body>
+<header><h1>Converune</h1></header>
+<main>
+  <section id="signin" hidden><h2>Sign in first</h2><p>Sign in to Converune in another tab, then come back and reload this page.</p><p><a href="%BASE%/app" target="_blank" rel="noopener">Open Converune</a></p></section>
+  <section id="bad" hidden role="alert"><h2>This login link does not work</h2><p id="why"></p></section>
+  <section id="consent" hidden aria-labelledby="ask">
+    <h2 id="ask"></h2>
+    <p>Made by <b id="owner"></b>, a Converune user. Converune has not checked this app.</p>
+    <p>You are signed in as <b id="who"></b>. The app will be able to:</p><ul id="scopes"></ul>
+    <p>It cannot read your messages, post for you or see your password. Afterwards you go to <b id="host"></b>. Disconnect it any time under Settings.</p>
+    <div class="row"><button id="allow">Allow</button><button id="deny" class="ghost">Cancel</button></div><p id="msg" role="status"></p>
+  </section>
+</main>
+<script type="module" src="%BASE%/assets/authorize.js"></script>
+</body>
+</html>

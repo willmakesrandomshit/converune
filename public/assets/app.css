@@ -520,3 +520,5 @@ dialog code.vlink{display:block;background:var(--panel);padding:.6rem .7rem;bord
 
 .tones{display:flex;gap:2px;margin-top:.5rem}.tones button{background:transparent;border:1px solid transparent;font-size:1.15rem;padding:.2rem .35rem;border-radius:8px}.tones button[aria-pressed=true]{border-color:var(--ember)}
 .pnote textarea{width:100%}
+.fwdmark{display:block;font-size:.8rem;color:var(--mute)}.lpcard img{max-width:100%;max-height:220px;border-radius:8px;margin-top:.4rem;object-fit:contain;justify-self:start}
+.gifs{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin-top:.6rem;max-height:46vh;overflow:auto}.gifs button{padding:0;background:var(--raise);border:0;border-radius:8px;overflow:hidden;min-height:70px}.gifs img{width:100%;display:block}

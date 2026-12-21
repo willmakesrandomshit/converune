@@ -156,11 +156,10 @@ try {
   // :name autocomplete
   await A.click('#text'); await A.keyboard.type('hi :par'); await A.waitForSelector('#ac:not([hidden]) button'); await A.keyboard.press('Tab');
   assert.match(await A.inputValue('#text'), /hi :party: $/); await A.fill('#text', '');
-  // forward: prefilled for review, not sent
-  await msg(B, 'secret').locator('.more').click(); await B.click('dialog[open] button:has-text("Forward")');
-  await B.waitForSelector('dialog[open] .qsi'); await B.keyboard.type('general'); await B.keyboard.press('Enter');
-  await B.waitForFunction(() => (document.querySelector('#text') as HTMLInputElement).value.startsWith('> '), null, { timeout: 8000 });
-  assert.match(await B.inputValue('#text'), /forwarded from alice/); await B.fill('#text', '');
+  // forward: nothing is sent until the dialog is confirmed; it lands in the chosen channel, naming the author
+  const startForward = async () => { await msg(B, 'secret').first().locator('.more').click(); await B.click('dialog[open] button:has-text("Forward")'); await B.waitForSelector('dialog[open] .qsi'); await B.keyboard.type('general'); await B.keyboard.press('Enter'); await B.waitForSelector('dialog[open] h2:has-text("Forward to")'); };
+  await startForward(); await B.click('#dlgCancel'); await B.waitForTimeout(300); assert.equal(await B.locator('#msgs .fwd').count(), 0, 'cancelling sends nothing');
+  await startForward(); await B.click('#dlgOk'); await B.waitForSelector('#chtitle:has-text("general")'); await B.waitForSelector('#msgs li[data-id] .fwd:has-text("Forwarded from alice")');
   console.log('autocomplete and forward verified');
   // custom roles: create with colour, give to bob, private channel visible only to that role
   await A.click('#manage'); await A.waitForSelector('dialog[open] h3:has-text("Roles (0/25)")'); await A.click('dialog[open] button:has-text("New role")');

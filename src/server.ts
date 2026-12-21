@@ -9,7 +9,9 @@ import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
-import { fetchPreview } from './preview.ts';
+import { fetchImage, fetchPreview } from './preview.ts';
+import { normalise, readAutomod, violation } from './automod.ts';
+import { createOauth } from './oauth.ts';
 import { makeVapid, vapidHeaders, type Vapid } from './push.ts';
 import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, sniffAudio, sniffImage, totpVerify, verifyPassword } from './lib.ts';
 import { initDb } from './schema.ts';
@@ -29,7 +31,7 @@ export interface AppOptions {
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
   basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
-  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; // tests only: lets link previews and push endpoints target loopback
+  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; // tests only: lets link previews and push endpoints target loopback
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
@@ -230,7 +232,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       components: m.components ? JSON.parse(m.components) : undefined, thread: (() => { const t = one<any>("SELECT id FROM channels WHERE parent_message_id = ?", m.id); return t ? { id: t.id, count: one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND deleted = 0', t.id).n } : undefined; })(),
       id: m.id, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
-      crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined,
+      crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined, forward: m.forward && !m.deleted ? JSON.parse(m.forward) : undefined,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
       reactions: m.deleted ? [] : reactions,
       attachments: m.deleted ? [] : all('SELECT id, name, mime, size FROM attachments WHERE message_id = ?', m.id),
@@ -302,7 +304,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM channel_reads WHERE user_id = ?', uid);
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid);
-    run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid);
+    run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
   }
@@ -320,6 +322,18 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   let vapid: Vapid;
   { const row = one<{ v: string }>("SELECT v FROM kv WHERE k = 'vapid'"); if (row) vapid = JSON.parse(row.v); else { vapid = makeVapid(); run("INSERT INTO kv (k, v) VALUES ('vapid', ?)", JSON.stringify(vapid)); } }
   const pushSubject = process.env.PUSH_SUBJECT ?? 'https://wilbot.link/converune';
+  interface FormField { id: string; label: string; long: boolean; required: boolean; max: number; value: string }
+  const forms = new Map<string, { bot: string; recipient: string; channel: string; expires: number; customId: string; fields: FormField[] }>();
+  const suggesting = new Map<string, { bot: string; done: (choices: string[]) => void }>();
+  /** The one bot that offers this command in this channel, either as a member or through a channel grant. */
+  function findCommand(ch: { id: string; community_id: string }, name: string, bot?: unknown): { bot_id: string; options: string } {
+    const cands = all<any>(`SELECT c.bot_id,c.options FROM commands c JOIN users u ON u.id=c.bot_id WHERE c.name=? AND u.suspended=0 AND u.deleted_at IS NULL AND
+      (EXISTS (SELECT 1 FROM members WHERE user_id=c.bot_id AND community_id=?) OR EXISTS (SELECT 1 FROM command_grants WHERE bot_id=c.bot_id AND channel_id=?))`, name, ch.community_id, ch.id).filter((x) => !bot || one<any>('SELECT 1 FROM users WHERE id = ? AND username = ? COLLATE NOCASE', x.bot_id, String(bot)));
+    if (!cands.length) throw new HttpError(404, 'no bot here has that command');
+    if (cands.length > 1) throw new HttpError(409, 'more than one bot has that command; say which with the bot field');
+    if (!one('SELECT 1 FROM command_grants WHERE channel_id=? AND bot_id=?', ch.id, cands[0].bot_id)) channelFor(ch.id, cands[0].bot_id);
+    return cands[0];
+  }
   const interactions = new Map<string,{bot:string; recipient:string; channel:string; expires:number}>();
   function rememberInteraction(id:string,bot:string,recipient:string,channel:string) {
     for (const [k,v] of interactions) if (v.expires <= now()) interactions.delete(k);
@@ -347,7 +361,26 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
   }
   const slowAt = new Map<string, number>();
-  const previewCache = new Map<string, { p: unknown; t: number }>();
+  const previewCache = new Map<string, { p: Awaited<ReturnType<typeof fetchPreview>>; t: number }>(), pictures = new Map<string, Promise<Buffer>>(), gifUrls = new Map<string, { small: string; full: string }>();
+  async function cachedPreview(target: string) {
+    const hit = previewCache.get(target); if (hit && hit.t > Date.now()) return hit.p;
+    try {
+      const p = await fetchPreview(target, { allowPrivate: allowPrivateFetch });
+      if (previewCache.size > 200) previewCache.delete(previewCache.keys().next().value!);
+      previewCache.set(target, { p, t: Date.now() + 600_000 }); return p;
+    } catch (e) { throw new HttpError(422, (e as Error).message === 'blocked address' ? 'that address cannot be previewed' : 'could not preview that link'); }
+  }
+  async function picture(u: string, max: number): Promise<Buffer> {
+    const b = await fetchImage(u, max, { allowPrivate: allowPrivateFetch }).catch(() => null);
+    if (!b || !sniffImage(b)) throw new HttpError(422, 'could not load that picture');
+    return b;
+  }
+  function cachedPicture(u: string, max: number): Promise<Buffer> {
+    let p = pictures.get(u);
+    if (!p) { p = picture(u, max); if (pictures.size >= 60) pictures.delete(pictures.keys().next().value!); pictures.set(u, p); p.catch(() => pictures.delete(u)); }
+    return p;
+  }
+  const pictureReply = (body: Buffer): Raw => ({ raw: true, status: 200, headers: { 'content-type': sniffImage(body)!, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' }, body });
   let slowPending: string | null = null;
   function postMessage(user: { id: string }, ch: { id: string; community_id: string; kind: string }, b: any) {
     slowPending = null;
@@ -362,15 +395,25 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return out;
   }
   // Auto-moderation only sees plaintext, so it applies to unencrypted communities. It covers new messages and edits alike.
-  function automod(ch: { id: string; community_id: string }, uid: string, content: string) {
-    const cm = one<any>("SELECT automod FROM communities WHERE id = ? AND kind = 'community'", ch.community_id);
-    if (!cm?.automod || role(ch.community_id, uid) !== 'member') return;
-    let am: any = {}; try { am = JSON.parse(cm.automod); } catch { /* ignore */ }
-    const low = content.toLowerCase(); let hit = '';
-    if (Array.isArray(am.words) && am.words.some((w: string) => w && low.includes(String(w).toLowerCase()))) hit = 'blocked word';
-    else if (am.blockLinks && /(https?:\/\/|www\.)\S+/i.test(content)) hit = 'links are not allowed here';
-    else if (am.maxMentions > 0 && (content.match(/<@&[\w-]{1,40}>|@[A-Za-z0-9_]{3,32}/g)?.length ?? 0) > am.maxMentions) hit = 'too many mentions';
-    if (hit) { audit(ch.community_id, uid, 'automod.block', ch.id, hit); throw new HttpError(422, `blocked by auto-moderation: ${hit}`); }
+  const recent = new Map<string, { at: number; text: string }[]>(); // last few messages per member, for flood and repeat checks
+  function automod(ch: { id: string; community_id: string }, uid: string, content: string, fresh: boolean) {
+    const cid = ch.community_id, raw = one<any>("SELECT automod FROM communities WHERE id = ? AND kind = 'community'", cid)?.automod;
+    if (!raw || role(cid, uid) !== 'member') return;
+    const am = readAutomod(raw);
+    if (am.exemptRoles.length && roleIdsOf(cid, uid).some((x) => am.exemptRoles.includes(x))) return;
+    let hit = violation(am, content);
+    if (!hit && am.spam && fresh) {
+      const k = cid + ':' + uid, t = now(), text = normalise(content).trim(), list = (recent.get(k) ?? []).filter((x) => t - x.at < 60_000);
+      if (list.filter((x) => t - x.at < 8_000).length >= 6) hit = 'sending messages too fast';
+      else if (text && list.filter((x) => x.text === text).length >= 3) hit = 'repeating the same message';
+      else list.push({ at: t, text });
+      if (recent.size > 5000) for (const [key, v] of recent) if (t - (v.at(-1)?.at ?? 0) > 60_000) recent.delete(key);
+      recent.set(k, list.slice(-10));
+    }
+    if (!hit) return;
+    if (am.timeoutMinutes) { run('UPDATE members SET timeout_until = MAX(COALESCE(timeout_until, 0), ?) WHERE community_id = ? AND user_id = ?', now() + am.timeoutMinutes * 60_000, cid, uid); voiceDropFromCommunity(uid, cid); }
+    audit(cid, uid, 'automod.block', ch.id, hit + (am.timeoutMinutes ? ` · timed out ${am.timeoutMinutes} min` : ''));
+    throw new HttpError(422, `blocked by auto-moderation: ${hit}`);
   }
   function postMessageInner(user: { id: string }, ch: { id: string; community_id: string; kind: string }, b: any) {
 
@@ -428,10 +471,18 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [201, msg] as const;
     }
     if (b.ciphertext !== undefined) throw new HttpError(400, 'ciphertext is only accepted in end-to-end encrypted conversations');
+    let forward: string | null = null;
+    if (b.forwardOf != null) { // the server copies the text itself, so the "forwarded from" line can be trusted
+      const src = one<any>('SELECT m.*, u.username FROM messages m JOIN users u ON u.id = m.author_id WHERE m.id = ?', String(b.forwardOf));
+      if (!src || src.deleted || src.ciphertext != null || src.poll) throw new HttpError(400, 'that message cannot be forwarded');
+      channelFor(src.channel_id, user.id); // you must still be able to read it
+      forward = src.forward ?? JSON.stringify({ author: src.username, createdAt: src.created_at });
+      b = { ...b, content: src.content, poll: undefined, components: undefined, replyTo: undefined };
+    }
     const attIds: string[] = Array.isArray(b.attachmentIds) ? b.attachmentIds.slice(0, 4).map(String) : [];
     const content = typeof b.content === 'string' ? b.content.trim() : '';
     if ((!content && !attIds.length) || content.length > 4000) throw new HttpError(400, 'invalid content');
-    automod(ch, user.id, content);
+    automod(ch, user.id, content, true);
     let components: string | null = null;
     if (b.components !== undefined) {
       if (!one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', user.id)) throw new HttpError(403, 'only bots can attach buttons');
@@ -467,6 +518,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     tx(() => {
       run('INSERT INTO messages (id, channel_id, author_id, content, nonce, created_at, rev, reply_to, components) VALUES (?,?,?,?,?,?,?,?,?)', id, ch.id, user.id, content, nonce, now(), nextRev(), replyTo, components);
       if (poll) run('UPDATE messages SET poll=? WHERE id=?',poll,id);
+      if (forward) run('UPDATE messages SET forward = ? WHERE id = ?', forward, id);
       for (const a of attIds) run('UPDATE attachments SET message_id = ? WHERE id = ?', id, a);
     });
     const msg = msgById(id);
@@ -496,6 +548,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     try { const v = JSON.parse(buf.toString('utf8')); return v && typeof v === 'object' ? v : {}; } catch { throw new HttpError(400, 'invalid json'); }
   }
 
+  const oauth = createOauth({ one, all, run, lim, str, jbody, audit,
+    profile: (id) => { const u = one<any>('SELECT * FROM users WHERE id = ?', id)!; return { id: u.id, username: u.username, displayName: u.display_name ?? null, badges: badgeList(u.badges) }; },
+    communities: (id) => all("SELECT c.id, c.name, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.name", id) });
   async function api(req: IncomingMessage, url: URL, ip: string): Promise<readonly [number, unknown] | Raw> {
     const method = req.method!; const path = url.pathname;
     let r = null as RegExpMatchArray | null;
@@ -503,7 +558,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const auth = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined;
     lim(`api:${ip}`, 600, 60_000);
 
-    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, passkeys:!!keys, sfu:!!media, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
+    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, passkeys:!!keys, sfu:!!media, gifs: !!opts.gifKey, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
 
     if (method === 'POST' && path === '/register') {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
@@ -583,8 +638,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return postMessage({ id: wh.bot_user_id }, { id: wh.channel_id, community_id: wh.community_id, kind: 'text' }, { content: b.content });
     }
 
+    { const out = await oauth.open(req, method, path, auth, ip); if (out) return out; }
     const user = authUser(auth);
     if (!user) throw new HttpError(401, 'authentication required');
+    if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
 
     // ---- account ----
@@ -804,11 +861,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if ((method === 'GET' || method === 'PUT') && m(`/communities/${ID}/automod`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
-      if (method === 'GET') { let am: any = {}; try { am = JSON.parse(one<any>('SELECT automod FROM communities WHERE id = ?', r![1])!.automod ?? '{}'); } catch { /* none */ } return [200, { words: am.words ?? [], blockLinks: !!am.blockLinks, maxMentions: am.maxMentions ?? 0, encrypted: isE2eeCommunity(r![1]) }]; }
-      const b = await jbody(req);
-      const words = (Array.isArray(b.words) ? b.words : []).map((w: unknown) => String(w).trim().toLowerCase()).filter((w: string) => w.length >= 2 && w.length <= 32).slice(0, 50);
-      const maxMentions = Math.min(Math.max(Number(b.maxMentions) || 0, 0), 50);
-      run('UPDATE communities SET automod = ? WHERE id = ?', JSON.stringify({ words, blockLinks: !!b.blockLinks, maxMentions }), r![1]);
+      const cur = readAutomod(one<any>('SELECT automod FROM communities WHERE id = ?', r![1])!.automod);
+      if (method === 'GET') return [200, { ...cur, encrypted: isE2eeCommunity(r![1]) }];
+      const b = { ...cur, ...await jbody(req) }; // settings left out keep their value
+      const words = (Array.isArray(b.words) ? b.words : []).map((w: unknown) => String(w).trim().toLowerCase()).filter((w: string) => w.replace(/\*/g, '').length >= 2 && w.length <= 32).slice(0, 200);
+      const int = (v: unknown, max: number) => Math.min(Math.max(Math.trunc(Number(v)) || 0, 0), max);
+      const ids = new Set(all<{ id: string }>('SELECT id FROM roles WHERE community_id = ? AND self_assign = 0', r![1]).map((x) => x.id)); // self-picked roles must not switch moderation off
+      const exemptRoles = (Array.isArray(b.exemptRoles) ? b.exemptRoles : []).map(String).filter((x: string) => ids.has(x));
+      run('UPDATE communities SET automod = ? WHERE id = ?', JSON.stringify({ words, blockLinks: !!b.blockLinks, blockInvites: !!b.blockInvites, maxMentions: int(b.maxMentions, 50), maxCaps: int(b.maxCaps, 100), spam: !!b.spam, timeoutMinutes: int(b.timeoutMinutes, 1440), exemptRoles }), r![1]);
       audit(r![1], user.id, 'automod.update', r![1]);
       return [200, { ok: true }];
     }
@@ -897,7 +957,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         run('INSERT OR IGNORE INTO command_grants VALUES(?,?)',ch.id,bot.id);
       } else {
         run('DELETE FROM command_grants WHERE channel_id=? AND bot_id=?',ch.id,bot.id);
-        for (const [id,e] of interactions) if (e.bot === bot.id && e.channel === ch.id) interactions.delete(id);
+        for (const map of [interactions, forms]) for (const [id,e] of map) if (e.bot === bot.id && e.channel === ch.id) map.delete(id);
       }
       audit(ch.community_id,user.id,method === 'POST'?'app.authorize':'app.revoke',bot.id,ch.id);
       broadcast(ch.community_id,{type:'commands.changed',channelId:ch.id});
@@ -913,6 +973,59 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       interactions.delete(r![1]);
       notifyUser(entry.recipient,{type:'interaction.reply',id:r![1],channelId:entry.channel,bot:one<any>('SELECT username FROM users WHERE id=?',user.id).username,content:text});
       return [200,{ok:true}];
+    }
+    // A bot can answer an interaction with a form. The answers go back to that bot only, as a new interaction it can reply to.
+    if (method === 'POST' && m(`/interactions/${ID}/form`)) {
+      const b = await jbody(req), entry = interactions.get(r![1]);
+      if (!entry || entry.bot !== user.id || entry.expires <= now()) throw new HttpError(404, 'interaction unavailable');
+      if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(b.id))) throw new HttpError(400, 'invalid form id');
+      const title = str(b.title, 1, 60, 'title'), seen = new Set<string>();
+      if (!Array.isArray(b.fields) || !b.fields.length || b.fields.length > 5) throw new HttpError(400, 'a form has 1 to 5 fields');
+      const fields: FormField[] = b.fields.map((f: any) => {
+        if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(f?.id)) || seen.has(f.id)) throw new HttpError(400, 'invalid field id'); seen.add(f.id);
+        const max = f.max === undefined ? 1000 : Number(f.max); if (!Number.isInteger(max) || max < 1 || max > 2000) throw new HttpError(400, 'invalid field length');
+        return { id: String(f.id), label: str(f.label, 1, 60, 'label'), long: f.long === true, required: f.required !== false, max, value: f.value === undefined ? '' : str(f.value, 0, max, 'value') };
+      });
+      channelFor(entry.channel, entry.recipient);
+      interactions.delete(r![1]);
+      for (const [k, v] of forms) if (v.expires <= now()) forms.delete(k);
+      if (forms.size >= 4096) throw new HttpError(429, 'too many open forms');
+      const id = randomUUID(); forms.set(id, { ...entry, expires: now() + 15 * 60_000, customId: String(b.id), fields });
+      notifyUser(entry.recipient, { type: 'interaction.form', id, interactionId: r![1], channelId: entry.channel, bot: one<any>('SELECT username FROM users WHERE id = ?', user.id).username, title, fields });
+      return [200, { id }];
+    }
+    if (method === 'POST' && m(`/forms/${ID}`)) {
+      const f = forms.get(r![1]); if (!f || f.recipient !== user.id || f.expires <= now()) throw new HttpError(404, 'that form has expired');
+      const v = (await jbody(req)).values ?? {}, values: Record<string, string> = Object.create(null);
+      for (const x of f.fields) { const t = typeof v[x.id] === 'string' ? v[x.id].trim() : ''; if (x.required && !t) throw new HttpError(400, 'fill in ' + x.label); if (t.length > x.max) throw new HttpError(400, x.label + ' is too long'); values[x.id] = t; }
+      const ch = channelFor(f.channel, user.id); if (!chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'cannot interact here');
+      if (!one('SELECT 1 FROM command_grants WHERE channel_id = ? AND bot_id = ?', ch.id, f.bot)) channelFor(ch.id, f.bot);
+      if (![...sockets].some((c) => c.userId === f.bot)) throw new HttpError(503, 'that bot is not connected right now');
+      if (!forms.delete(r![1])) throw new HttpError(404, 'that form has expired'); // one answer per form
+      const id = randomUUID(); rememberInteraction(id, f.bot, user.id, ch.id);
+      notifyUser(f.bot, { type: 'interaction', kind: 'form', id, customId: f.customId, values, channelId: ch.id, communityId: ch.community_id, user: { id: user.id, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username } });
+      return [202, { id }];
+    }
+    // Option autocomplete: the bot has two and a half seconds to suggest values while the person types.
+    if (method === 'POST' && m(`/interactions/${ID}/suggest`)) {
+      const w = suggesting.get(r![1]), b = await jbody(req); if (!w || w.bot !== user.id) throw new HttpError(404, 'interaction unavailable');
+      if (!Array.isArray(b.choices) || b.choices.length > 25) throw new HttpError(400, 'up to 25 choices');
+      w.done(b.choices.map((x: unknown) => str(x, 1, 100, 'choice'))); return [200, { ok: true }];
+    }
+    if (method === 'POST' && m(`/channels/${ID}/autocomplete`)) {
+      const ch = channelFor(r![1], user.id), b = await jbody(req); lim(`sug:${user.id}`, 120, 60_000);
+      if (!chanAccess(ch, user.id, 'send') || commKind(ch.community_id) !== 'community' || isE2eeCommunity(ch.community_id)) throw new HttpError(403, 'commands disabled here');
+      const cmd = findCommand(ch, String(b.name ?? '').toLowerCase(), b.bot);
+      const field = JSON.parse(cmd.options).find((f: any) => f.name === b.option && f.autocomplete); if (!field) throw new HttpError(400, 'that option has no suggestions');
+      const value = typeof b.value === 'string' ? b.value.slice(0, 100) : '';
+      if (suggesting.size >= 1000 || ![...sockets].some((c) => c.userId === cmd.bot_id)) return [200, { choices: [] }];
+      const id = randomUUID();
+      const choices = await new Promise<string[]>((resolve) => {
+        const done = (c: string[]) => { clearTimeout(t); suggesting.delete(id); resolve(c); }, t = setTimeout(() => done([]), 2500);
+        suggesting.set(id, { bot: cmd.bot_id, done });
+        notifyUser(cmd.bot_id, { type: 'interaction', kind: 'autocomplete', id, command: b.name, option: field.name, value, channelId: ch.id, communityId: ch.community_id, user: { id: user.id, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username } });
+      });
+      return [200, { choices }];
     }
     if ((method === 'GET' || method === 'DELETE') && m(`/bots/${ID}/commands(?:/([a-z0-9_-]{1,32}))?`)) {
       const bot = one<any>('SELECT id FROM users WHERE id=? AND is_bot=1 AND owner_user_id=?',r![1],user.id);
@@ -937,7 +1050,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
             !['string','integer','boolean'].includes(o.type)) throw new HttpError(400,'invalid command field');
         names.add(o.name);
         if (o.choices && (!Array.isArray(o.choices) || o.choices.length>15 || o.type!=='string')) throw new HttpError(400,'invalid choices');
-        return {name:o.name,type:o.type,required:!!o.required,choices:o.choices?.map((x:unknown)=>str(x,1,60,'choice'))};
+        if (o.autocomplete && (o.type !== 'string' || o.choices?.length)) throw new HttpError(400, 'suggestions need a text option without fixed choices');
+        return {name:o.name,type:o.type,required:!!o.required,autocomplete:o.autocomplete ? true : undefined,choices:o.choices?.map((x:unknown)=>str(x,1,60,'choice'))};
       });
       run('INSERT INTO commands (bot_id,name,description,options) VALUES (?,?,?,?) ON CONFLICT(bot_id,name) DO UPDATE SET description=excluded.description,options=excluded.options',bot.id,name,b.description ? str(b.description,1,100,'description') : '',JSON.stringify(fields));
       return [201, { name }];
@@ -960,15 +1074,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const b = await jbody(req), name = String(b.name ?? '').toLowerCase(), args = typeof b.args === 'string' ? b.args.slice(0, 1000) : '';
       channelFor(ch.id,user.id);
       if (!chanAccess(ch,user.id,'send')) throw new HttpError(403,'Cannot send');
-      const cands = all<any>(`SELECT c.bot_id,c.options FROM commands c JOIN users u ON u.id=c.bot_id WHERE c.name=? AND u.suspended=0 AND u.deleted_at IS NULL AND
-        (EXISTS (SELECT 1 FROM members WHERE user_id=c.bot_id AND community_id=?) OR EXISTS (SELECT 1 FROM command_grants WHERE bot_id=c.bot_id AND channel_id=?))`,name,ch.community_id,ch.id).filter((x) => !b.bot || one<any>('SELECT 1 FROM users WHERE id = ? AND username = ? COLLATE NOCASE', x.bot_id, String(b.bot)));
-      if (!cands.length) throw new HttpError(404, 'no bot here has that command');
-      if (cands.length > 1) throw new HttpError(409, 'more than one bot has that command; say which with the bot field');
-      const botId = cands[0].bot_id;
-      if (!one('SELECT 1 FROM command_grants WHERE channel_id=? AND bot_id=?',ch.id,botId)) channelFor(ch.id,botId);
+      const cmd = findCommand(ch, name, b.bot), botId = cmd.bot_id;
       if (isE2eeCommunity(ch.community_id)) throw new HttpError(403,'commands disabled here');
       const options:Record<string,unknown> = Object.create(null);
-      for (const field of JSON.parse(cands[0].options)) {
+      for (const field of JSON.parse(cmd.options)) {
         const val = b.options?.[field.name];
         if (val == null || val === '') {
           if (field.required) throw new HttpError(400,'missing '+field.name);
@@ -1069,12 +1178,33 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && path === '/preview') {
       lim(`prev:${user.id}`, 20, 60_000);
       const target = url.searchParams.get('url') ?? '';
-      const hit = previewCache.get(target); if (hit && hit.t > Date.now()) return [200, hit.p];
-      try {
-        const p = await fetchPreview(target, { allowPrivate: allowPrivateFetch });
-        if (previewCache.size > 200) previewCache.delete(previewCache.keys().next().value!);
-        previewCache.set(target, { p, t: Date.now() + 600_000 }); return [200, p];
-      } catch (e) { throw new HttpError(422, (e as Error).message === 'blocked address' ? 'that address cannot be previewed' : 'could not preview that link'); }
+      const p = await cachedPreview(target); return [200, { ...p, image: !!p.image }];
+    }
+    if (method === 'GET' && path === '/preview/image') { // proxied, so the site never sees who is looking
+      lim(`previmg:${user.id}`, 40, 60_000);
+      const p = await cachedPreview(url.searchParams.get('url') ?? ''); if (!p.image) throw new HttpError(404, 'not found');
+      return pictureReply(await cachedPicture(p.image, 2_000_000));
+    }
+    // ---- GIF search (only when the operator set a key; the provider sees this server, never the person searching) ----
+    if (method === 'GET' && path === '/gifs') {
+      if (!opts.gifKey) throw new HttpError(404, 'GIF search is not set up on this server');
+      lim(`gif:${user.id}`, 30, 60_000);
+      const q = (url.searchParams.get('q') ?? '').trim().slice(0, 50), base = opts.gifBase ?? 'https://api.giphy.com/v1/gifs';
+      const res = await fetch(`${base}/${q ? 'search' : 'trending'}?${new URLSearchParams({ api_key: opts.gifKey, limit: '24', rating: 'pg', ...(q ? { q } : {}) })}`, { signal: AbortSignal.timeout(6000), redirect: 'error' }).catch(() => null);
+      const found: any = res?.ok ? await res.json().catch(() => null) : null; if (!Array.isArray(found?.data)) throw new HttpError(502, 'GIF search is unavailable right now');
+      const okUrl = (u: unknown) => { try { return typeof u === 'string' && (allowPrivateFetch || (new URL(u).protocol === 'https:' && new URL(u).hostname.endsWith('.giphy.com'))) ? u : null; } catch { return null; } };
+      const out = [];
+      for (const g of found.data) {
+        const small = okUrl(g?.images?.fixed_width_small?.url), full = okUrl(g?.images?.downsized?.url); if (!small || !full || !/^\w{1,64}$/.test(String(g.id))) continue;
+        if (gifUrls.size > 2000) gifUrls.delete(gifUrls.keys().next().value!);
+        gifUrls.set(g.id, { small, full }); out.push({ id: g.id, title: String(g.title ?? 'GIF').slice(0, 100) });
+      }
+      return [200, { results: out }];
+    }
+    if (method === 'GET' && m('/gifs/(\\w{1,64})')) {
+      lim(`gifimg:${user.id}`, 200, 60_000);
+      const g = gifUrls.get(r![1]); if (!g) throw new HttpError(404, 'not found');
+      return pictureReply(url.searchParams.get('size') === 'small' ? await cachedPicture(g.small, 1_000_000) : await picture(g.full, MAX_UPLOAD));
     }
     // ---- push subscriptions ----
     if (method === 'GET' && path === '/push/key') return [200, { publicKey: vapid.publicKey }];
@@ -1227,6 +1357,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         sessions: all('SELECT created_at, expires_at, user_agent FROM sessions WHERE user_id = ?', user.id),
         scheduledMessages: all('SELECT channel_id, content, send_at, status, created_at FROM scheduled_messages WHERE author_id = ?', user.id),
         notes: all('SELECT u.username, n.note FROM user_notes n JOIN users u ON u.id = n.target_id WHERE n.owner_id = ?', user.id),
+        connectedApps: all('SELECT a.name, t.scopes, t.created_at, t.expires_at FROM oauth_tokens t JOIN oauth_apps a ON a.id = t.app_id WHERE t.user_id = ?', user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         reportsFiled: all('SELECT message_id, reason, status, created_at FROM reports WHERE reporter_id = ?', user.id),
       };
@@ -2133,11 +2264,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (msg.deleted) throw new HttpError(404, 'not found');
       if (method === 'PATCH') {
         if (msg.poll) throw new HttpError(409,'poll options cannot be edited');
+        if (msg.forward) throw new HttpError(409, 'forwarded messages cannot be edited');
         if (msg.ciphertext != null) throw new HttpError(400, 'edit encrypted messages by sending an encrypted edit');
         if (msg.author_id !== user.id) throw new HttpError(403, 'only the author can edit');
         const content = str((await jbody(req)).content, 1, 4000, 'content');
         if (one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ? AND timeout_until > ?', ch.community_id, user.id, now())) throw new HttpError(403, 'you are timed out in this community');
-        automod(ch, user.id, content);
+        automod(ch, user.id, content, false);
         run('UPDATE messages SET content = ?, edited_at = ?, rev = ? WHERE id = ?', content, now(), nextRev(), msg.id);
       } else {
         if (msg.author_id !== user.id) {
@@ -2327,6 +2459,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (p === '' || p === '/') rel = 'index.html';
     else if (p === '/app' || p === '/app/') rel = 'app.html';
     else if (p === '/admin' || p === '/admin/') rel = 'admin.html';
+    else if (p === '/authorize') rel = 'authorize.html';
     else if (/^\/legal\/[a-z-]+$/.test(p)) rel = `legal/${p.slice(7)}.html`;
     else if (/^\/[a-z-]+$/.test(p) && !p.startsWith('/_') && existsSync(join(publicDir, 'site', `${p.slice(1)}.html`))) rel = `site/${p.slice(1)}.html`;
     else if (p === '/sw.js') rel = 'sw.js';

@@ -33,6 +33,7 @@ Or `docker compose up -d` (binds to 127.0.0.1:8080; put a TLS reverse proxy in f
 | `BASE_PATH` | *(empty)* | serve under a prefix such as `/converune` |
 | `LEGACY_BASE_PATH` | *(empty)* | redirect an old prefix (for example `/concord`) to `BASE_PATH` |
 | `OFFSITE_DIR`, `OFFSITE_PASSPHRASE` | *(off)* | after each backup, also write an AES-256-GCM encrypted copy here (point it at a synced or external drive); passphrase must be 12+ chars; newest 30 kept |
+| `GIPHY_API_KEY` | *(off)* | turns on the GIF picker; check GIPHY's terms for your use |
 | `TRUST_PROXY` | off | `1` to trust `CF-Connecting-IP`/`X-Forwarded-For` **only** from a loopback proxy |
 | `REGISTRATION` | `open` | `closed` disables sign-ups |
 | `ICE_SERVERS` | Cloudflare STUN | JSON array of WebRTC ICE servers (add a TURN server for strict NATs) |

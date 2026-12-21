@@ -20,7 +20,11 @@ export class ConveruneBot {
     if (!handler) return false;
     const reply = content => this.#request('POST',`/interactions/${part(event.id)}/reply`,{content});
     const send = (text,components) => this.send(event.channelId,text,components);
-    await handler({event,reply,send});
+    // Answer a command or button with a form: {id,title,fields:[{id,label,long,required,max,value}]}
+    const form = spec => this.#request('POST',`/interactions/${part(event.id)}/form`,spec);
+    // Answer kind 'autocomplete' within 2.5 seconds
+    const suggest = choices => this.#request('POST',`/interactions/${part(event.id)}/suggest`,{choices});
+    await handler({event,reply,send,form,suggest});
     return true;
   }
 }
