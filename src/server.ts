@@ -31,7 +31,7 @@ export interface AppOptions {
   basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
   registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; // tests only: lets link previews and push endpoints target loopback
 }
-export interface App { server: Server; port: number; close(): Promise<void> }
+export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void }
 
 type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
 type Raw = { raw: true; status: number; headers: Record<string, string>; body: Buffer | string };
