@@ -73,7 +73,7 @@ test('preview pictures are proxied, sniffed and size limited; GIF search needs a
     if (q.url === '/ok.png') { r.writeHead(200, { 'content-type': 'image/png' }); return void r.end(PNG); }
     if (q.url === '/fake.png') { r.writeHead(200, { 'content-type': 'image/png' }); return void r.end('<script>alert(1)</script>'); }
     if (q.url === '/huge.png') { r.writeHead(200, { 'content-type': 'image/png' }); return void r.end(Buffer.concat([PNG, Buffer.alloc(2_100_000)])); }
-    if (q.url!.startsWith('/search')) { seen = q.url!; r.writeHead(200, { 'content-type': 'application/json' }); const o = `http://127.0.0.1:${port}`; return void r.end(JSON.stringify({ data: [{ id: 'abc', title: 'Cat', images: { fixed_width_small: { url: o + '/ok.png' }, downsized: { url: o + '/ok.png' } } }, { id: '../x', images: {} }] })); }
+    if (q.url!.startsWith('/search')) { seen = q.url!; r.writeHead(200, { 'content-type': 'application/json' }); const o = `http://127.0.0.1:${port}`; return void r.end(JSON.stringify({ data: [{ id: 'abc', title: 'Cat', images: { fixed_width_downsampled: { url: o + '/ok.png' }, downsized: { url: o + '/ok.png' } } }, { id: '../x', images: {} }] })); }
     r.writeHead(404); r.end();
   });
   await new Promise<void>((r) => site.listen(0, '127.0.0.1', r)); const port = (site.address() as any).port;

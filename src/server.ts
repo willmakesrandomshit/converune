@@ -1201,7 +1201,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const okUrl = (u: unknown) => { try { return typeof u === 'string' && (allowPrivateFetch || (new URL(u).protocol === 'https:' && new URL(u).hostname.endsWith('.giphy.com'))) ? u : null; } catch { return null; } };
       const out = [];
       for (const g of found.data) {
-        const small = okUrl(g?.images?.fixed_width_small?.url), full = okUrl(g?.images?.downsized?.url); if (!small || !full || !/^\w{1,64}$/.test(String(g.id))) continue;
+        const small = okUrl(g?.images?.fixed_width_downsampled?.url), full = okUrl(g?.images?.downsized?.url) ?? okUrl(g?.images?.fixed_width?.url); if (!small || !full || !/^\w{1,64}$/.test(String(g.id))) continue;
         if (gifUrls.size > 2000) gifUrls.delete(gifUrls.keys().next().value!);
         gifUrls.set(g.id, { small, full }); out.push({ id: g.id, title: String(g.title ?? 'GIF').slice(0, 100) });
       }

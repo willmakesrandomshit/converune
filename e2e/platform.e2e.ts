@@ -14,7 +14,7 @@ const site = createServer((q, r) => {
   const o = `http://127.0.0.1:${sp}`;
   if (q.url === '/pic.png') { r.writeHead(200, { 'content-type': 'image/png' }); return void r.end(PNG); }
   if (q.url === '/a.gif') { r.writeHead(200, { 'content-type': 'image/gif' }); return void r.end(GIF); }
-  if (/^\/(search|trending)/.test(q.url!)) { r.writeHead(200, { 'content-type': 'application/json' }); return void r.end(JSON.stringify({ data: [{ id: 'cat1', title: 'Dancing cat', images: { fixed_width_small: { url: o + '/a.gif' }, downsized: { url: o + '/a.gif' } } }] })); }
+  if (/^\/(search|trending)/.test(q.url!)) { r.writeHead(200, { 'content-type': 'application/json' }); return void r.end(JSON.stringify({ data: [{ id: 'cat1', title: 'Dancing cat', images: { fixed_width_downsampled: { url: o + '/a.gif' }, downsized: { url: o + '/a.gif' } } }] })); }
   if (q.url!.startsWith('/cb')) landed = q.url!;
   r.writeHead(200, { 'content-type': 'text/html' }); r.end('<title>Lighthouse news</title><meta property="og:image" content="/pic.png">');
 });
