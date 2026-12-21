@@ -34,7 +34,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Audit log | Yes | |
 | Reports + moderation queue | Yes | |
 | Auto-moderation rules, raid protection | Partial | Blocked words, link blocking and mention-spam limits for members, in unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. Join rate limits and temporary pauses are available. |
-| Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. Admins can mark roles as pickable; members who joined in the last hour are offered them once, and anyone can change them from the community menu. Pickable roles cannot grant permissions (channel overrides can still open channels to them). No custom questions or verification levels. |
+| Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. Admins can mark roles as pickable; members who joined in the last hour are offered them once, and anyone can change them from the community menu. Pickable roles cannot grant permissions (channel overrides can still open channels to them). Up to 5 questions whose answers give pickable roles. Verification levels: account 5 minutes old, or also 10 minutes in the community (no email or phone checks; self-picked roles are not an exemption). |
 | Server boosts, premium tiers | No | Out of scope (no payments). |
 | Server templates | Yes | Four built-in starting layouts, and admins can save their own community as a template link (channel names, kinds, categories and roles with their permissions). Messages, members and channel permission overrides are never included. Saving again updates the same link; deleting it stops the link working. |
 | Community export | Yes | |
@@ -49,7 +49,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Rename channel, topic, slowmode | Yes | Admins only; members are throttled, admins exempt. |
 | NSFW flag | Partial | Warning before entering a flagged chat. No identity or age verification. |
 | Categories and drag-reorder | Partial | Reorder by drag and drop. Collapse by category, with unread and active channel exceptions. |
-| Threads | Yes | Start from any message in a text or announcement channel. Inherit the parent channel's permissions. Manual archive and reopen. |
+| Threads | Yes | Start from any message in a text or announcement channel. Inherit the parent channel's permissions. Manual archive and reopen, or automatic after 1, 3 or 7 quiet days (off by default, set per thread). |
 | Forum channels | Partial | Title and tag filters with sorting. |
 | Stage channels | Partial | Speakers and audience with raise-hand. The optional SFU enforces speaker status. Mesh clients cooperate. Media has transport encryption. |
 | Announcement channels | Partial | Only admins and authorized roles can post. Following: a manager of another community can copy new posts into one of their text channels, labelled with the source. Text only: edits, deletions and attachments are not copied, and encrypted communities can neither follow nor be followed (the server cannot read them). |
@@ -64,7 +64,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Reactions with custom emoji | Yes | Works in plain and encrypted channels. |
 | Markdown: bold, italic, strike, inline code | Yes | |
 | Code blocks, block quotes, headings, bullet lists, underline, spoilers | Yes | Rendered with DOM APIs, not innerHTML. Code blocks take a language tag, get approximate syntax highlighting from a small built-in tokenizer, and have a Copy button. |
-| Mentions (@user, @everyone) with unread badge | Yes | Detected on the client, so it also works for encrypted channels. |
+| Mentions (@user, @everyone, @here) with unread badge | Yes | Detected on the client, so it also works for encrypted channels. `@here` alerts people who are connected when it is sent and is not counted as an unread mention later. Start a message with `@silent` to send it without alerts. |
 | Role mentions, channel links | Yes | Type @ to pick a role; holders are alerted and see it highlighted, and unread mention counts include it in unencrypted communities (in encrypted ones the mention is detected on your device). Any member can mention a role; there is no per-role "mentionable" switch yet, and auto-moderation's mention limit counts role mentions. Channel autocomplete and links for simple names. |
 | Pins | Yes | |
 | Typing indicators | Yes | |
@@ -74,7 +74,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Custom emoji | Yes | Stored server-side, not E2EE. |
 | Stickers | Yes | Large custom images (512 KB, 30 per community). Stored server-side, not end-to-end encrypted. No built-in sticker packs. |
 | GIF picker | No | Needs a third-party API key. |
-| Emoji picker / `:name:` autocomplete | Yes | About 110 built-in emoji plus the community's custom ones. Not the full Unicode set, no skin tones. |
+| Emoji picker / `:name:` autocomplete | Yes | About 1,500 Unicode emoji searchable by name, country flags, six skin tones (remembered on the device) and the community's custom ones. Joined sequences such as families and professions are not listed. |
 | Polls | Partial | `/poll Question \| option \| option` (up to 10). Votes are visible. Open channels support deadlines and manual closure. Encrypted polls use reactions. |
 | Scheduled messages | Partial | Clock button in a text or announcement channel header (up to 30 days ahead, 25 pending per person). Plaintext communities only: the server cannot encrypt for you, so encrypted communities and DMs refuse it. Sent by the server as you through the normal posting path, so permissions, timeouts, slowmode and auto-moderation are re-checked at send time; a removed member's message is marked failed. Delivery sweeps every 10 s. Attachments are not supported. |
 | Ban appeals | Yes | A banned person who tries an invite or public join is offered an appeal (10 to 1,000 characters, one waiting at a time, 7 day wait after a decline). Admins review in Manage → Ban appeals and accept (lifts the ban) or decline with an optional note the person can read. Submissions and decisions are in the moderation log. Works for unencrypted and encrypted communities (the appeal text is not end-to-end encrypted). |
@@ -93,6 +93,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | 1:1 DMs, group DMs (E2EE) | Yes | Link a device or add a friend to a group as creator. New participants only decrypt future traffic. |
 | Block users | Yes | |
 | Friends list / friend requests | Yes | Request, accept, decline, cancel, remove. Blocked users look like missing users. Friends are not required to message anyone. |
+| Private notes about people | Yes | On the profile card, up to 500 characters. Only you can read them in the app; stored on the server without end-to-end encryption. |
 | Message requests | Partial | Opt in under Settings → Privacy. New DMs and groups from non-friends can be accepted or hidden. This filters delivery and alerts, not membership. |
 
 ## Voice, video, streaming
@@ -112,7 +113,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 ## Notifications and UX
 | Feature | Status | Notes |
 |---|---|---|
-| Desktop notifications, quiet hours, mute channel | Yes | |
+| Desktop notifications, quiet hours, mute channel | Yes | Per-channel level (every message or mentions only) on this device. Push while closed does not follow it. |
 | Ctrl+K search | Yes | Ctrl/Cmd+Shift+F opens search. Ctrl/Cmd+K opens the switcher. |
 | Quick switcher (Ctrl/Cmd+K), shortcut list (Ctrl/Cmd+/) | Yes | Search moved to Ctrl/Cmd+Shift+F. |
 | Themes / accent colour | Yes | |

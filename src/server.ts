@@ -31,7 +31,7 @@ export interface AppOptions {
   basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
   registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; // tests only: lets link previews and push endpoints target loopback
 }
-export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void }
+export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
 type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
 type Raw = { raw: true; status: number; headers: Record<string, string>; body: Buffer | string };
@@ -119,6 +119,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (rules.paused_until > now()) throw new HttpError(403,'new members temporarily paused');
     if (rules.join_limit && one<any>('SELECT COUNT(*) AS n FROM members WHERE community_id=? AND joined_at>? AND role=?',cid,now()-60000,'member').n >= rules.join_limit)
       throw new HttpError(429,'community join limit reached, try again later');
+  }
+  // Verification level: 1 = the account must be 5 minutes old, 2 = also 10 minutes in this community. Admins, bots and anyone given a role by an admin are exempt; roles people pick themselves do not count.
+  function checkVerified(cid: string, uid: string) {
+    const level = one<{ verification: number }>("SELECT verification FROM communities WHERE id = ? AND kind = 'community'", cid)?.verification ?? 0;
+    if (!level || role(cid, uid) !== 'member' || one('SELECT 1 FROM member_roles mr JOIN roles r ON r.id = mr.role_id WHERE mr.community_id = ? AND mr.user_id = ? AND r.self_assign = 0', cid, uid)) return;
+    const x = one<any>('SELECT u.created_at, u.is_bot, m.joined_at FROM users u JOIN members m ON m.user_id = u.id AND m.community_id = ? WHERE u.id = ?', cid, uid);
+    if (!x || x.is_bot) return;
+    const wait = Math.max(x.created_at + 5 * 60_000, level > 1 ? x.joined_at + 10 * 60_000 : 0) - now();
+    if (wait > 0) throw new HttpError(403, `this community asks new people to wait before posting: ${Math.ceil(wait / 60_000)} min left`);
   }
   // like requireRole(…, 'admin') but also satisfied by a custom role holding the permission; returns an effective role for rank checks
   function requirePerm(cid: string, uid: string, perm: string) {
@@ -232,13 +241,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const esc = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
   function channelsOf(cid: string, uid: string) {
     const uname = one<{ username: string }>('SELECT username FROM users WHERE id = ?', uid)!.username;
-    return all<{ id: string; name: string; kind: string; archived: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null }>('SELECT id, name, kind, archived, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
+    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null }>('SELECT id, name, kind, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0', ch.id, last, uid)!.n;
       const roleLikes = roleIdsOf(cid, uid).map((id) => `%<@&${esc(id)}>%`);
       const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')})`, ch.id, last, uid, `%@${esc(uname)}%`, ...roleLikes)!.n : 0;
-      return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
+      return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, autoArchiveDays: ch.auto_archive_days, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
     });
   }
   function dmRequest(cid:string, uid:string): string | null {
@@ -293,7 +302,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM channel_reads WHERE user_id = ?', uid);
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid);
-    run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid);
+    run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
   }
@@ -345,7 +354,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const out = postMessageInner(user, ch, b);
     if (slowPending && out[0] === 201) slowAt.set(slowPending, Date.now());
     if (out[0] === 201) {
-      pushNotify(ch, user.id);
+      if (!/^@silent\s/.test(String((out[1] as any).content ?? ''))) pushNotify(ch, user.id);
       const pm = one<{ p: string | null }>('SELECT parent_message_id AS p FROM channels WHERE id = ?', ch.id)?.p; // keep the reply count on the parent message live
       if (pm) broadcast(ch.community_id, { type: 'message.update', message: msgById(pm) });
     }
@@ -364,6 +373,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const mm = one<any>('SELECT joined_at, rules_accepted_at, role FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
       if (mm && mm.role === 'member' && !one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', user.id) && mm.joined_at >= cm.rules_required_at && !mm.rules_accepted_at) throw new HttpError(403, 'accept the community rules to post');
     }
+    checkVerified(ch.community_id, user.id);
     const slow = one<{ slowmode: number }>('SELECT slowmode FROM channels WHERE id = ?', ch.id)?.slowmode ?? 0;
     if (slow > 0 && role(ch.community_id, user.id) === 'member') {
       const k = `${ch.id}:${user.id}`, wait = (slowAt.get(k) ?? 0) + slow * 1000 - Date.now();
@@ -416,7 +426,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const low = content.toLowerCase(); let hit = '';
       if (Array.isArray(am.words) && am.words.some((w: string) => w && low.includes(String(w).toLowerCase()))) hit = 'blocked word';
       else if (am.blockLinks && /(https?:\/\/|www\.)\S+/i.test(content)) hit = 'links are not allowed here';
-      else if (am.maxMentions > 0 && (content.match(/<@&[\w-]{1,40}>|@[A-Za-z0-9_]{3,32}|@everyone/g)?.length ?? 0) > am.maxMentions) hit = 'too many mentions';
+      else if (am.maxMentions > 0 && (content.match(/<@&[\w-]{1,40}>|@[A-Za-z0-9_]{3,32}/g)?.length ?? 0) > am.maxMentions) hit = 'too many mentions';
       if (hit) { audit(ch.community_id, user.id, 'automod.block', ch.id, hit); throw new HttpError(422, `blocked by auto-moderation: ${hit}`); }
     }
     let components: string | null = null;
@@ -747,11 +757,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/onboarding`)) {
       requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
-      const c = one<any>('SELECT rules, welcome, rules_required_at FROM communities WHERE id = ?', r![1])!;
+      const c = one<any>('SELECT rules, welcome, rules_required_at, questions, verification FROM communities WHERE id = ?', r![1])!;
       const mm = one<any>('SELECT joined_at, rules_accepted_at FROM members WHERE community_id = ? AND user_id = ?', r![1], user.id)!;
       const picks = all<any>("SELECT id, name, color FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = '' ORDER BY position, rowid", r![1]);
       const have = new Set(roleIdsOf(r![1], user.id));
-      return [200, { newMember: role(r![1], user.id) === 'member' && mm.joined_at > now() - 3600_000, pickRoles: picks.map((x) => ({ ...x, mine: have.has(x.id) })), rules: c.rules, welcome: c.welcome, required: !!c.rules_required_at, mustAccept: !!c.rules_required_at && mm.joined_at >= c.rules_required_at && !mm.rules_accepted_at && role(r![1], user.id) === 'member' }];
+      return [200, { newMember: role(r![1], user.id) === 'member' && mm.joined_at > now() - 3600_000, pickRoles: picks.map((x) => ({ ...x, mine: have.has(x.id) })), questions: (JSON.parse(c.questions) as any[]).map((q) => ({ ...q, options: q.options.filter((o: any) => picks.some((x) => x.id === o.roleId)) })).filter((q) => q.options.length), verification: c.verification, rules: c.rules, welcome: c.welcome, required: !!c.rules_required_at, mustAccept: !!c.rules_required_at && mm.joined_at >= c.rules_required_at && !mm.rules_accepted_at && role(r![1], user.id) === 'member' }];
     }
     if (method === 'PUT' && m(`/communities/${ID}/my-roles`)) {
       // Members choose among roles the admins marked as pickable. Those roles grant no permissions; channel overrides may still open channels to them.
@@ -772,7 +782,20 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const rules = b.rules ? str(b.rules, 1, 2000, 'rules') : null, welcome = b.welcome ? str(b.welcome, 1, 500, 'welcome') : null;
       const was = one<any>('SELECT rules_required_at FROM communities WHERE id = ?', r![1])!.rules_required_at;
       const required = b.required === true && !!rules ? (was ?? now()) : null;
-      run('UPDATE communities SET rules = ?, welcome = ?, rules_required_at = ? WHERE id = ?', rules, welcome, required, r![1]);
+      if (b.verification !== undefined && ![0, 1, 2].includes(b.verification)) throw new HttpError(400, 'invalid verification level');
+      let questions: string | null = null;
+      if (b.questions !== undefined) {
+        if (!Array.isArray(b.questions) || b.questions.length > 5) throw new HttpError(400, 'up to 5 questions');
+        const pickable = new Set(all<{ id: string }>("SELECT id FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = ''", r![1]).map((x) => x.id));
+        questions = JSON.stringify(b.questions.map((q: any) => {
+          if (!Array.isArray(q?.options) || q.options.length < 1 || q.options.length > 10) throw new HttpError(400, 'each question needs 1 to 10 answers');
+          return { title: str(q.title, 1, 100, 'question'), options: q.options.map((o: any) => {
+            if (!pickable.has(String(o?.roleId))) throw new HttpError(400, 'answers must point to a role members can pick');
+            return { label: str(o.label, 1, 50, 'answer'), roleId: String(o.roleId) };
+          }) };
+        }));
+      }
+      run('UPDATE communities SET rules = ?, welcome = ?, rules_required_at = ?, questions = COALESCE(?, questions), verification = COALESCE(?, verification) WHERE id = ?', rules, welcome, required, questions, b.verification ?? null, r![1]);
       audit(r![1], user.id, 'onboarding.update', r![1], required ? 'rules required' : 'rules optional');
       return [200, { ok: true }];
     }
@@ -978,8 +1001,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ch = channelFor(r![1],user.id);
       if (ch.kind !== 'thread') throw new HttpError(400,'not a thread');
       if (!can(ch.community_id,user.id,'manage_channels')) requirePerm(ch.community_id,user.id,'manage_threads');
+      if (body.autoArchiveDays !== undefined) {
+        if (![0, 1, 3, 7].includes(body.autoArchiveDays)) throw new HttpError(400, 'choose 0, 1, 3 or 7 days');
+        run('UPDATE channels SET auto_archive_days = ? WHERE id = ?', body.autoArchiveDays, ch.id);
+        audit(ch.community_id, user.id, 'thread.auto-archive', ch.id, body.autoArchiveDays + ' days');
+        broadcast(ch.community_id, { type: 'layout', communityId: ch.community_id });
+        if (body.archived === undefined) return [200, { autoArchiveDays: body.autoArchiveDays }];
+      }
       if (typeof body.archived !== 'boolean') throw new HttpError(400,'choose archive or reopen');
-      run('UPDATE channels SET archived=? WHERE id=?',Number(body.archived),ch.id);
+      run('UPDATE channels SET archived=?, reopened_at=? WHERE id=?',Number(body.archived),now(),ch.id);
       audit(ch.community_id,user.id,body.archived ? 'thread.archive' : 'thread.reopen',ch.id);
       broadcast(ch.community_id,{type:'layout',communityId:ch.community_id});
       return [200,{archived:body.archived}];
@@ -1001,6 +1031,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ch = channelFor(msg.channel_id, user.id); assertCommunity(ch.community_id);
       if (!['text', 'announce'].includes(ch.kind)) throw new HttpError(400, 'threads can start from messages in text channels');
       if (!chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot send messages in this channel');
+      checkVerified(ch.community_id, user.id);
       lim(`thr:${user.id}`, 20, 3600_000);
       const have = one<any>('SELECT id, name FROM channels WHERE parent_message_id = ?', msg.id);
       if (have) return [200, { id: have.id, name: have.name, kind: 'thread', parentChannelId: ch.id, parentMessageId: msg.id }];
@@ -1011,6 +1042,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ch = channelFor(r![1], user.id); assertCommunity(ch.community_id);
       if (ch.kind !== 'forum') throw new HttpError(400, 'not a forum channel');
       if (!chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot post here');
+      checkVerified(ch.community_id, user.id);
       lim(`post:${user.id}`, 20, 3600_000);
       const body = await jbody(req);
       if (body.tags !== undefined && (!Array.isArray(body.tags) || body.tags.length > 5)) throw new HttpError(400,'choose up to five tags');
@@ -1191,6 +1223,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         blocks: all('SELECT u.username FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', user.id),
         sessions: all('SELECT created_at, expires_at, user_agent FROM sessions WHERE user_id = ?', user.id),
         scheduledMessages: all('SELECT channel_id, content, send_at, status, created_at FROM scheduled_messages WHERE author_id = ?', user.id),
+        notes: all('SELECT u.username, n.note FROM user_notes n JOIN users u ON u.id = n.target_id WHERE n.owner_id = ?', user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         reportsFiled: all('SELECT message_id, reason, status, created_at FROM reports WHERE reporter_id = ?', user.id),
       };
@@ -1964,6 +1997,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`msg:${user.id}`, 30, 10_000);
       return postMessage(user, ch, await jbody(req));
     }
+    // ---- private notes about people: only the author can ever read them ----
+    if ((method === 'GET' || method === 'PUT') && m(`/users/${ID}/note`)) {
+      if (method === 'GET') return [200, { note: one<{ note: string }>('SELECT note FROM user_notes WHERE owner_id = ? AND target_id = ?', user.id, r![1])?.note ?? '' }];
+      lim(`note:${user.id}`, 60, 60_000);
+      const raw = (await jbody(req)).note, note = raw === '' ? '' : str(raw, 1, 500, 'note');
+      if (!one('SELECT 1 FROM users WHERE id = ? AND deleted_at IS NULL', r![1])) throw new HttpError(404, 'not found');
+      if (note) run('INSERT INTO user_notes (owner_id, target_id, note, updated_at) VALUES (?,?,?,?) ON CONFLICT (owner_id, target_id) DO UPDATE SET note = excluded.note, updated_at = excluded.updated_at', user.id, r![1], note, now());
+      else run('DELETE FROM user_notes WHERE owner_id = ? AND target_id = ?', user.id, r![1]);
+      return [200, { note }];
+    }
+
     // ---- ban appeals: a banned person asks the community's admins to lift the ban ----
     if (method === 'POST' && m(`/communities/${ID}/appeals`)) {
       assertCommunity(r![1]);
@@ -2484,13 +2528,20 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
   };
   const scheduledTimer = setInterval(() => { try { deliverScheduled(); } catch (e) { console.error('scheduled sweep failed', e); } }, 10_000);
-  sweepDemo(); const sweepTimer = setInterval(sweepDemo, 5 * 60_000);
+  // Threads with auto-archive on close after that many quiet days (last message, creation or reopening, whichever is latest).
+  const archiveQuietThreads = () => {
+    for (const t of all<any>(`SELECT id, community_id FROM channels c WHERE kind = 'thread' AND archived = 0 AND auto_archive_days > 0
+      AND MAX(c.created_at, COALESCE(c.reopened_at, 0), COALESCE((SELECT MAX(created_at) FROM messages WHERE channel_id = c.id), 0)) < ? - auto_archive_days * 86400000`, now())) {
+      run('UPDATE channels SET archived = 1 WHERE id = ?', t.id); broadcast(t.community_id, { type: 'layout', communityId: t.community_id });
+    }
+  };
+  sweepDemo(); const sweepTimer = setInterval(() => { sweepDemo(); try { archiveQuietThreads(); } catch (e) { console.error('thread archive sweep failed', e); } }, 5 * 60_000);
 
   await new Promise<void>((done) => server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', done));
   const port = (server.address() as { port: number }).port;
   return {
     server, port,
-    deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
+    archiveQuietThreads, deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
     close: () => new Promise<void>((done) => {
       media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();

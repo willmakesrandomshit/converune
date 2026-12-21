@@ -1,6 +1,7 @@
 // Converune web client. No framework, no external requests. All user text is rendered with DOM text nodes (never innerHTML).
 import { createIndex } from './search-index.js';
 import { codeBlock } from './highlight.js';
+import { EMOJI_DATA } from './emoji-data.js';
 let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
@@ -144,7 +145,7 @@ function menu(title, box) {
 }
 
 // ---------- safe Markdown (DOM only) ----------
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32}|@everyone)|(\|\|[^|\n]+\|\|)|(__[^_\n]+__)|(#[\w-]+)|(<t:\d{1,11}(?::[tTdDfFR])?>)|(<@&[\w-]{1,40}>)/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(~~[^~\n]+~~)|(https?:\/\/[^\s<]+)|(@[A-Za-z0-9_]{3,32})|(\|\|[^|\n]+\|\|)|(__[^_\n]+__)|(#[\w-]+)|(<t:\d{1,11}(?::[tTdDfFR])?>)|(<@&[\w-]{1,40}>)/g;
 function inline(s, parent) {
   let last = 0;
   for (const m of s.matchAll(INLINE)) {
@@ -180,13 +181,14 @@ function inline(s, parent) {
       if (ro?.color) sp.style.setProperty('--role', ro.color);
       parent.append(sp);
     } else if (m[8]) parent.append(el('u', { textContent: t.slice(2, -2) }));
-    else parent.append(el('span', { className: t === '@' + S.me?.username || t === '@everyone' ? 'mention me' : 'mention', textContent: t }));
+    else parent.append(el('span', { className: t === '@' + S.me?.username || t === '@everyone' || t === '@here' ? 'mention me' : 'mention', textContent: t }));
     last = m.index + t.length;
   }
   if (last < s.length) withEmoji(parent, s.slice(last));
 }
 function md(text) {
   const frag = document.createDocumentFragment();
+  if (/^@silent\s/.test(text)) { text = text.replace(/^@silent\s+/, ''); frag.append(el('span', { className: 'silentmark', title: 'Sent without a notification', role: 'img', 'aria-label': 'Silent message', textContent: '🔕 ' })); }
   for (const part of text.split(/(```[\s\S]*?```)/g)) {
     if (part.length >= 6 && part.startsWith('```') && part.endsWith('```')) { { const pre = codeBlock(part.slice(3, -3), el); pre.append(el('button', { type: 'button', className: 'copyCode', textContent: 'Copy', 'aria-label': 'Copy code', onclick: async (e) => { e.stopPropagation(); const b = e.currentTarget; try { await navigator.clipboard.writeText(pre.querySelector('code').textContent); b.textContent = 'Copied'; } catch { b.textContent = 'Copy failed'; } setTimeout(() => { b.textContent = 'Copy'; }, 2000); } })); frag.append(pre); } continue; }
     const lines = part.split('\n');
@@ -1161,20 +1163,26 @@ async function jumpTo(id) {
 }
 async function react(m, emoji, add) { try { if (S.chan?.e2ee) await sendEvent({ t: 'react', target: m.id, emoji, on: add }); else await api(add ? 'PUT' : 'DELETE', `/messages/${m.id}/reactions/${encodeURIComponent(emoji)}`); } catch (e) { toast(e.message); } }
 const EMOJI = ['👍', '❤️', '😂', '🎉', '🔥', '👀', '🙏', '😮'];
-const EMOJI_SET = [['grin','😀'],['smile','😄'],['joy','😂'],['rofl','🤣'],['wink','😉'],['blush','😊'],['heart_eyes','😍'],['kiss','😘'],['thinking','🤔'],['neutral','😐'],['unamused','😒'],['roll_eyes','🙄'],['sob','😭'],['cry','😢'],['angry','😠'],['scream','😱'],['sweat','😅'],['sunglasses','😎'],['nerd','🤓'],['sleepy','😴'],['party','🥳'],['pleading','🥺'],['skull','💀'],['ghost','👻'],['clown','🤡'],['poop','💩'],['thumbsup','👍'],['thumbsdown','👎'],['clap','👏'],['pray','🙏'],['wave','👋'],['ok_hand','👌'],['victory','✌️'],['muscle','💪'],['eyes','👀'],['raised_hands','🙌'],['handshake','🤝'],['point_up','☝️'],['heart','❤️'],['orange_heart','🧡'],['yellow_heart','💛'],['green_heart','💚'],['blue_heart','💙'],['purple_heart','💜'],['broken_heart','💔'],['sparkling_heart','💖'],['fire','🔥'],['sparkles','✨'],['star','⭐'],['boom','💥'],['100','💯'],['tada','🎉'],['gift','🎁'],['trophy','🏆'],['crown','👑'],['rocket','🚀'],['zap','⚡'],['rainbow','🌈'],['sun','☀️'],['moon','🌙'],['cloud','☁️'],['snowflake','❄️'],['tree','🌲'],['flower','🌸'],['dog','🐶'],['cat','🐱'],['fox','🦊'],['panda','🐼'],['unicorn','🦄'],['bee','🐝'],['butterfly','🦋'],['pizza','🍕'],['burger','🍔'],['fries','🍟'],['taco','🌮'],['cake','🎂'],['cookie','🍪'],['coffee','☕'],['beer','🍺'],['wine','🍷'],['apple','🍎'],['banana','🍌'],['soccer','⚽'],['basketball','🏀'],['game','🎮'],['music','🎵'],['guitar','🎸'],['headphones','🎧'],['camera','📷'],['phone','📱'],['computer','💻'],['bulb','💡'],['book','📖'],['pencil','✏️'],['pushpin','📌'],['lock','🔒'],['key','🔑'],['bell','🔔'],['check','✅'],['x','❌'],['warning','⚠️'],['question','❓'],['exclamation','❗'],['hourglass','⏳'],['car','🚗'],['plane','✈️'],['house','🏠'],['earth','🌍']];
+const EMOJI_COMMON = [['grin','😀'],['smile','😄'],['joy','😂'],['rofl','🤣'],['wink','😉'],['blush','😊'],['heart_eyes','😍'],['kiss','😘'],['thinking','🤔'],['neutral','😐'],['unamused','😒'],['roll_eyes','🙄'],['sob','😭'],['cry','😢'],['angry','😠'],['scream','😱'],['sweat','😅'],['sunglasses','😎'],['nerd','🤓'],['sleepy','😴'],['party','🥳'],['pleading','🥺'],['skull','💀'],['ghost','👻'],['clown','🤡'],['poop','💩'],['thumbsup','👍'],['thumbsdown','👎'],['clap','👏'],['pray','🙏'],['wave','👋'],['ok_hand','👌'],['victory','✌️'],['muscle','💪'],['eyes','👀'],['raised_hands','🙌'],['handshake','🤝'],['point_up','☝️'],['heart','❤️'],['orange_heart','🧡'],['yellow_heart','💛'],['green_heart','💚'],['blue_heart','💙'],['purple_heart','💜'],['broken_heart','💔'],['sparkling_heart','💖'],['fire','🔥'],['sparkles','✨'],['star','⭐'],['boom','💥'],['100','💯'],['tada','🎉'],['gift','🎁'],['trophy','🏆'],['crown','👑'],['rocket','🚀'],['zap','⚡'],['rainbow','🌈'],['sun','☀️'],['moon','🌙'],['cloud','☁️'],['snowflake','❄️'],['tree','🌲'],['flower','🌸'],['dog','🐶'],['cat','🐱'],['fox','🦊'],['panda','🐼'],['unicorn','🦄'],['bee','🐝'],['butterfly','🦋'],['pizza','🍕'],['burger','🍔'],['fries','🍟'],['taco','🌮'],['cake','🎂'],['cookie','🍪'],['coffee','☕'],['beer','🍺'],['wine','🍷'],['apple','🍎'],['banana','🍌'],['soccer','⚽'],['basketball','🏀'],['game','🎮'],['music','🎵'],['guitar','🎸'],['headphones','🎧'],['camera','📷'],['phone','📱'],['computer','💻'],['bulb','💡'],['book','📖'],['pencil','✏️'],['pushpin','📌'],['lock','🔒'],['key','🔑'],['bell','🔔'],['check','✅'],['x','❌'],['warning','⚠️'],['question','❓'],['exclamation','❗'],['hourglass','⏳'],['car','🚗'],['plane','✈️'],['house','🏠'],['earth','🌍']];
+// Short everyday names first, then the rest of Unicode; [name, glyph]
+const EMOJI_TONES = new Set(EMOJI_DATA.filter((e) => e[2]).map((e) => e[1])), COMMON_GLYPHS = new Set(EMOJI_COMMON.map((e) => e[1]));
+const EMOJI_SET = [...EMOJI_COMMON, ...EMOJI_DATA.filter((e) => !COMMON_GLYPHS.has(e[1])).map((e) => [e[0], e[1]])], EMOJI_LONG = new Map(EMOJI_DATA.map((e) => [e[1], e[0]]));
+const SKIN = ['', '\u{1F3FB}', '\u{1F3FC}', '\u{1F3FD}', '\u{1F3FE}', '\u{1F3FF}'];
+const toned = (g) => (prefs.tone && SKIN.includes(prefs.tone) && EMOJI_TONES.has(g) ? g.replace('\uFE0F', '') + prefs.tone : g);
 const emojiName = (e) => { const m = /^:([A-Za-z0-9_]{2,32}):$/.exec(e); return m ? m[1].toLowerCase() : null; };
 function emojiNode(e) { const n = emojiName(e); if (n && S.emoji.has(n)) return emojiImg(n, S.emoji.get(n)); return document.createTextNode(e); }
 function emojiMatches(q, withStickers = false) {
   q = q.toLowerCase();
-  return [...[...S.emoji.keys()].filter((n) => n.includes(q) && (withStickers || !S.stickerNames.has(n))).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.filter(([n]) => n.includes(q)).map(([n, g]) => ({ value: g, label: ':' + n + ':', node: () => document.createTextNode(g) }))];
+  return [...[...S.emoji.keys()].filter((n) => n.includes(q) && (withStickers || !S.stickerNames.has(n))).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.filter(([n, g]) => n.includes(q) || EMOJI_LONG.get(g)?.includes(q)).map(([n, g]) => ({ value: toned(g), label: ':' + n + ':', node: () => document.createTextNode(toned(g)) }))];
 }
 async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = false } = {}) {
   const search = el('input', { type: 'search', placeholder: 'Search emoji', 'aria-label': 'Search emoji', maxlength: 32, autocomplete: 'off' });
   const grid = el('div', { className: 'egrid' });
-  const draw = () => { const q = search.value.trim(); const items = q ? emojiMatches(q, stickers) : [...[...S.emoji.keys()].filter((n) => stickers || !S.stickerNames.has(n)).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.map(([n, g]) => ({ value: g, label: ':' + n + ':', node: () => document.createTextNode(g) }))];
-    grid.replaceChildren(...(items.length ? items.slice(0, 200).map((it) => el('button', { type: 'button', title: it.label, 'aria-label': it.label, onclick: () => { closeDlg(); onPick(it.value); } }, it.node())) : [el('p', { textContent: 'No emoji match that name.' })])); };
+  const draw = () => { const q = search.value.trim().replace(/\s+/g, '_'); const items = q ? emojiMatches(q, stickers) : [...[...S.emoji.keys()].filter((n) => stickers || !S.stickerNames.has(n)).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.map(([n, g]) => ({ value: toned(g), label: ':' + n + ':', node: () => document.createTextNode(toned(g)) }))];
+    grid.replaceChildren(...(items.length ? items.map((it) => el('button', { type: 'button', title: it.label, 'aria-label': it.label, onclick: () => { closeDlg(); onPick(it.value); } }, it.node())) : [el('p', { textContent: 'No emoji match that name.' })])); };
+  const tone = el('div', { className: 'tones', role: 'group', 'aria-label': 'Skin tone' }, ...SKIN.map((t, i) => el('button', { type: 'button', textContent: '✋' + t, 'aria-label': ['Default', 'Light', 'Medium light', 'Medium', 'Medium dark', 'Dark'][i] + ' skin tone', 'aria-pressed': String((prefs.tone ?? '') === t), onclick: (e) => { prefs.tone = t; savePrefs(); for (const b of tone.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); draw(); } })));
   search.oninput = draw; draw();
-  await ask(title, [], { content: el('div', {}, search, grid), onOpen: () => search.focus() });
+  await ask(title, [], { content: el('div', {}, search, tone, grid), onOpen: () => search.focus() });
 }
 // :name autocomplete in the composer
 (() => {
@@ -1187,7 +1195,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     const before = input.value.slice(0, input.selectionStart);
     const tag = /(?:^|\s)([@#])([\w-]*)$/.exec(before);
     if (tag && S.cur && roster.id === S.cur.id) {
-      const names = tag[1] === '#' ? S.cur.channels.filter(c => c.kind !== 'thread').map(c => c.name) : roster.list.map(u => u.username);
+      const names = tag[1] === '#' ? S.cur.channels.filter(c => c.kind !== 'thread').map(c => c.name) : [...roster.list.map(u => u.username), 'everyone', 'here'];
       items = names.filter(n => n.toLowerCase().startsWith(tag[2].toLowerCase()) && n !== tag[2]).slice(0, 8)
         .map(n => ({ value: tag[1] + n, label: tag[1] + n, node: () => document.createTextNode(tag[1]) }));
       if (tag[1] === '@') items.push(...(S.cur.roles ?? []).filter((ro) => ro.name.toLowerCase().startsWith(tag[2].toLowerCase())).slice(0, 8 - items.length)
@@ -1279,6 +1287,11 @@ function threadTools(ch) {
     try { await api('PATCH',`/threads/${ch.id}`,{archived:!ch.archived}); await refresh(); }
     catch(e) { toast(e.message); }
   }));
+  if (!ch.archived && (hasPerm('manage_channels') || hasPerm('manage_threads'))) {
+    const auto = el('select', { 'aria-label': 'Archive automatically', onchange: async () => { try { await api('PATCH', `/threads/${ch.id}`, { autoArchiveDays: Number(auto.value) }); toast('Saved'); await refresh(); } catch (e) { toast(e.message); } } },
+      ...[[0, 'Never auto-archive'], [1, 'Archive after 1 quiet day'], [3, 'After 3 quiet days'], [7, 'After 7 quiet days']].map(([v, t]) => el('option', { value: String(v), textContent: t })));
+    auto.value = String(ch.autoArchiveDays ?? 0); bar.append(auto);
+  }
 }
 function openThread(id) {
   const ch = S.cur?.channels.find((c) => c.id === id); if (!ch) return toast('That thread is not available');
@@ -1335,8 +1348,17 @@ async function checkRolePicks(id) {
     const o = await api('GET', `/communities/${id}/onboarding`);
     if (S.cur?.id !== id || o.mustAccept || !o.newMember || !o.pickRoles?.length) return;
     remember('rolesAsked', id, '1');
+    if (o.questions?.length) return await askQuestions(id, o);
     if (!o.pickRoles.some((r) => r.mine)) await pickRoles(id, o.pickRoles, true);
   } catch { /* not a member */ }
+}
+async function askQuestions(id, o) {
+  const mine = new Set(o.pickRoles.filter((r) => r.mine).map((r) => r.id));
+  const v = await ask('A few questions', [], { ok: 'Done', needsOk: true, cancel: 'Skip', content: el('div', {}, el('p', { className: 'fine', textContent: 'Your answers give you matching roles, which other members can see. Pick as many as you like.' }),
+    ...o.questions.map((q, i) => el('fieldset', { className: 'pickroles' }, el('legend', { textContent: q.title }), ...q.options.map((a, k) => el('label', { className: 'pickrole' }, el('input', { type: 'checkbox', name: `q_${i}_${k}`, checked: mine.has(a.roleId) }), el('span', { textContent: a.label })))))) });
+  if (!v) return;
+  const asked = new Set(o.questions.flatMap((q) => q.options.map((a) => a.roleId))), picked = o.questions.flatMap((q, i) => q.options.filter((_, k) => v[`q_${i}_${k}`] === 'on').map((a) => a.roleId));
+  try { await api('PUT', `/communities/${id}/my-roles`, { roles: [...new Set([...[...mine].filter((x) => !asked.has(x)), ...picked])] }); toast('Welcome aboard'); await refresh(); } catch (e) { toast(e.message); }
 }
 async function pickRoles(id, list, first = false) {
   if (!list) { try { list = (await api('GET', `/communities/${id}/onboarding`)).pickRoles ?? []; } catch (e) { toast(e.message); return; } }
@@ -1455,7 +1477,10 @@ function channelMenu(ch) {
     prefs.muted = prefs.muted.includes(ch.id) ? prefs.muted.filter(x => x !== ch.id) : [...prefs.muted,ch.id];
     savePrefs(); drawSidebar(); drawNav(); updateTitle(); closeDlg();
   };
-  menu('# '+ch.name, el('div', {}, el('div',{className:'row'},
+  const level = el('select', { 'aria-label': 'Notifications for this channel', onchange: (e) => { prefs.chanNotify = { ...prefs.chanNotify }; if (e.target.value) prefs.chanNotify[ch.id] = e.target.value; else delete prefs.chanNotify[ch.id]; savePrefs(); toast('Saved on this device'); } },
+    ...[['', 'Use my default'], ['all', 'Every message'], ['mentions', 'Mentions only']].map(([v, t]) => el('option', { value: v, textContent: t })));
+  level.value = prefs.chanNotify?.[ch.id] ?? '';
+  menu('# '+ch.name, el('div', {}, el('label', {}, 'Alert me for', level), el('div',{className:'row'},
     btn('Open chat', () => { closeDlg(); open(ch); }),
     btn('Copy channel link', () => { closeDlg(); copyLink(ch.id); }),
     btn(prefs.muted.includes(ch.id) ? 'Unmute' : 'Mute', toggle),
@@ -1938,7 +1963,14 @@ async function showProfile(username) {
       if (v) try { await api('PUT', `/communities/${S.cur.id}/members/${u.id}/roles`, { roles: roles.filter((ro) => v['r_' + ro.id] === 'on').map((ro) => ro.id) }); refreshMembersSoon(true); toast('Roles updated'); } catch (e) { toast(e.message); }
     }));
   }
-  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.displayName || u.username, ...badgeEls(u.badges)), u.displayName && el('small',{textContent:'@'+u.username}), u.pronouns && el('small',{textContent:u.pronouns}), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', { className: 'pbio', textContent: u.bio ?? (mine ? 'You have not written a bio yet.' : 'No bio.') }), el('div', { className: 'row' }, ...acts)) });
+  let noteBox = null;
+  if (!mine) {
+    const note = el('textarea', { rows: 2, maxLength: 500, placeholder: 'Only you can see this', 'aria-label': 'Private note about ' + u.username, disabled: true }); let saved = '';
+    api('GET', `/users/${u.id}/note`).then((r) => { note.value = saved = r.note; note.disabled = false; }, () => {});
+    note.onchange = async () => { if (note.value.trim() === saved) return; try { saved = (await api('PUT', `/users/${u.id}/note`, { note: note.value.trim() })).note; toast('Note saved'); } catch (e) { toast(e.message); } };
+    noteBox = el('label', { className: 'pnote' }, 'Private note', note);
+  }
+  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.displayName || u.username, ...badgeEls(u.badges)), u.displayName && el('small',{textContent:'@'+u.username}), u.pronouns && el('small',{textContent:u.pronouns}), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', { className: 'pbio', textContent: u.bio ?? (mine ? 'You have not written a bio yet.' : 'No bio.') }), noteBox, el('div', { className: 'row' }, ...acts)) });
 }
 function pickImage(kind) {
   const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
@@ -2080,7 +2112,23 @@ $('#manage').onclick = async () => {
           btn('Accept', () => decide(a, 'accept')), btn('Decline', () => decide(a, 'deny'), 'danger'))) : [el('p', { className: 'fine', textContent: 'No appeals waiting.' })])); }
       { const ob = await api('GET', `/communities/${c.id}/onboarding`).catch(() => ({})), am = await api('GET', `/communities/${c.id}/automod`).catch(() => ({ words: [], encrypted: false }));
         box.append(section('Rules and welcome'), el('p', { className: 'fine', textContent: 'When rules are required, people who join afterwards must agree before they can post. Existing members are not affected.' }),
-          btn('Edit rules', async () => { closeDlg(); const v = await ask('Rules and welcome', [{ name: 'welcome', label: 'Welcome message (optional)', value: ob.welcome ?? '', max: 500, required: false }, { name: 'rules', label: 'Rules', value: ob.rules ?? '', max: 2000, required: false }, { name: 'required', label: 'Require agreement before posting', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] }], { ok: 'Save' }); if (!v) return; try { await api('PUT', `/communities/${c.id}/onboarding`, { welcome: v.welcome || null, rules: v.rules || null, required: v.required === 'yes' }); toast('Saved'); } catch (e) { toast(e.message); } }),
+          btn('Edit rules', async () => { closeDlg(); const v = await ask('Rules and welcome', [{ name: 'welcome', label: 'Welcome message (optional)', value: ob.welcome ?? '', max: 500, required: false }, { name: 'rules', label: 'Rules', value: ob.rules ?? '', max: 2000, required: false }, { name: 'required', label: 'Require agreement before posting', type: 'select', options: ob.required ? [['yes', 'Yes'], ['no', 'No']] : [['no', 'No'], ['yes', 'Yes']] }], { ok: 'Save' }); if (!v) return; try { await api('PUT', `/communities/${c.id}/onboarding`, { welcome: v.welcome || null, rules: v.rules || null, required: v.required === 'yes' }); toast('Saved'); } catch (e) { toast(e.message); } }),
+          btn('Questions for new members', async () => {
+            const pick = ob.pickRoles ?? [];
+            if (!pick.length) return toast('First create a role and tick "Members can pick this role"');
+            closeDlg();
+            const v = await ask('Questions for new members', [{ name: 'body', label: 'One question per line: Question | Answer = Role | Answer = Role', max: 4000, required: false, value: (ob.questions ?? []).map((q) => [q.title, ...q.options.map((a) => a.label + ' = ' + (pick.find((x) => x.id === a.roleId)?.name ?? ''))].join(' | ')).join('\n') }],
+              { ok: 'Save', content: el('p', { className: 'fine', textContent: 'Up to 5 questions with 10 answers each. Roles members can pick: ' + pick.map((x) => x.name).join(', ') + '.' }) });
+            if (!v) return;
+            try {
+              const questions = v.body.split('\n').map((x) => x.trim()).filter(Boolean).map((line) => { const [title, ...opts] = line.split('|').map((x) => x.trim());
+                return { title, options: opts.map((o) => { const cut = o.lastIndexOf('='), name = o.slice(cut + 1).trim(), ro = pick.find((x) => x.name.toLowerCase() === name.toLowerCase()); if (cut < 1 || !ro) throw new Error(`No pickable role matches "${o}"`); return { label: o.slice(0, cut).trim(), roleId: ro.id }; }) }; });
+              await api('PUT', `/communities/${c.id}/onboarding`, { welcome: ob.welcome, rules: ob.rules, required: ob.required, questions }); toast('Saved');
+            } catch (e) { toast(e.message); }
+          }),
+          btn('Verification level', async () => { closeDlg(); const levels = [['0', 'None'], ['1', 'Account at least 5 minutes old'], ['2', 'Also a member here for 10 minutes']], cur = String(ob.verification ?? 0);
+            const v = await ask('Who can post', [{ name: 'level', label: 'New people must wait. Admins, bots and anyone you gave a role are exempt.', type: 'select', options: [...levels].sort((a, b) => (b[0] === cur) - (a[0] === cur)) }], { ok: 'Save' }); if (!v) return;
+            try { await api('PUT', `/communities/${c.id}/onboarding`, { welcome: ob.welcome, rules: ob.rules, required: ob.required, verification: Number(v.level) }); toast('Saved'); } catch (e) { toast(e.message); } }),
           section('Auto-moderation'), el('p', { className: 'fine', textContent: am.encrypted ? 'This community is end-to-end encrypted, so the server cannot read messages and auto-moderation cannot run. It works in unencrypted communities only.' : 'Blocks messages from members (not admins) before they are stored. Each block is recorded in the audit log without the message text.' }),
           btn('Edit rules for blocking', async () => { closeDlg(); const v = await ask('Auto-moderation', [{ name: 'words', label: 'Blocked words, comma separated', value: (am.words ?? []).join(', '), max: 1000, required: false }, { name: 'links', label: 'Block links', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] }, { name: 'mentions', label: 'Max mentions per message (0 = no limit)', value: String(am.maxMentions ?? 0), max: 2 }], { ok: 'Save' }); if (!v) return; try { await api('PUT', `/communities/${c.id}/automod`, { words: v.words.split(',').map((x) => x.trim()).filter(Boolean), blockLinks: v.links === 'yes', maxMentions: Number(v.mentions) || 0 }); toast('Saved'); } catch (e) { toast(e.message); } }));
         const { sounds } = await api('GET', `/communities/${c.id}/sounds`).catch(() => ({ sounds: [] }));
@@ -2316,10 +2364,11 @@ function onIncoming(m) {
   if (!list) for (const c of S.communities) { ch = c.channels.find((x) => x.id === m.channelId); if (ch) { list = ch; break; } }
   if (!list) return;
   const roleIds = S.communities?.find((c) => c.channels?.some((ch) => ch.id === m.channelId))?.roleIds ?? [];
-  const mention = new RegExp(`@(${S.me.username}|everyone)\\b`, 'i').test(m.content) || roleIds.some((id) => String(m.content).includes(`<@&${id}>`));
+  const mention = new RegExp(`@(${S.me.username}|everyone|here)\\b`, 'i').test(m.content) || roleIds.some((id) => String(m.content).includes(`<@&${id}>`));
   list.unread += 1; if (mention) list.mentions += 1;
   drawNav(); drawSidebar(); updateTitle();
-  if (S.me.presence === 'dnd' || isMuted(m.channelId) || prefs.notify === 'none' || inQuietHours() || (prefs.notify === 'mentions' && !mention && !isDm)) return;
+  const level = prefs.notify === 'none' ? 'none' : (prefs.chanNotify?.[m.channelId] ?? prefs.notify); // a channel can override the default, but "Nothing" silences everything
+  if (S.me.presence === 'dnd' || isMuted(m.channelId) || level === 'none' || inQuietHours() || /^@silent\s/.test(m.content ?? '') || (level === 'mentions' && !mention && !isDm)) return;
   if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? 'New encrypted message' : m.content.slice(0, 140), tag: m.channelId, silent: true });
 }
 

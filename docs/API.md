@@ -104,3 +104,6 @@ The GitHub Actions `sdk` job builds, installs and checks the JavaScript tarball 
 
 ## Ban appeals
 `POST /api/communities/:id/appeals` `{message}` (banned people only) · `GET /api/appeals` (your own, with `status` and the admin's `note`) · `GET /api/communities/:id/appeals` (admins: waiting appeals) · `POST /api/appeals/:id/resolve` `{action: accept|deny, note?}` (admins; accept lifts the ban). A refused join returns `403 banned` with `communityId` so a client can offer an appeal.
+
+## Onboarding, notes and thread auto-archive
+`PUT /api/communities/:id/onboarding` also takes `verification` (0, 1, 2) and `questions` `[{title, options:[{label, roleId}]}]` (admins; roles must be pickable) · `GET|PUT /api/users/:id/note` `{note}` (private to you) · `PATCH /api/threads/:id` `{autoArchiveDays: 0|1|3|7}`.

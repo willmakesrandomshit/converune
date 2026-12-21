@@ -517,3 +517,6 @@ dialog code.vlink{display:block;background:var(--panel);padding:.6rem .7rem;bord
   #menu,#attach,#emobtn,#recordNote,#chat>header button.icon{position:relative}
   #menu::after,#attach::after,#emobtn::after,#recordNote::after,#chat>header button.icon::after,#msgs li .more::after{content:"";position:absolute;inset:-9px -1px}
 }
+
+.tones{display:flex;gap:2px;margin-top:.5rem}.tones button{background:transparent;border:1px solid transparent;font-size:1.15rem;padding:.2rem .35rem;border-radius:8px}.tones button[aria-pressed=true]{border-color:var(--ember)}
+.pnote textarea{width:100%}

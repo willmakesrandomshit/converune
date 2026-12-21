@@ -12,7 +12,7 @@
     "start": "node src/main.ts",
     "test": "node --test \"test/*.test.ts\"",
     "typecheck": "tsc -p .",
-    "e2e": "node e2e/two-users.e2e.ts && node e2e/features.e2e.ts && node e2e/workspace.e2e.ts && node e2e/forward.e2e.ts && node e2e/passkeys.e2e.ts && node e2e/accessibility.e2e.ts && node e2e/background.e2e.ts && node e2e/device.e2e.ts && node e2e/admin.e2e.ts",
+    "e2e": "node e2e/two-users.e2e.ts && node e2e/features.e2e.ts && node e2e/workspace.e2e.ts && node e2e/forward.e2e.ts && node e2e/passkeys.e2e.ts && node e2e/accessibility.e2e.ts && node e2e/background.e2e.ts && node e2e/device.e2e.ts && node e2e/admin.e2e.ts && node e2e/parity.e2e.ts",
     "bench:phone": "node scripts/bench-phone.ts",
     "bench": "node scripts/bench.ts",
     "shots": "node scripts/shots.ts",

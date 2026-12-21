@@ -87,6 +87,9 @@ CREATE TABLE IF NOT EXISTS blocks (
   blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at INTEGER NOT NULL, PRIMARY KEY (blocker_id, blocked_id));
+CREATE TABLE IF NOT EXISTS user_notes (
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, target_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  note TEXT NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (owner_id, target_id));
 CREATE TABLE IF NOT EXISTS scheduled_messages (
   id TEXT PRIMARY KEY, author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, content TEXT NOT NULL,
@@ -104,6 +107,8 @@ const COLUMNS: [string, string, string][] = [
   ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'vanity', 'TEXT'],
   ['roles', 'self_assign', 'INTEGER NOT NULL DEFAULT 0'],
+  ['communities', 'questions', "TEXT NOT NULL DEFAULT '[]'"], ['communities', 'verification', 'INTEGER NOT NULL DEFAULT 0'],
+  ['channels', 'auto_archive_days', 'INTEGER NOT NULL DEFAULT 0'], ['channels', 'reopened_at', 'INTEGER'],
   ['messages', 'crosspost', 'TEXT'],
   ['channels', 'kind', "TEXT NOT NULL DEFAULT 'text'"],
   ['members', 'timeout_until', 'INTEGER'],
