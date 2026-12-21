@@ -1844,7 +1844,17 @@ const inviteLink = (code) => location.origin + BASE + '/app#/invite/' + encodeUR
 const inviteCode = (v) => { const t = String(v).trim(); const m = t.match(/#\/invite\/([\w-]+)/); return m ? decodeURIComponent(m[1]) : t.replace(/^.*\//, ''); };
 // Refresh and land in one community. Setting S.cur first makes refresh() pick it, so no second pick races it.
 async function goToCommunity(id) { S.mode = 'community'; S.cur = { id }; S.chan = null; await refresh(); if (S.cur?.id !== id) pick(id); }
-async function joinByCode(code) { try { const c = await api('POST', `/invites/${encodeURIComponent(code)}/join`); S.e2ee?.gone.delete(c.id); await goToCommunity(c.id); toast('Joined ' + c.name); } catch (e) { toast(e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message); } }
+async function joinByCode(code) { try { const c = await api('POST', `/invites/${encodeURIComponent(code)}/join`); S.e2ee?.gone.delete(c.id); await goToCommunity(c.id); toast('Joined ' + c.name); } catch (e) { if (e.message === 'banned' && e.data?.communityId) return appealDialog(e.data.communityId); toast(e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message); } }
+// A banned person can ask the community's admins to lift the ban. Shows an earlier answer instead of a second form while one is waiting.
+async function appealDialog(communityId) {
+  let mine = []; try { mine = (await api('GET', '/appeals')).appeals.filter((a) => a.communityId === communityId); } catch {}
+  const last = mine[0];
+  if (last?.status === 'pending') return toast('You are banned from this community. Your appeal is waiting for review.');
+  const content = last?.status === 'denied' ? el('p', { className: 'fine', textContent: 'Your last appeal was declined' + (last.note ? ': ' + last.note : '.') + ' You can appeal again after 7 days.' }) : undefined;
+  const v = await ask('You are banned from this community', [{ name: 'content', label: 'Why should the ban be lifted? Admins will read this.', max: 1000 }], { ok: 'Send appeal', cancel: 'Close', content });
+  if (!v) return;
+  try { await api('POST', `/communities/${communityId}/appeals`, { message: v.content }); toast('Appeal sent. Check back by trying the invite again.'); } catch (e) { toast(e.message); }
+}
 async function joinCommunity() { const v = await ask('Join a community', [{ name: 'code', label: 'Invite link or code', max: 300, placeholder: 'https://… or a code' }], { ok: 'Join' }); if (v) await joinByCode(inviteCode(v.code)); }
 async function copyText(text, done = 'Copied') { try { await navigator.clipboard.writeText(text); toast(done); } catch { toast('Copy failed: select the text instead'); } }
 async function discover() {
@@ -2014,7 +2024,7 @@ $('#people').onclick = async () => {
 };
 function auditList(entries) {
   const search = el('input',{type:'search',placeholder:'Filter by action, person or date','aria-label':'Filter moderation log'});
-  const rows = entries.map(e => el('p',{className:'fine',textContent:[new Date(e.created_at).toLocaleString(), S.names.get(e.actor_id) ?? 'unknown',e.action,S.names.get(e.target) ?? e.target?.slice(0,8),e.detail].filter(Boolean).join(' · ')}));
+  const rows = entries.map(e => el('p',{className:'fine',textContent:[new Date(e.created_at).toLocaleString(), e.actor ?? S.names.get(e.actor_id) ?? 'unknown',e.action,S.names.get(e.target) ?? e.target?.slice(0,8),e.detail].filter(Boolean).join(' · ')}));
   search.oninput = () => { for (const row of rows) row.hidden = !row.textContent.toLowerCase().includes(search.value.toLowerCase()); };
   return el('div',{},section('Moderation log'),search,el('div',{className:'auditList'},...rows));
 }
@@ -2059,6 +2069,15 @@ $('#manage').onclick = async () => {
         ...roles.map((ro,i) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : ''), ro.selfAssign ? el('span', { className: 'rtag', textContent: 'members pick' }) : null), i>0 && btn('Move up',()=>reorder(i,-1)), i<roles.length-1 && btn('Move down',()=>reorder(i,1)), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
         btn('New role', () => roleForm(null)));
       for (const sw of box.querySelectorAll('.swatch')) { const ro = roles[[...box.querySelectorAll('.swatch')].indexOf(sw)]; if (ro?.color) sw.style.setProperty('background', ro.color); }
+      { const { appeals } = await api('GET', `/communities/${c.id}/appeals`).catch(() => ({ appeals: [] }));
+        const decide = async (a, action) => {
+          let note;
+          if (action === 'deny') { closeDlg(); const v = await ask('Decline appeal', [{ name: 'note', label: 'Note to ' + a.username + ' (optional)', max: 500, required: false }], { ok: 'Decline' }); if (!v) return; note = v.note || undefined; }
+          try { await api('POST', `/appeals/${a.id}/resolve`, { action, note }); toast(action === 'accept' ? a.username + ' is unbanned' : 'Appeal declined'); } catch (e) { toast(e.message); }
+          if (action === 'accept') fill();
+        };
+        box.append(section(`Ban appeals (${appeals.length})`), ...(appeals.length ? appeals.map((a) => item(el('span', {}, el('b', { textContent: a.username }), a.banReason ? ' · banned for: ' + a.banReason : '', el('br'), a.message),
+          btn('Accept', () => decide(a, 'accept')), btn('Decline', () => decide(a, 'deny'), 'danger'))) : [el('p', { className: 'fine', textContent: 'No appeals waiting.' })])); }
       { const ob = await api('GET', `/communities/${c.id}/onboarding`).catch(() => ({})), am = await api('GET', `/communities/${c.id}/automod`).catch(() => ({ words: [], encrypted: false }));
         box.append(section('Rules and welcome'), el('p', { className: 'fine', textContent: 'When rules are required, people who join afterwards must agree before they can post. Existing members are not affected.' }),
           btn('Edit rules', async () => { closeDlg(); const v = await ask('Rules and welcome', [{ name: 'welcome', label: 'Welcome message (optional)', value: ob.welcome ?? '', max: 500, required: false }, { name: 'rules', label: 'Rules', value: ob.rules ?? '', max: 2000, required: false }, { name: 'required', label: 'Require agreement before posting', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] }], { ok: 'Save' }); if (!v) return; try { await api('PUT', `/communities/${c.id}/onboarding`, { welcome: v.welcome || null, rules: v.rules || null, required: v.required === 'yes' }); toast('Saved'); } catch (e) { toast(e.message); } }),

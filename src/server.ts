@@ -1363,7 +1363,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`join:${user.id}`, 20, 60_000);
       const c = one<any>("SELECT id, name FROM communities WHERE id = ? AND kind = 'community' AND public = 1", r![1]);
       if (!c) throw new HttpError(404, 'not found');
-      if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', c.id, user.id)) throw new HttpError(403, 'banned');
+      if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', c.id, user.id)) throw new HttpError(403, 'banned', { communityId: c.id });
       if (!role(c.id, user.id)) {
         checkJoin(c.id);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', c.id, user.id, 'member', now());
@@ -1510,7 +1510,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       let inv = one<any>('SELECT * FROM invites WHERE code_hash = ?', sha(r![1]));
       if (!inv) { const v = one<any>('SELECT id FROM communities WHERE vanity = ?', r![1].toLowerCase()); if (v) inv = { community_id: v.id, code_hash: null, vanity: true }; }
       if (!inv || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)) throw new HttpError(404, 'invalid invite');
-      if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', inv.community_id, user.id)) throw new HttpError(403, 'banned');
+      if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', inv.community_id, user.id)) throw new HttpError(403, 'banned', { communityId: inv.community_id });
       if (!role(inv.community_id, user.id)) {
         checkJoin(inv.community_id);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', inv.community_id, user.id, 'member', now());
@@ -1569,7 +1569,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/audit`)) {
       requirePerm(r![1], user.id, 'view_audit');
-      return [200, { entries: all('SELECT actor_id, action, target, detail, created_at FROM audit_log WHERE community_id = ? ORDER BY id DESC LIMIT 100', r![1]) }];
+      return [200, { entries: all('SELECT a.actor_id, u.username AS actor, a.action, a.target, a.detail, a.created_at FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE a.community_id = ? ORDER BY a.id DESC LIMIT 100', r![1]) }];
     }
     if (method === 'GET' && m(`/communities/${ID}/reports`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
@@ -1961,6 +1961,44 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`msg:${user.id}`, 30, 10_000);
       return postMessage(user, ch, await jbody(req));
     }
+    // ---- ban appeals: a banned person asks the community's admins to lift the ban ----
+    if (method === 'POST' && m(`/communities/${ID}/appeals`)) {
+      assertCommunity(r![1]);
+      lim(`appeal:${user.id}`, 5, 3600_000);
+      if (!one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', r![1], user.id)) throw new HttpError(400, 'you are not banned from this community');
+      const message = str((await jbody(req)).message, 10, 1000, 'message');
+      if (one("SELECT 1 FROM appeals WHERE community_id = ? AND user_id = ? AND status = 'pending'", r![1], user.id)) throw new HttpError(409, 'you already have an appeal waiting for review');
+      if (one("SELECT 1 FROM appeals WHERE community_id = ? AND user_id = ? AND status = 'denied' AND resolved_at > ?", r![1], user.id, now() - 7 * 86400_000)) throw new HttpError(429, 'a previous appeal was declined; you can appeal again after 7 days');
+      const id = randomUUID();
+      run('INSERT INTO appeals (id, community_id, user_id, message, created_at) VALUES (?,?,?,?,?)', id, r![1], user.id, message, now());
+      audit(r![1], user.id, 'appeal.submit', id);
+      return [201, { id }];
+    }
+    if (method === 'GET' && path === '/appeals') {
+      return [200, { appeals: all<any>('SELECT a.id, a.community_id, c.name AS community, a.message, a.status, a.note, a.created_at FROM appeals a JOIN communities c ON c.id = a.community_id WHERE a.user_id = ? ORDER BY a.created_at DESC LIMIT 20', user.id)
+        .map((a) => ({ id: a.id, communityId: a.community_id, community: a.community, message: a.message, status: a.status, note: a.note, createdAt: a.created_at })) }];
+    }
+    if (method === 'GET' && m(`/communities/${ID}/appeals`)) {
+      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      return [200, { appeals: all<any>("SELECT a.id, u.username, a.message, a.created_at, b.reason AS banReason FROM appeals a JOIN users u ON u.id = a.user_id LEFT JOIN bans b ON b.community_id = a.community_id AND b.user_id = a.user_id WHERE a.community_id = ? AND a.status = 'pending' ORDER BY a.created_at", r![1])
+        .map((a) => ({ id: a.id, username: a.username, message: a.message, banReason: a.banReason ?? null, createdAt: a.created_at })) }];
+    }
+    if (method === 'POST' && m(`/appeals/${ID}/resolve`)) {
+      const ap = one<any>("SELECT * FROM appeals WHERE id = ? AND status = 'pending'", r![1]);
+      if (!ap) throw new HttpError(404, 'not found');
+      requireRole(ap.community_id, user.id, 'admin');
+      const b = await jbody(req);
+      const accept = b.action === 'accept';
+      if (b.action !== 'accept' && b.action !== 'deny') throw new HttpError(400, 'action must be accept or deny');
+      const note = b.note == null || b.note === '' ? null : str(b.note, 1, 500, 'note');
+      tx(() => {
+        run('UPDATE appeals SET status = ?, note = ?, resolved_by = ?, resolved_at = ? WHERE id = ?', accept ? 'accepted' : 'denied', note, user.id, now(), ap.id);
+        if (accept) run('DELETE FROM bans WHERE community_id = ? AND user_id = ?', ap.community_id, ap.user_id);
+      });
+      audit(ap.community_id, user.id, accept ? 'appeal.accept' : 'appeal.deny', ap.user_id);
+      return [200, { ok: true }];
+    }
+
     // ---- scheduled messages: plaintext communities only (the server cannot encrypt for a user) ----
     if (method === 'GET' && path === '/scheduled') {
       return [200, { scheduled: all<any>("SELECT id, channel_id, content, send_at, status, error FROM scheduled_messages WHERE author_id = ? AND (status = 'pending' OR created_at > ?) ORDER BY send_at LIMIT 100", user.id, now() - 86400_000)

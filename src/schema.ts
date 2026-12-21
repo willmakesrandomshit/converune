@@ -33,6 +33,10 @@ CREATE TABLE IF NOT EXISTS members (
 CREATE TABLE IF NOT EXISTS bans (
   community_id TEXT NOT NULL, user_id TEXT NOT NULL, banned_by TEXT NOT NULL,
   reason TEXT, created_at INTEGER NOT NULL, PRIMARY KEY (community_id, user_id));
+CREATE TABLE IF NOT EXISTS appeals (
+  id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', note TEXT, created_at INTEGER NOT NULL, resolved_by TEXT, resolved_at INTEGER);
+CREATE INDEX IF NOT EXISTS appeals_by_community ON appeals (community_id, status);
 CREATE TABLE IF NOT EXISTS channels (
   id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE,
   name TEXT NOT NULL, created_at INTEGER NOT NULL, kind TEXT NOT NULL DEFAULT 'text');

@@ -101,3 +101,6 @@ The GitHub Actions `sdk` job builds, installs and checks the JavaScript tarball 
 
 ## Scheduled messages
 `POST /api/channels/:id/scheduled` `{content, sendAt}` (ms epoch, 30 s to 30 days ahead; plaintext communities only) · `GET /api/scheduled` (your pending items and those from the last 24 h, with `status` pending|sent|failed and `error`) · `DELETE /api/scheduled/:id` (cancel a pending one).
+
+## Ban appeals
+`POST /api/communities/:id/appeals` `{message}` (banned people only) · `GET /api/appeals` (your own, with `status` and the admin's `note`) · `GET /api/communities/:id/appeals` (admins: waiting appeals) · `POST /api/appeals/:id/resolve` `{action: accept|deny, note?}` (admins; accept lifts the ban). A refused join returns `403 banned` with `communityId` so a client can offer an appeal.
