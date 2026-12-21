@@ -41,8 +41,8 @@ Accounts (scrypt, sessions with device list and revoke, TOTP 2FA, recovery codes
 - Voice across real networks (no TURN; symmetric NAT/CGNAT users will fail), more than 2 participants (mesh code written, only the 2-peer path tested), Safari/Firefox (only Chromium tested).
 - Desktop notifications, quiet hours, bot tokens via a real bot client, webhook posting from an external service: implemented; covered only by API tests or not at all in a browser.
 - Accessibility: keyboard use, `<dialog>` focus trapping, ARIA labels and reduced-motion/high-contrast are implemented; **no screen-reader testing and no formal audit**.
-- Message list is capped at 400 DOM rows with "Load older"; not virtualised; not tested with very large histories.
-- Backups are written but **a restore has never been rehearsed**.
+- Message list is windowed to 150 DOM rows (50 on first load, "Load older" pages in more, memory trimmed at 1,200). Measured in Chromium on a 500-message channel: scrolling back to the first message never exceeds 150 rows. Not tested above 500 messages or on low-end phones.
+- Backups are written every 6 h and can be verified and restored with `node src/ops.ts` (covered by `test/backup-restore.test.ts`, including a restored database signing a user in). Optional encrypted off-site copies are covered by tests. **Not yet rehearsed against the real production database or a real off-site drive.**
 - No admin UI; moderation of the hosted instance is via API/CLI. No automated abuse or illegal-content detection.
 - Mobile layout checked only at 390 px in Chromium emulation.
 - Single node, single SQLite file on a personal Mac: no failover, no off-site backups.
