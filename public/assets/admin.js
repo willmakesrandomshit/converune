@@ -41,8 +41,19 @@ async function loadUsers(q = '') {
   }
   if (!users.length) tb.append(el('tr', {}, el('td', { colSpan: 4, textContent: 'No matching users.' })));
 }
+async function loadGif() {
+  const g = await api('GET', '/admin/gif-key');
+  $('#gifstate').textContent = g.set ? 'GIFs are on.' + (g.fixed ? ' The key is set in the server settings.' : '') : 'GIFs are off. Paste a GIPHY key to turn them on.';
+  $('#gifform').hidden = g.fixed; $('#gifoff').hidden = !g.set || g.fixed;
+}
+$('#gifform').addEventListener('submit', async (e) => {
+  e.preventDefault(); const input = e.target.elements.key, key = input.value.trim(), button = e.target.querySelector('button'); input.value = ''; button.disabled = true; $('#gifmsg').textContent = 'Checking with GIPHY…';
+  try { await api('PUT', '/admin/gif-key', { key }); $('#gifmsg').textContent = 'Saved. GIFs are on; reload the app to see them.'; await loadGif(); } catch (x) { $('#gifmsg').textContent = x.message; }
+  button.disabled = false;
+});
+$('#gifoff').addEventListener('click', async () => { try { await api('DELETE', '/admin/gif-key'); $('#gifmsg').textContent = 'Key removed.'; await loadGif(); } catch (x) { $('#gifmsg').textContent = x.message; } });
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); loadUsers(new FormData(e.target).get('q') || ''); });
 (async () => {
   try { await loadStats(); } catch { $('#denied').hidden = false; return; }
-  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers()]);
+  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif()]);
 })();

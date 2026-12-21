@@ -20,6 +20,13 @@
       <form id="search"><label>Search usernames <input name="q" maxlength="32" autocomplete="off"></label><button>Search</button></form>
       <table id="users"><thead><tr><th>Username</th><th>Joined</th><th>Status</th><th></th></tr></thead><tbody></tbody></table>
     </section>
+    <section aria-labelledby="h-gif"><h2 id="h-gif">GIF picker</h2>
+      <p id="gifstate"></p>
+      <form id="gifform" autocomplete="off"><label>GIPHY API key <input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="128" required></label><button>Save key</button></form>
+      <p class="meta">Goes only to this server. It is checked with GIPHY, stored in a private file and never shown again.</p>
+      <button id="gifoff" class="danger" hidden>Remove key</button>
+      <p id="gifmsg" role="status"></p>
+    </section>
     <p id="msg" role="status"></p>
   </div>
 </main>

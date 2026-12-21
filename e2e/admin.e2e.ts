@@ -1,16 +1,21 @@
 // Clicks through the platform admin console in a real browser: denied state, stats, report handling, search, suspend.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.ts';
-import { call, reg } from '../test/helpers.ts';
+import { call, reg, PW } from '../test/helpers.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'cv-admin-')), dbPath = join(dir, 't.db');
-const app = await createApp({ dbPath, rateLimit: false, basePath: '/converune' });
-const base = `http://localhost:${app.port}/converune`;
+const GOOD = 'goodkey0123456789abcd';
+const giphy = createServer((q, r) => { const ok = q.url!.includes('api_key=' + GOOD + '&'); r.writeHead(ok ? 200 : 401, { 'content-type': 'application/json' }); r.end(JSON.stringify(ok ? { data: [] } : {})); });
+await new Promise<void>((r) => giphy.listen(0, '127.0.0.1', r));
+const opts = { dbPath, dataDir: dir, rateLimit: false, basePath: '/converune', gifBase: `http://127.0.0.1:${(giphy.address() as any).port}` };
+let app = await createApp(opts);
+let base = `http://localhost:${app.port}/converune`;
 const browser = await chromium.launch();
 try {
   const boss = await reg(base, 'console_boss'), troll = await reg(base, 'console_troll');
@@ -34,6 +39,16 @@ try {
   await p.click('#users button:has-text("Suspend")'); await p.waitForSelector('#users button:has-text("Unsuspend")');
   assert.equal((await call(base, 'GET', '/me', troll.token)).status, 401);
   await p.click('#users button:has-text("Unsuspend")'); await p.waitForSelector('#users td:has-text("active")');
+  // GIPHY key: a bad key is refused, a good one is stored privately, never echoed, survives a restart and can be removed
+  const file = join(dir, 'giphy.key'), gifs = async () => (await call(base, 'GET', '/config')).data.gifs;
+  const save = async (k: string, say: string) => { await p.fill('#gifform input', k); await p.click('#gifform button'); await p.waitForSelector(`#gifmsg:has-text("${say}")`); assert.equal(await p.inputValue('#gifform input'), ''); };
+  await save('badkey0123456789abcd', 'did not accept'); assert.equal(existsSync(file), false); assert.equal(await gifs(), false);
+  await save(GOOD, 'GIFs are on'); assert.equal(await gifs(), true); assert.equal(readFileSync(file, 'utf8'), GOOD); assert.equal(statSync(file).mode & 0o777, 0o600);
+  await call(base, 'POST', '/login', null, { username: 'console_troll', password: PW }).then(async (r) => { for (const m of ['GET', 'PUT', 'DELETE']) assert.equal((await call(base, m, '/admin/gif-key', r.data.token, m === 'PUT' ? { key: GOOD } : undefined)).status, 404); });
+  for (const path of ['/admin/gif-key', '/config', '/admin/stats', '/me/export']) assert.doesNotMatch(JSON.stringify((await call(base, 'GET', path, boss.token)).data), /goodkey/);
+  const q = new DatabaseSync(dbPath, { readOnly: true }); assert.doesNotMatch(JSON.stringify(q.prepare("SELECT * FROM audit_log WHERE action LIKE 'gif%'").all()), /goodkey/); q.close();
+  await app.close(); app = await createApp(opts); base = `http://localhost:${app.port}/converune`; assert.equal(await gifs(), true, 'kept across a restart');
+  assert.equal((await call(base, 'DELETE', '/admin/gif-key', boss.token)).status, 200); assert.equal(await gifs(), false); assert.equal(existsSync(file), false);
   assert.deepEqual(errors, []);
   console.log('ADMIN E2E OK');
-} finally { await browser.close(); await app.close(); rmSync(dir, { recursive: true, force: true }); }
+} finally { await browser.close(); await app.close(); giphy.close(); rmSync(dir, { recursive: true, force: true }); }

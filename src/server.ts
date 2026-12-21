@@ -2,7 +2,7 @@ import { offsiteCopy } from './backup-tools.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { readFile, writeFile, rm, stat } from 'node:fs/promises';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -380,6 +380,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!p) { p = picture(u, max); if (pictures.size >= 60) pictures.delete(pictures.keys().next().value!); pictures.set(u, p); p.catch(() => pictures.delete(u)); }
     return p;
   }
+  // The key comes from the environment, or from the admin page. The latter is kept in its own owner-only file, so it is never in database backups or exports.
+  const gifKeyFile = join(dataDir, 'giphy.key');
+  let gifKey = opts.gifKey ?? (existsSync(gifKeyFile) ? readFileSync(gifKeyFile, 'utf8').trim() || undefined : undefined);
+  async function giphy(key: string, q: string): Promise<{ status: number; data?: any[] }> {
+    const res = await fetch(`${opts.gifBase ?? 'https://api.giphy.com/v1/gifs'}/${q ? 'search' : 'trending'}?${new URLSearchParams({ api_key: key, limit: '24', rating: 'pg', ...(q ? { q } : {}) })}`, { signal: AbortSignal.timeout(6000), redirect: 'error' }).catch(() => null);
+    const body: any = res?.ok ? await res.json().catch(() => null) : null;
+    return { status: res?.status ?? 0, data: Array.isArray(body?.data) ? body.data : undefined };
+  }
   const pictureReply = (body: Buffer): Raw => ({ raw: true, status: 200, headers: { 'content-type': sniffImage(body)!, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' }, body });
   let slowPending: string | null = null;
   function postMessage(user: { id: string }, ch: { id: string; community_id: string; kind: string }, b: any) {
@@ -558,7 +566,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const auth = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined;
     lim(`api:${ip}`, 600, 60_000);
 
-    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, passkeys:!!keys, sfu:!!media, gifs: !!opts.gifKey, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
+    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, passkeys:!!keys, sfu:!!media, gifs: !!gifKey, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
 
     if (method === 'POST' && path === '/register') {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
@@ -1187,11 +1195,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     // ---- GIF search (only when the operator set a key; the provider sees this server, never the person searching) ----
     if (method === 'GET' && path === '/gifs') {
-      if (!opts.gifKey) throw new HttpError(404, 'GIF search is not set up on this server');
+      if (!gifKey) throw new HttpError(404, 'GIF search is not set up on this server');
       lim(`gif:${user.id}`, 30, 60_000);
-      const q = (url.searchParams.get('q') ?? '').trim().slice(0, 50), base = opts.gifBase ?? 'https://api.giphy.com/v1/gifs';
-      const res = await fetch(`${base}/${q ? 'search' : 'trending'}?${new URLSearchParams({ api_key: opts.gifKey, limit: '24', rating: 'pg', ...(q ? { q } : {}) })}`, { signal: AbortSignal.timeout(6000), redirect: 'error' }).catch(() => null);
-      const found: any = res?.ok ? await res.json().catch(() => null) : null; if (!Array.isArray(found?.data)) throw new HttpError(502, 'GIF search is unavailable right now');
+      const found = await giphy(gifKey, (url.searchParams.get('q') ?? '').trim().slice(0, 50)); if (!found.data) throw new HttpError(502, 'GIF search is unavailable right now');
       const okUrl = (u: unknown) => { try { return typeof u === 'string' && (allowPrivateFetch || (new URL(u).protocol === 'https:' && new URL(u).hostname.endsWith('.giphy.com'))) ? u : null; } catch { return null; } };
       const out = [];
       for (const g of found.data) {
@@ -2423,6 +2429,18 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         users: one<any>('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL AND is_bot = 0')!.n,
         communities: one<any>("SELECT COUNT(*) AS n FROM communities WHERE kind = 'community'")!.n,
         messages: one<any>('SELECT COUNT(*) AS n FROM messages')!.n, online: online.size, sockets: sockets.size }];
+      if (path === '/admin/gif-key') { // write-only: the key can be replaced or removed here, never read back
+        if (method === 'GET') return [200, { set: !!gifKey, fixed: !!opts.gifKey }];
+        if (opts.gifKey) throw new HttpError(409, 'the key is set in the server settings, so change it there');
+        lim(`gifkey:${user.id}`, 10, 600_000);
+        if (method === 'DELETE') { rmSync(gifKeyFile, { force: true }); gifKey = undefined; audit(null, user.id, 'gif-key.remove'); return [200, { set: false }]; }
+        if (method === 'PUT') {
+          const key = String((await jbody(req)).key ?? '').trim(); if (!/^[A-Za-z0-9_-]{16,128}$/.test(key)) throw new HttpError(400, 'that does not look like a GIPHY key');
+          const t = await giphy(key, ''); if (!t.data) throw new HttpError(422, [401, 403].includes(t.status) ? 'GIPHY did not accept that key' : 'could not reach GIPHY to check the key, try again');
+          const tmp = gifKeyFile + '.new'; rmSync(tmp, { force: true }); writeFileSync(tmp, key, { mode: 0o600 }); renameSync(tmp, gifKeyFile);
+          gifKey = key; audit(null, user.id, 'gif-key.set'); return [200, { set: true }];
+        }
+      }
       if (method === 'GET' && path === '/admin/users') {
         const q = (url.searchParams.get('q') ?? '').slice(0, 32);
         return [200, { users: all("SELECT username, is_admin, suspended, badges, created_at FROM users WHERE is_bot = 0 AND deleted_at IS NULL AND username LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 50", `%${esc(q)}%`).map((u: any) => ({ username: u.username, isAdmin: !!u.is_admin, suspended: !!u.suspended, badges: badgeList(u.badges), createdAt: u.created_at })) }];
