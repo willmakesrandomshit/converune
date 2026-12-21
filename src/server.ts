@@ -228,7 +228,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return {
       poll: m.poll && !m.deleted ? JSON.parse(m.poll) : undefined,
       components: m.components ? JSON.parse(m.components) : undefined, thread: (() => { const t = one<any>("SELECT id FROM channels WHERE parent_message_id = ?", m.id); return t ? { id: t.id, count: one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND deleted = 0', t.id).n } : undefined; })(),
-      id: m.id, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
+      id: m.id, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,

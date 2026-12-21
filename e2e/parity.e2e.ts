@@ -54,6 +54,12 @@ try {
   await say(A, 'unheard'); await say(A, 'hello @here'); await B.waitForFunction(() => (window as any).alerts.length === 2); assert.deepEqual(await alerts(), ['plain one', 'hello @here']);
   await A.waitForSelector('#msgs .mention.me:has-text("@here")');
 
+  // the live event can beat the send response: the message must never show twice
+  await A.route('**/channels/*/messages', async (r) => { if (r.request().method() !== 'POST') return r.continue(); const res = await r.fetch(); await new Promise((d) => setTimeout(d, 1200)); await r.fulfill({ response: res }); });
+  await say(A, 'only once'); await A.waitForSelector('#msgs li[data-id]:has-text("only once")');
+  assert.equal(await A.locator('#msgs li', { hasText: 'only once' }).count(), 1); await A.waitForTimeout(1500);
+  assert.equal(await A.locator('#msgs li', { hasText: 'only once' }).count(), 1); await A.unroute('**/channels/*/messages');
+
   // private note survives closing the profile
   const profile = async () => { await A.locator('#members button:has-text("par_bob"), #members li:has-text("par_bob")').first().click(); await A.waitForSelector('.pnote textarea:enabled'); };
   await profile(); await A.fill('.pnote textarea', 'plays bass'); await A.locator('.pnote textarea').blur(); await A.waitForSelector('#toast.show:has-text("Note saved")'); await A.keyboard.press('Escape');

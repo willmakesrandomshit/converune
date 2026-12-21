@@ -924,6 +924,7 @@ function trimLiveHistory() {
 function ingest(m, defer = false) {
   if (m.channelId !== S.chan?.id) return;
   if (S.chan.e2ee) { const o = S.raw.get(m.id); if (!o || m.rev >= o.rev) S.raw.set(m.id, m); S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq); if (defer !== true) scheduleRebuild(); return; }
+  if (m.nonce && m.authorId === S.me.id) S.pending.delete(m.nonce); // the live event can arrive before the send response
   const old = S.msgs.get(m.id);
   if (!old || m.rev >= old.rev) S.msgs.set(m.id, m);
   S.maxRev = Math.max(S.maxRev, m.rev); S.minSeq = Math.min(S.minSeq, m.seq);
