@@ -1,3 +1,4 @@
+import { offsiteCopy } from './backup-tools.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { readFile, writeFile, rm, stat } from 'node:fs/promises';
@@ -26,7 +27,7 @@ export interface AppOptions {
   postgresUploads?: boolean;
   passkeyOrigin?: string;
   media?: import('./sfu.ts').MediaOptions;
-  dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string;
+  dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
   basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
   registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; // tests only: lets link previews and push endpoints target loopback
 }
@@ -2384,6 +2385,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       db.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`);
       const files = readdirSync(opts.backupDir).filter((x) => (x.startsWith('converune-') || x.startsWith('concord-')) && x.endsWith('.db')).sort();
       for (const old of files.slice(0, Math.max(0, files.length - 14))) rmSync(join(opts.backupDir, old), { force: true });
+      if (opts.offsiteDir && opts.offsitePassphrase) offsiteCopy(opts.backupDir, opts.offsiteDir, opts.offsitePassphrase).catch((e) => console.error('off-site backup failed', e));
     } catch (e) { console.error('backup failed', e); }
   }
   backup();

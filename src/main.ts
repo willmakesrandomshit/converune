@@ -22,6 +22,7 @@ const app = await createApp({
   dbPath: process.env.DB_PATH ?? defaultDbPath(dataDir),
   dataDir,
   backupDir: process.env.BACKUP_DIR ?? join(dataDir, 'backups'),
+  offsiteDir: process.env.OFFSITE_DIR, offsitePassphrase: process.env.OFFSITE_PASSPHRASE,
   legacyBasePath: process.env.LEGACY_BASE_PATH, basePath: process.env.BASE_PATH ?? '',
   trustProxy: process.env.TRUST_PROXY === '1',
   registration: process.env.REGISTRATION === 'closed' ? 'closed' : 'open',

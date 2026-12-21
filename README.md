@@ -32,9 +32,12 @@ Or `docker compose up -d` (binds to 127.0.0.1:8080; put a TLS reverse proxy in f
 | `DATA_DIR`, `DB_PATH`, `BACKUP_DIR` | `data`, `data/converune.db`, `data/backups` | storage; backups every 6 h, last 14 kept |
 | `BASE_PATH` | *(empty)* | serve under a prefix such as `/converune` |
 | `LEGACY_BASE_PATH` | *(empty)* | redirect an old prefix (for example `/concord`) to `BASE_PATH` |
+| `OFFSITE_DIR`, `OFFSITE_PASSPHRASE` | *(off)* | after each backup, also write an AES-256-GCM encrypted copy here (point it at a synced or external drive); passphrase must be 12+ chars; newest 30 kept |
 | `TRUST_PROXY` | off | `1` to trust `CF-Connecting-IP`/`X-Forwarded-For` **only** from a loopback proxy |
 | `REGISTRATION` | `open` | `closed` disables sign-ups |
 | `ICE_SERVERS` | Cloudflare STUN | JSON array of WebRTC ICE servers (add a TURN server for strict NATs) |
+
+Verify or restore a backup (stop the server first): `node src/ops.ts verify <file>` / `node src/ops.ts restore <file>`; decrypt an off-site copy: `OFFSITE_PASSPHRASE=… node src/ops.ts decrypt <file.enc> <out.db>`. A restore keeps the previous database beside it as `*.pre-restore-*`.
 
 Make someone a platform admin (can suspend users, read platform reports): `node src/cli.ts make-admin <username>`.
 
