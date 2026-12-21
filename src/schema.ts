@@ -83,6 +83,11 @@ CREATE TABLE IF NOT EXISTS blocks (
   blocker_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   blocked_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   created_at INTEGER NOT NULL, PRIMARY KEY (blocker_id, blocked_id));
+CREATE TABLE IF NOT EXISTS scheduled_messages (
+  id TEXT PRIMARY KEY, author_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  channel_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, content TEXT NOT NULL,
+  send_at INTEGER NOT NULL, created_at INTEGER NOT NULL, status TEXT NOT NULL DEFAULT 'pending', error TEXT);
+CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled_messages (status, send_at);
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, community_id TEXT, actor_id TEXT, action TEXT NOT NULL,
   target TEXT, detail TEXT, created_at INTEGER NOT NULL);

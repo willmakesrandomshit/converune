@@ -1961,6 +1961,34 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`msg:${user.id}`, 30, 10_000);
       return postMessage(user, ch, await jbody(req));
     }
+    // ---- scheduled messages: plaintext communities only (the server cannot encrypt for a user) ----
+    if (method === 'GET' && path === '/scheduled') {
+      return [200, { scheduled: all<any>("SELECT id, channel_id, content, send_at, status, error FROM scheduled_messages WHERE author_id = ? AND (status = 'pending' OR created_at > ?) ORDER BY send_at LIMIT 100", user.id, now() - 86400_000)
+        .map((x) => ({ id: x.id, channelId: x.channel_id, content: x.content, sendAt: x.send_at, status: x.status, error: x.error })) }];
+    }
+    if (method === 'POST' && m(`/channels/${ID}/scheduled`)) {
+      const ch = channelFor(r![1], user.id);
+      const cm = one<{ kind: string; e2ee: number }>('SELECT kind, e2ee FROM communities WHERE id = ?', ch.community_id);
+      if (!cm || cm.kind !== 'community' || cm.e2ee) throw new HttpError(400, 'scheduling needs a community that is not end-to-end encrypted, because the server cannot encrypt for you');
+      if (ch.kind === 'forum') throw new HttpError(400, 'start a post instead of writing directly in a forum');
+      const b = await jbody(req);
+      const content = typeof b.content === 'string' ? b.content.trim() : '';
+      if (!content || content.length > 4000) throw new HttpError(400, 'invalid content');
+      const sendAt = Number(b.sendAt);
+      if (!Number.isFinite(sendAt)) throw new HttpError(400, 'sendAt must be a time in milliseconds');
+      if (sendAt < now() + 30_000) throw new HttpError(400, 'pick a time at least 30 seconds from now');
+      if (sendAt > now() + 30 * 86400_000) throw new HttpError(400, 'at most 30 days ahead');
+      if (!chanAccess(ch, user.id, 'send') && role(ch.community_id, user.id) !== 'owner') throw new HttpError(403, 'you cannot send messages in this channel');
+      if (one<{ n: number }>("SELECT COUNT(*) AS n FROM scheduled_messages WHERE author_id = ? AND status = 'pending'", user.id)!.n >= 25) throw new HttpError(429, 'you have 25 scheduled messages already');
+      const id = randomUUID();
+      run('INSERT INTO scheduled_messages (id, author_id, channel_id, content, send_at, created_at) VALUES (?,?,?,?,?,?)', id, user.id, ch.id, content, Math.floor(sendAt), now());
+      return [201, { id, sendAt: Math.floor(sendAt) }];
+    }
+    if (method === 'DELETE' && m(`/scheduled/${ID}`)) {
+      const x = run("DELETE FROM scheduled_messages WHERE id = ? AND author_id = ? AND status = 'pending'", r![1], user.id);
+      if (!x.changes) throw new HttpError(404, 'not found');
+      return [200, { ok: true }];
+    }
     if (method === 'POST' && m(`/channels/${ID}/read`)) {
       const ch = channelFor(r![1], user.id);
       const seq = Number((await jbody(req)).seq) || maxSeq(ch.id);
@@ -2401,14 +2429,29 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     try { for (const u of all<{ id: string }>('SELECT id FROM users WHERE ephemeral = 1 AND deleted_at IS NULL AND created_at < ?', now() - 30 * 60_000)) tx(() => removeUserData(u.id)); }
     catch (e) { console.error('demo sweep failed', e); }
   };
+  // Deliver due scheduled messages through the normal posting path, so permissions, timeouts, slowmode and auto-moderation still apply at send time.
+  const deliverScheduled = () => {
+    for (const x of all<any>("SELECT * FROM scheduled_messages WHERE status = 'pending' AND send_at <= ? ORDER BY send_at LIMIT 50", now())) {
+      let status = 'sent', error: string | null = null;
+      try {
+        const u = one<any>('SELECT id FROM users WHERE id = ? AND suspended = 0 AND deleted_at IS NULL', x.author_id);
+        const ch = one<any>('SELECT * FROM channels WHERE id = ?', x.channel_id);
+        if (!u || !ch || !role(ch.community_id, x.author_id)) throw new HttpError(403, 'no longer a member of this channel');
+        postMessage(u, ch, { content: x.content });
+      } catch (e) { status = 'failed'; error = e instanceof HttpError ? e.message : 'could not send'; if (!(e instanceof HttpError)) console.error('scheduled send failed', e); }
+      run('UPDATE scheduled_messages SET status = ?, error = ? WHERE id = ?', status, error, x.id);
+    }
+  };
+  const scheduledTimer = setInterval(() => { try { deliverScheduled(); } catch (e) { console.error('scheduled sweep failed', e); } }, 10_000);
   sweepDemo(); const sweepTimer = setInterval(sweepDemo, 5 * 60_000);
 
   await new Promise<void>((done) => server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', done));
   const port = (server.address() as { port: number }).port;
   return {
     server, port,
+    deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
     close: () => new Promise<void>((done) => {
-      media?.close(); clearInterval(hb); clearInterval(sweepTimer); if (backupTimer) clearInterval(backupTimer);
+      media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       wss.close(() => server.close(async () => { await blobs?.close(); db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),

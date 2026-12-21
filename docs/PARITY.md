@@ -76,6 +76,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | GIF picker | No | Needs a third-party API key. |
 | Emoji picker / `:name:` autocomplete | Yes | About 110 built-in emoji plus the community's custom ones. Not the full Unicode set, no skin tones. |
 | Polls | Partial | `/poll Question \| option \| option` (up to 10). Votes are visible. Open channels support deadlines and manual closure. Encrypted polls use reactions. |
+| Scheduled messages | Partial | Clock button in a text or announcement channel header (up to 30 days ahead, 25 pending per person). Plaintext communities only: the server cannot encrypt for you, so encrypted communities and DMs refuse it. Sent by the server as you through the normal posting path, so permissions, timeouts, slowmode and auto-moderation are re-checked at send time; a removed member's message is marked failed. Delivery sweeps every 10 s. Attachments are not supported. |
 | Message forwarding | Partial | Opens a destination picker and pre-fills your composer with a quoted copy; you review and send. It is not a native forward object. |
 | Bookmarks, drafts | Partial | Saved message IDs on the device. Draft text per conversation survives a reload in the same tab (session storage, cleared when the tab closes or you sign out); attachments in a draft do not. The app reopens the community and channel you were last in. |
 | Search (unencrypted channels) | Yes | |

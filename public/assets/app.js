@@ -39,7 +39,7 @@ const ICONS = {
   check: 'M5 12l5 5 9-10', chat: 'M4 5h16v11H9l-5 4z', door: 'M14 4h5v16h-5M10 8l4 4-4 4M14 12H3',
   verified: 'M12 2l2.4 2 3.1-.3 1 3 2.7 1.7-1 3 1 3-2.7 1.7-1 3-3.1-.3L12 22l-2.4-2-3.1.3-1-3L2.8 15.6l1-3-1-3 2.7-1.7 1-3 3.1.3z M8.5 12.2l2.4 2.4 4.6-5',
   og: 'M4 4h8l8 8-8 8-8-8z M8.5 8.5h.01',
-  pin: 'M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7',
+  pin: 'M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4', micoff: 'M4 4l16 16M9 9v3a3 3 0 0 0 5 2M15 10V6a3 3 0 0 0-5.5-1.7M6 11a6 6 0 0 0 9 5M12 17v4',
   headphones: 'M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2zM20 15a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2z', headphonesoff: 'M4 4l16 16M4 15v-3a8 8 0 0 1 12-6.9M20 12v3a2 2 0 0 1-2 2h-1M7 13H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h1z',
   video: 'M3 7h11a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H3zM16 11l5-3v8l-5-3', videooff: 'M4 4l16 16M3 7h8M14 8v1M16 11l5-3v8l-3-1.8M14 15v2H3V9',
@@ -391,6 +391,7 @@ async function syncE2ee() {
 
 async function composerState(ch) {
   const enc = !!ch.e2ee;
+  $('#schedbtn').hidden = enc || !!S.chan?.dmId || !['text', 'announce'].includes(ch.kind ?? 'text'); // the server cannot encrypt for you, so only plaintext communities
   $('#attach').hidden = false; $('#text').placeholder = enc ? 'Encrypted message' : 'Message #' + ch.name;
   let ok = true, why = '';
   if (enc) {
@@ -485,6 +486,25 @@ $('#chanset').onclick = async () => {
   try { await api('PATCH', `/channels/${ch.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes' }); toast('Channel updated'); }
   catch (e) { toast(e.message); }
   if (v.perms === 'yes') channelPermissions(ch).catch((e) => toast(e.message));
+};
+// Scheduled messages: plaintext community channels only. The server posts them at the chosen time as you, re-checking your permissions then.
+$('#schedbtn').onclick = async () => {
+  const ch = S.chan; if (!ch || ch.e2ee) return;
+  const listBox = el('div', { className: 'sched' });
+  const draw = async () => {
+    let rows = [];
+    try { rows = (await api('GET', '/scheduled')).scheduled.filter((x) => x.channelId === ch.id); } catch (e) { toast(e.message); }
+    listBox.replaceChildren(section('Waiting to send'), ...(rows.length ? rows.map((x) => item(
+      el('span', {}, el('b', { textContent: new Date(x.sendAt).toLocaleString() + (x.status === 'sent' ? ' · sent' : x.status === 'failed' ? ' · not sent: ' + (x.error || 'failed') : '') }), el('br'), x.content.slice(0, 120)),
+      x.status === 'pending' ? btn('Cancel', async () => { try { await api('DELETE', '/scheduled/' + x.id); draw(); } catch (e) { toast(e.message); } }) : null)) : [el('p', { className: 'fine', textContent: 'Nothing scheduled in this channel.' })]));
+  };
+  const soon = new Date(Date.now() + 3600_000); soon.setMinutes(0, 0, 0);
+  const local = (d) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+  const v = await ask('Schedule a message', [{ name: 'content', label: 'Message', max: 4000 }, { name: 'when', label: 'Send at (your time)', type: 'datetime-local', value: local(soon) }], { ok: 'Schedule', cancel: 'Close', content: listBox, onOpen: draw });
+  if (!v) return;
+  const sendAt = new Date(v.when).getTime();
+  if (!Number.isFinite(sendAt)) return toast('Pick a date and time');
+  try { await api('POST', `/channels/${ch.id}/scheduled`, { content: v.content, sendAt }); toast('Scheduled for ' + new Date(sendAt).toLocaleString()); } catch (e) { toast(e.message); }
 };
 $('#pinsbtn').onclick = async () => {
   if (!S.chan) return;
@@ -2681,7 +2701,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------- chrome set-up ----------
-for (const [id, name, label] of [['#eventsbtn', 'cal', 'Events'], ['#callbtn', 'phone', 'Start a call'], ['#chanset', 'gear', 'Channel settings'], ['#pinsbtn', 'pin', 'Pinned messages'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
+for (const [id, name, label] of [['#eventsbtn', 'cal', 'Events'], ['#callbtn', 'phone', 'Start a call'], ['#chanset', 'gear', 'Channel settings'], ['#pinsbtn', 'pin', 'Pinned messages'], ['#schedbtn', 'clock', 'Scheduled messages'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
 setIcon($('#newChannel'), 'plus', 'New channel'); updateMicUI(); syncMediaButtons();
 const syncMembersToggle = () => { $('#app').classList.toggle('withmembers', prefs.members); $('#togglemembers').setAttribute('aria-pressed', String(prefs.members)); };
 $('#togglemembers').onclick = () => { prefs.members = !prefs.members; savePrefs(); syncMembersToggle(); };

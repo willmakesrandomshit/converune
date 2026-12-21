@@ -48,7 +48,7 @@ Accounts (scrypt, sessions with device list and revoke, TOTP 2FA, recovery codes
 - Single node, single SQLite file on a personal Mac: no failover, no off-site backups.
 
 ## Not built
-TURN, SFU for large video calls, native apps, push/email, threads/forums/polls/events, custom emoji, passkeys, federation, importers, SDKs/OAuth, Postgres, scheduled messages, appeals workflow, independent security audit.
+TURN, SFU for large video calls, native apps, push/email, threads/forums/polls/events, custom emoji, passkeys, federation, importers, SDKs/OAuth, Postgres, appeals workflow, independent security audit.
 
 ## Decisions / risks needing the owner
 - **Licence:** AGPL-3.0 added provisionally (ADR 0002). Owner to confirm.
