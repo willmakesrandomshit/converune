@@ -361,6 +361,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     slowPending = null;
     return out;
   }
+  // Auto-moderation only sees plaintext, so it applies to unencrypted communities. It covers new messages and edits alike.
+  function automod(ch: { id: string; community_id: string }, uid: string, content: string) {
+    const cm = one<any>("SELECT automod FROM communities WHERE id = ? AND kind = 'community'", ch.community_id);
+    if (!cm?.automod || role(ch.community_id, uid) !== 'member') return;
+    let am: any = {}; try { am = JSON.parse(cm.automod); } catch { /* ignore */ }
+    const low = content.toLowerCase(); let hit = '';
+    if (Array.isArray(am.words) && am.words.some((w: string) => w && low.includes(String(w).toLowerCase()))) hit = 'blocked word';
+    else if (am.blockLinks && /(https?:\/\/|www\.)\S+/i.test(content)) hit = 'links are not allowed here';
+    else if (am.maxMentions > 0 && (content.match(/<@&[\w-]{1,40}>|@[A-Za-z0-9_]{3,32}/g)?.length ?? 0) > am.maxMentions) hit = 'too many mentions';
+    if (hit) { audit(ch.community_id, uid, 'automod.block', ch.id, hit); throw new HttpError(422, `blocked by auto-moderation: ${hit}`); }
+  }
   function postMessageInner(user: { id: string }, ch: { id: string; community_id: string; kind: string }, b: any) {
 
     if (ch.kind === 'forum') throw new HttpError(400, 'start a post instead of writing directly in a forum');
@@ -368,7 +379,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (mem?.timeout_until && mem.timeout_until > now()) throw new HttpError(403, 'you are timed out in this community');
     if (role(ch.community_id, user.id) && !chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot send messages in this channel');
     if (ch.kind === 'announce' && !can(ch.community_id, user.id, 'post_announcements')) throw new HttpError(403, 'only admins and authorized roles can post in an announcement channel');
-    const cm = one<any>('SELECT kind, rules_required_at, automod FROM communities WHERE id = ?', ch.community_id);
+    const cm = one<any>('SELECT kind, rules_required_at FROM communities WHERE id = ?', ch.community_id);
     if (cm?.kind === 'community' && cm.rules_required_at) {
       const mm = one<any>('SELECT joined_at, rules_accepted_at, role FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
       if (mm && mm.role === 'member' && !one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', user.id) && mm.joined_at >= cm.rules_required_at && !mm.rules_accepted_at) throw new HttpError(403, 'accept the community rules to post');
@@ -420,15 +431,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const attIds: string[] = Array.isArray(b.attachmentIds) ? b.attachmentIds.slice(0, 4).map(String) : [];
     const content = typeof b.content === 'string' ? b.content.trim() : '';
     if ((!content && !attIds.length) || content.length > 4000) throw new HttpError(400, 'invalid content');
-    // auto-moderation only sees plaintext, so it applies to unencrypted communities (end-to-end encrypted ones cannot be inspected by the server)
-    if (cm?.kind === 'community' && cm.automod && role(ch.community_id, user.id) === 'member') {
-      let am: any = {}; try { am = JSON.parse(cm.automod); } catch { /* ignore */ }
-      const low = content.toLowerCase(); let hit = '';
-      if (Array.isArray(am.words) && am.words.some((w: string) => w && low.includes(String(w).toLowerCase()))) hit = 'blocked word';
-      else if (am.blockLinks && /(https?:\/\/|www\.)\S+/i.test(content)) hit = 'links are not allowed here';
-      else if (am.maxMentions > 0 && (content.match(/<@&[\w-]{1,40}>|@[A-Za-z0-9_]{3,32}/g)?.length ?? 0) > am.maxMentions) hit = 'too many mentions';
-      if (hit) { audit(ch.community_id, user.id, 'automod.block', ch.id, hit); throw new HttpError(422, `blocked by auto-moderation: ${hit}`); }
-    }
+    automod(ch, user.id, content);
     let components: string | null = null;
     if (b.components !== undefined) {
       if (!one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', user.id)) throw new HttpError(403, 'only bots can attach buttons');
@@ -2133,6 +2136,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (msg.ciphertext != null) throw new HttpError(400, 'edit encrypted messages by sending an encrypted edit');
         if (msg.author_id !== user.id) throw new HttpError(403, 'only the author can edit');
         const content = str((await jbody(req)).content, 1, 4000, 'content');
+        if (one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ? AND timeout_until > ?', ch.community_id, user.id, now())) throw new HttpError(403, 'you are timed out in this community');
+        automod(ch, user.id, content);
         run('UPDATE messages SET content = ?, edited_at = ?, rev = ? WHERE id = ?', content, now(), nextRev(), msg.id);
       } else {
         if (msg.author_id !== user.id) {

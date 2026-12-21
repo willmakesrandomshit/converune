@@ -6,6 +6,15 @@ import http from 'node:http';
 import https from 'node:https';
 import net from 'node:net';
 
+const V6_BLOCKED = new net.BlockList();
+// unspecified, loopback, unique-local, link-local, site-local, multicast, NAT64, documentation, Teredo, 6to4
+for (const [n, bits] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8], ['64:ff9b::', 32], ['2001:db8::', 32], ['2001::', 32], ['2002::', 16]] as const) V6_BLOCKED.addSubnet(n, bits, 'ipv6');
+function groups(ip: string): number[] {
+  const canon = new URL(`http://[${ip.split('%')[0]}]/`).hostname.slice(1, -1); // hex groups only, however it was written
+  const [l, r] = canon.split('::'), left = l ? l.split(':') : [], right = r ? r.split(':') : [];
+  return (r === undefined ? left : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right]).map((x) => parseInt(x, 16));
+}
+
 export function isPrivateIp(ip: string): boolean {
   if (net.isIPv4(ip)) {
     const [a, b] = ip.split('.').map(Number);
@@ -13,10 +22,11 @@ export function isPrivateIp(ip: string): boolean {
       || (a === 192 && b === 168) || (a === 192 && b === 0) || (a === 198 && (b === 18 || b === 19)) || a >= 224;
   }
   if (net.isIPv6(ip)) {
-    const l = ip.toLowerCase();
-    if (l === '::' || l === '::1') return true;
-    const mapped = /^::ffff:(\d+\.\d+\.\d+\.\d+)$/.exec(l); if (mapped) return isPrivateIp(mapped[1]);
-    return /^f[cd]/.test(l) || /^fe[89ab]/.test(l) || l.startsWith('ff') || l.startsWith('64:ff9b') || l.startsWith('2001:db8');
+    if (V6_BLOCKED.check(ip.split('%')[0], 'ipv6')) return true;
+    // Addresses that wrap an IPv4 one can be spelled several ways (::ffff:127.0.0.1 is also ::ffff:7f00:1), so read the bits.
+    const g = groups(ip);
+    if (g.slice(0, 5).every((x) => x === 0) && (g[5] === 0xffff || g[5] === 0)) return isPrivateIp([g[6] >> 8, g[6] & 255, g[7] >> 8, g[7] & 255].join('.'));
+    return false;
   }
   return true;
 }
