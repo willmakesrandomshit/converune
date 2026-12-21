@@ -293,6 +293,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM channel_reads WHERE user_id = ?', uid);
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid);
+    run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
   }
@@ -1189,6 +1190,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         messages: all('SELECT m.id, c.name AS channel, m.content, m.created_at, m.edited_at, m.deleted FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.author_id = ? ORDER BY m.seq LIMIT 50000', user.id),
         blocks: all('SELECT u.username FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', user.id),
         sessions: all('SELECT created_at, expires_at, user_agent FROM sessions WHERE user_id = ?', user.id),
+        scheduledMessages: all('SELECT channel_id, content, send_at, status, created_at FROM scheduled_messages WHERE author_id = ?', user.id),
+        banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         reportsFiled: all('SELECT message_id, reason, status, created_at FROM reports WHERE reporter_id = ?', user.id),
       };
       return { raw: true, status: 200, headers: { 'content-type': 'application/json', 'content-disposition': 'attachment; filename="converune-export.json"', 'cache-control': 'no-store' }, body: JSON.stringify(data, null, 2) };

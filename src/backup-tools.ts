@@ -31,16 +31,24 @@ export function verifyBackup(file: string): VerifyResult {
   return out;
 }
 
-/** True when another process holds the database (so a restore would corrupt it). */
+/**
+ * True when any other connection has the database open, even an idle one. In WAL mode an idle server holds no
+ * write lock, so BEGIN EXCLUSIVE would succeed; leaving WAL mode needs every other connection gone, so it is the
+ * reliable probe. On success it also folds the write-ahead log into the main file (the server re-enables WAL on start).
+ */
 export function databaseInUse(dbPath: string): boolean {
   if (!existsSync(dbPath)) return false;
   let db: DatabaseSync | null = null;
   try {
     db = new DatabaseSync(dbPath);
-    db.exec('PRAGMA busy_timeout=0; BEGIN EXCLUSIVE; ROLLBACK;');
-    return false;
-  } catch { return true; }
-  finally { try { db?.close(); } catch { /* ignore */ } }
+    db.exec('PRAGMA busy_timeout=0');
+    const mode = (db.prepare('PRAGMA journal_mode=DELETE').get() as { journal_mode: string }).journal_mode;
+    return mode !== 'delete';
+  } catch (e) {
+    // Only a corrupt or non-database file is safe to replace; anything else (busy, permissions) counts as in use.
+    const code = (e as { errcode?: number }).errcode ?? 0;
+    return ![11, 26].includes(code & 0xff);
+  } finally { try { db?.close(); } catch { /* ignore */ } }
 }
 
 /**
@@ -55,8 +63,9 @@ export function restoreBackup(backup: string, dbPath: string): { movedAside: str
   if (existsSync(dbPath)) {
     movedAside = `${dbPath}.pre-restore-${new Date().toISOString().replace(/[:.]/g, '-')}`;
     renameSync(dbPath, movedAside);
+    // keep any leftover log with the database it belongs to; it may hold the newest writes
+    for (const ext of ['-wal', '-shm']) if (existsSync(dbPath + ext)) renameSync(dbPath + ext, movedAside + ext);
   }
-  for (const ext of ['-wal', '-shm']) rmSync(dbPath + ext, { force: true });
   mkdirSync(dirname(dbPath), { recursive: true });
   const tmp = dbPath + '.restoring';
   copyFileSync(backup, tmp);

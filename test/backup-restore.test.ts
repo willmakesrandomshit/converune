@@ -80,3 +80,20 @@ test('off-site copies are encrypted, round-trip, fail closed on a wrong passphra
     assert.equal(await offsiteCopy(bk, off, 'a long enough passphrase', 2) !== null, true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('restore refuses while a server has the database open, even when idle, and loses nothing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-')); const dbPath = join(dir, 'live.db');
+  const app = await createApp({ dbPath, rateLimit: false }); const base = `http://localhost:${app.port}`;
+  let closed = false;
+  try {
+    const a = await reg(base, 'still_here');
+    const snap = join(dir, 'snap.db'); const d = new DatabaseSync(dbPath); d.exec(`VACUUM INTO '${snap}'`); d.close();
+    assert.throws(() => restoreBackup(snap, dbPath), /in use/);
+    assert.equal((await call(base, 'GET', '/me', a.token)).status, 200);
+    const later = await reg(base, 'after_refusal');
+    await app.close(); closed = true;
+    const r = restoreBackup(snap, dbPath);
+    const old = new DatabaseSync(r.movedAside!); assert.ok(old.prepare('SELECT 1 FROM users WHERE id = ?').get(later.id), 'the set-aside copy has the newest writes'); old.close();
+    assert.equal(r.verified.users, 1);
+  } finally { if (!closed) await app.close(); rmSync(dir, { recursive: true, force: true }); }
+});

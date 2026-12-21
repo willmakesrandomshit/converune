@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.ts';
-import { call, reg, listen } from './helpers.ts';
+import { call, reg, listen, PW } from './helpers.ts';
 
 test('scheduled messages: validated, owner-only, delivered through normal posting, re-checked at send time, refused in encrypted communities', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cv-')); const dbPath = join(dir, 't.db');
@@ -66,5 +66,19 @@ test('scheduled messages: validated, owner-only, delivered through normal postin
     const echan = (await call(base, 'GET', '/communities', a.token)).data.communities.find((c: any) => c.id === eid).channels[0].id;
     const r = await call(base, 'POST', `/channels/${echan}/scheduled`, a.token, { content: 'nope', sendAt: soon });
     assert.equal(r.status, 400); assert.match(r.data.error, /not end-to-end encrypted/);
+
+    // included in the personal export, and erased with the account
+    const c = await reg(base, 'sched_c'); const own = (await call(base, 'POST', '/communities', c.token, { name: 'Mine', encrypted: false })).data.id;
+    const cch = (await call(base, 'GET', '/communities', c.token)).data.communities.find((x: any) => x.id === own).channels[0].id;
+    await call(base, 'POST', `/channels/${cch}/scheduled`, c.token, { content: 'erase me', sendAt: soon });
+    assert.equal((await call(base, 'GET', '/me/export', c.token)).data.scheduledMessages[0].content, 'erase me');
+    await call(base, 'DELETE', `/communities/${own}`, c.token);
+    await call(base, 'POST', `/channels/${chan}/scheduled`, a.token, { content: 'stays', sendAt: soon });
+    const inv3 = (await call(base, 'POST', `/communities/${cid}/invites`, a.token, {})).data.code;
+    await call(base, 'POST', `/invites/${inv3}/join`, c.token);
+    assert.equal((await call(base, 'POST', `/channels/${chan}/scheduled`, c.token, { content: 'erase me too', sendAt: soon })).status, 201);
+    assert.equal((await call(base, 'DELETE', '/me', c.token, { password: PW })).status, 200);
+    const d3 = new DatabaseSync(dbPath, { readOnly: true });
+    assert.equal((d3.prepare('SELECT COUNT(*) AS n FROM scheduled_messages WHERE author_id = ?').get(c.id) as any).n, 0); d3.close();
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
