@@ -171,7 +171,7 @@ button.icon.danger:hover{background:#E5484D;color:#fff}
 .vdot{width:9px;height:9px;border-radius:50%;background:var(--on);box-shadow:0 0 0 4px color-mix(in srgb,var(--on) 25%,transparent);flex:none}
 .vbtns{display:flex;gap:6px;margin-top:8px}.vbtns button.icon{width:auto;flex:1;background:var(--panel)}
 #vptt{flex:2;border-radius:10px;font-size:.8rem;background:var(--panel);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);user-select:none;touch-action:none}#vptt.active{background:var(--on);color:var(--onink)}
-.me{display:flex;align-items:center;gap:2px;padding:10px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel) 80%,var(--bg))}
+#channels>.me{display:flex;align-items:center;gap:2px;padding:10px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--panel) 80%,var(--bg))}
 .meav{margin-right:8px;--av:36px;display:inline-flex}
 .who{flex:1;min-width:0;display:grid;line-height:1.25}.who b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.9rem}.who small{color:var(--mute);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.74rem}
 
@@ -373,7 +373,7 @@ textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--p
 .rtag{text-transform:none;letter-spacing:0;font-size:.7rem;font-weight:750}
 
 /* user bar */
-.me{background:var(--rail);border-top:1px solid var(--line)}
+#channels>.me{background:var(--rail);border-top:1px solid var(--line)}
 
 /* buttons: the site's shapes, consistent hit areas, visible focus */
 button{border-radius:8px;font-weight:750}
@@ -522,3 +522,158 @@ dialog code.vlink{display:block;background:var(--panel);padding:.6rem .7rem;bord
 .pnote textarea{width:100%}
 .fwdmark{display:block;font-size:.8rem;color:var(--mute)}.lpcard img{max-width:100%;max-height:220px;border-radius:8px;margin-top:.4rem;object-fit:contain;justify-self:start}
 .gifs{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:6px;margin-top:.6rem;max-height:46vh;overflow:auto}.gifs button{padding:0;background:var(--raise);border:0;border-radius:8px;overflow:hidden;min-height:70px}.gifs img{width:100%;display:block}
+
+/* ---------- Harbour layout ----------
+   Familiar chat structure, Converune's own light: the deeper the surface, the further from the conversation. Rail is darkest,
+   the timeline is lightest. Numbers mean someone called you; a small mark means there is something new.
+   The signature is the reply stroke: a line that leaves one voice and ends in the signal point of the logo. */
+:root{--bg:#FFFFFF;--panel:#EFF2FB;--rail:#E1E7F7;--raise:#fff;--line:#D8DFF2;--rcmix:52%;--field:#EFF2FB}
+[data-theme=dark]{--bg:#161C36;--panel:#0F142A;--rail:#090C1C;--raise:#222A4E;--line:#262F58;--ink:#EEF2FF;--mute:#9EAAD8;--ember:#5B86FF;--me:#1F2D66;--rcmix:100%;--field:#1E2646}
+@media(prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#161C36;--panel:#0F142A;--rail:#090C1C;--raise:#222A4E;--line:#262F58;--ink:#EEF2FF;--mute:#9EAAD8;--ember:#5B86FF;--me:#1F2D66;--rcmix:100%;--field:#1E2646}}
+[data-theme=midnight]{--bg:#070A18;--panel:#050712;--rail:#000;--raise:#161D3C;--line:#1B2348;--rcmix:100%;--field:#10162F}
+[data-theme=graphite]{--rcmix:100%;--field:#2b2c34}
+[data-theme=contrast]{--bg:#000;--panel:#0a0a0a;--rail:#000;--raise:#141414;--line:#fff;--rcmix:100%;--field:#141414}
+.tint,#msgs .who.tint,.mtext b.tint{color:color-mix(in srgb,var(--rc) var(--rcmix),var(--ink))}
+
+/* rail */
+#communities{gap:8px;padding-bottom:84px;scrollbar-width:none}
+#communities button{background:var(--panel)}
+#communities button:not([aria-current=true]):hover{background:var(--vc,var(--ember));color:var(--onv)}
+#communities button::before{content:"";position:absolute;left:-12px;top:50%;height:0;width:4px;border-radius:0 4px 4px 0;background:var(--ink);transform:translateY(-50%);transition:height .16s}
+#communities button.hasUnread::before{height:8px}
+#communities button:hover::before{height:20px}
+#communities button[aria-current=true]::before{left:-12px;top:50%;bottom:auto;height:34px;background:var(--signal);box-shadow:0 0 10px color-mix(in srgb,var(--signal) 60%,transparent)}
+#communities .badge{top:auto;right:-5px;bottom:-4px;box-shadow:0 0 0 3px var(--rail)}
+#communities .folder::before{display:none}
+
+/* channel list */
+.chead,#chat>header{min-height:48px;border-bottom:1px solid var(--line)}
+.chead{padding:0 8px 0 16px}
+.chead button.icon{min-width:28px;min-height:28px;padding:4px}
+.chead .hacts{gap:0}
+#cname{font-size:1rem}
+#cname .ic{width:14px;height:14px;margin-right:6px;vertical-align:-1px;color:var(--signal)}
+#clist{padding:8px 8px 12px}
+#clist li{margin:1px 0}
+#clist button{padding:0 8px;min-height:32px;font-size:.94rem;border-radius:6px;font-weight:500}
+#clist .cn .ic{width:18px;height:18px;opacity:.75}
+#clist .cn .ann{display:inline-flex}#clist .cn .ann .ic{width:12px;height:12px}
+#clist .cn.dm{--av:28px}#clist button:has(.dm){min-height:42px}#clist .cn.dm .av{margin:0}
+#clist button:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
+#clist button[aria-current=true]{background:color-mix(in srgb,var(--ember) 20%,transparent);font-weight:650}
+#clist button[aria-current=true] .cn .ic{color:var(--signal);opacity:1}
+#clist .unread:before{width:4px;height:8px;border-radius:0 4px 4px 0;left:-8px}
+#clist .cathead{margin-top:12px}#clist .cathead:first-child{margin-top:0}
+#clist .cathead button{min-height:22px}
+#clist .fold{font-size:.78rem}
+#clist .openText{opacity:0;min-width:30px}#clist .voiceRow:is(:hover,:focus-within) .openText{opacity:1}
+@media(hover:none){#clist .openText{opacity:.7}}
+
+/* you: a card that floats across the rail and the list */
+#channels{position:relative}
+#channels>.me{position:relative;z-index:2;margin:0 8px 8px -64px;padding:7px 6px 7px 8px;border:0;border-radius:12px;background:var(--raise);box-shadow:0 0 0 1px var(--line),0 8px 20px -14px #000}
+#channels>.me .who{min-width:0}
+#channels>.me button.icon{min-width:32px;min-height:32px}
+#voicebar{margin:0 8px 8px -64px;position:relative;z-index:2;border-radius:12px}
+
+/* header */
+#chat>header{padding:0 12px 0 16px}
+#chat>header .chtopic{border-left:1px solid var(--line);padding-left:12px;margin-left:4px;font-weight:500}
+#searchForm{order:5;margin-left:4px;flex:0 1 200px}
+#chat #search{background:var(--rail);border:0}
+#chtitle{flex:none}
+#conn.on{font-size:0;gap:0;margin-left:auto;padding:0 6px}
+#present{border-radius:999px}
+
+/* timeline */
+#msgs{padding:0 0 18px}
+#msgs li{padding:3px 56px 3px 16px;gap:16px;border-radius:0}
+#msgs li:not(.cont):not(.intro){margin-top:max(var(--gap),11px)}
+#msgs li:hover{background:color-mix(in srgb,var(--rail) 38%,transparent)}
+#msgs li.intro:hover{background:none}
+#msgs li .av{margin-top:3px}
+#msgs .body{line-height:1.45}
+#msgs .head time{font-size:.72rem}
+#msgs li[data-separator]{margin-top:44px!important}
+#msgs li[data-separator]:before{inset:-32px 16px auto}
+#msgs li.mentioned{box-shadow:inset 3px 0 var(--v1);background:color-mix(in srgb,var(--v1) 9%,transparent)}
+#msgs li.mentioned:hover{background:color-mix(in srgb,var(--v1) 14%,transparent)}
+#msgs .more{right:16px}#msgs .fastActions{right:52px;top:-12px}#msgs li:hover .more{top:-12px}
+#msgs li.cont:is(:hover,:focus-within)>.col>.head{display:block;position:absolute;left:10px;top:6px;width:52px;margin:0;text-align:center}
+#msgs li.cont>.col>.head>:not(time){display:none}
+#msgs li.cont>.col>.head time{font-size:.6rem;white-space:nowrap}
+#msgs pre,.body pre{background:var(--panel);border-color:var(--line);max-width:760px}
+#msgs .body code:not(pre code){background:var(--field)}
+#msgs .reacts button{border-radius:8px;background:var(--field)}
+.mention{display:inline;border-radius:4px}
+.mention.me{box-shadow:none;background:color-mix(in srgb,var(--v1) 24%,transparent);color:color-mix(in srgb,var(--v1) 70%,var(--ink))}
+
+/* the reply stroke */
+#msgs .reply{--av:16px;display:flex;align-items:center;gap:5px;position:relative;overflow:visible;border:0;padding:0;margin:0 0 3px;height:20px;min-width:0;font-size:.82rem}
+#msgs .reply .av{margin:0;font-size:7px;visibility:visible;height:16px}
+#msgs .reply .who{font-size:.82rem;flex:none}
+#msgs .reply .rtext{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#msgs .reply::before{content:"";position:absolute;right:calc(100% + 7px);top:50%;width:26px;height:13px;border:2px solid color-mix(in srgb,var(--vc) 75%,var(--bg));border-right:0;border-bottom:0;border-top-left-radius:9px}
+#msgs .reply::after{content:"";position:absolute;right:calc(100% + 4px);top:50%;width:6px;height:6px;border-radius:50%;background:var(--signal);transform:translateY(-2px);box-shadow:0 0 8px var(--signal)}
+#msgs li:has(>.col>.reply)>.av{margin-top:25px}
+#msgs li:has(>.col>.reply)>.av~.col .head{margin-top:1px}
+
+/* where a conversation begins */
+#msgs li.intro{display:block;padding:36px 16px 6px}
+#msgs li.intro .imark{display:grid;place-items:center;width:64px;height:64px;border-radius:20px;background:var(--field);color:var(--signal)}
+#msgs li.intro .imark .ic{width:34px;height:34px}
+#msgs li.intro>.av{--av:64px}
+#msgs li.intro h2{font:800 1.75rem/1.15 var(--display);letter-spacing:-.03em;margin:14px 0 4px}
+#msgs li.intro p{color:var(--mute);margin:0}
+
+/* composer */
+#composer{margin:0 16px 20px;padding:5px 6px;border:1px solid transparent;border-radius:12px;background:var(--field)}
+#composer #send,#composer :is(#attach,#emobtn,#recordNote){display:grid;place-items:center;width:36px;height:36px;padding:0;color:var(--mute);background:transparent;flex:none}
+#composer :is(#attach,#emobtn,#recordNote):hover{color:var(--ink);background:color-mix(in srgb,var(--ink) 9%,transparent)}
+#composer #send{background:var(--ember);color:var(--onink);border-radius:9px}
+#composer .ic{width:20px;height:20px}
+#typing{padding-inline:18px}
+
+/* members */
+#members{padding:14px 8px;border-left:1px solid var(--line)}
+#members h2{font-size:.95rem}
+#members h3{margin:18px 8px 4px}
+#members h3 .count{background:none;padding:0}
+.member{border-radius:6px;padding:5px 8px;min-height:42px}
+.member:hover{background:color-mix(in srgb,var(--ink) 7%,transparent)}
+.member .rtag.owner{background:none}
+
+@media(max-width:700px){
+  #communities{padding-bottom:78px}
+  #channels{position:fixed}
+  #channels>.me,#voicebar{margin-left:-52px}
+  #communities button::before{left:-8px}#communities button[aria-current=true]::before{left:-8px}
+  #chat>header{padding:4px 8px}
+  #msgs li{padding:3px 34px 3px 10px;gap:10px}
+  #msgs li.cont:is(:hover,:focus-within)>.col>.head{display:none}
+  #msgs .more,#msgs li:hover .more{right:4px;top:2px}#msgs .fastActions{right:36px}
+  #msgs li.intro{padding:24px 12px 4px}#msgs li.intro h2{font-size:1.45rem}
+  #msgs li[data-separator]:before{inset-inline:10px}
+  #msgs .reply::before{width:20px}
+  #composer{margin:0 8px 8px;gap:0}
+  #composer :is(#attach,#emobtn,#recordNote){width:30px;height:36px}
+}
+
+#msgs li.cont .fastActions{top:-12px}
+@media(max-width:700px){#msgs li.cont .fastActions{top:0}}
+#chtitle .ic{width:15px;height:15px;margin-right:6px;vertical-align:-2px;color:var(--signal)}
+
+/* profile card: the banner takes the person's own colour until they set a picture */
+#dlg:has(.pcard){width:min(360px,94vw);padding:0;overflow:hidden auto}
+#dlg:has(.pcard) #dlgTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#dlg:has(.pcard) #dlgForm>.row{margin:0;padding:0 16px 16px}
+.pcard{padding:0 16px 12px}
+.pcard .pbanner{height:96px;margin:0 -16px;border-radius:0;background:linear-gradient(120deg,var(--vc),color-mix(in srgb,var(--vc) 45%,var(--rail)))}
+.pcard .pbanner img{border-radius:0}
+.pcard .phead{padding:0;margin-top:-40px;flex-wrap:wrap;row-gap:6px}
+.pcard .phead .av{width:80px;height:80px;font-size:1.7rem;border:5px solid var(--panel);margin-right:100%}
+.pcard .phead b{font:800 1.3rem/1.1 var(--display);letter-spacing:-.02em}
+.pcard .phead small{color:var(--mute)}
+.pcard .pbio{margin:10px 0}
+.pcard .pnote{margin:12px 0}
+.pcard .row{margin:0}

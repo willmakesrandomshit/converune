@@ -22,7 +22,8 @@ Clear space: at least the width of one stroke around the mark. Minimum size 16 p
 |---|---|---|---|
 | Blue (`--ember` in the app, `--blue` on the site) | `#2D5BFF` | `#5B86FF` | actions, focus, links |
 | Signal | `#0A9FC0` (site) / `#7CF2FF` (mark) | `#7CF2FF` | the meeting point, highlights |
-| Background / panel / raised | `#F4F6FD` / `#E8ECFA` / `#FFFFFF` | `#0A0F22` / `#101734` / `#19224A` | surfaces |
+| Timeline / list / rail (app) | `#FFFFFF` / `#EFF2FB` / `#E1E7F7` | `#161C36` / `#0F142A` / `#090C1C` | deeper means further from the conversation |
+| Background / panel / raised (site) | `#F4F6FD` / `#E8ECFA` / `#FFFFFF` | `#0A0F22` / `#101734` / `#19224A` | surfaces |
 | Ink / muted | `#0B1233` / `#566090` | `#EEF2FF` / `#9AA6D6` | text |
 | Voices `--v1..--v6` | amber, green, rose, blue, violet, orange (darker in light mode) | `#FFB347 #3DDC97 #FF6B8B #6FA0FF #B58CFF #FF8F5E` | tell people apart in a conversation |
 
@@ -30,6 +31,9 @@ The app also ships a high-contrast theme. Contrast has been reasoned about from 
 
 ## Type
 System fonts only, nothing loaded from third parties: `"Avenir Next","SF Pro Display","Segoe UI",system-ui,sans-serif`; mono for code. Headlines are heavy (800-850) with tight tracking (-0.035em); body 17 px / 1.6; measure under 70 characters.
+
+## App layout
+The structure is the one people know from other community chat apps: rail, channel list, timeline, members. What is ours: the navy depth order above, person colours, sentence-case labels, and the **reply stroke**, a line from the replier's avatar that ends in the signal point of the mark. Red numbers mean someone mentioned you; a small mark means something is unread. Role colours are mixed with ink in light mode so they stay readable.
 
 ## Principles
 1. The conversation is the interface; chrome stays quiet.

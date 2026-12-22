@@ -71,6 +71,7 @@ try {
   await B.fill('#text', 'hi @alice!'); await B.press('#text', 'Enter');
   await msg(A, 'hi @alice').waitFor();
   assert.equal(await A.locator('#msgs .mention.me').count(), 1, 'mention highlighted');
+  assert.ok((await A.locator('#msgs .mention.me').boundingBox())!.height < 30, 'a mention of you stays inline');
 
   // reply + reaction
   await msg(A, 'hi @alice').locator('.more').click();
@@ -100,7 +101,7 @@ try {
   await A.waitForSelector('#clist button[aria-current=true]:has-text("general")').catch(() => {});
   await A.click('#clist button:has-text("random")');
   await A.fill('#text', 'psst'); await A.press('#text', 'Enter');
-  await B.waitForSelector('#clist button:has-text("random") .pill');
+  await B.waitForSelector('#clist button.unread:has-text("random")');
 
   // typing indicator, pins, custom emoji
   await B.click('#clist button:has-text("random")'); await B.waitForSelector('#msgs li:has-text("psst")');
@@ -167,11 +168,11 @@ try {
   await A.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(() => {});
   const giveRole = async (on: boolean) => { await A.click('#members .member:has-text("bob")'); await A.click('dialog[open] button:has-text("Roles")'); await A.waitForSelector('dialog[open] h2:has-text("Roles: bob")'); if (on) await A.check('dialog[open] input[name^=r_]'); else await A.uncheck('dialog[open] input[name^=r_]'); await A.click('dialog[open] button:has-text("Save")'); await A.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(() => {}); };
   await giveRole(true);
-  await B.waitForFunction(() => { const b = [...document.querySelectorAll('#members .member')].find((x) => x.textContent?.includes('bob'))?.querySelector('.mtext b') as HTMLElement | null; return !!b && getComputedStyle(b).color === 'rgb(255, 136, 0)'; }, null, { timeout: 8000 });
+  await B.waitForFunction(() => { const b = [...document.querySelectorAll('#members .member')].find((x) => x.textContent?.includes('bob'))?.querySelector('.mtext b') as HTMLElement | null; return !!b && b.style.getPropertyValue('--rc').toLowerCase() === '#ff8800' && getComputedStyle(b).color !== getComputedStyle(document.body).color; }, null, { timeout: 8000 });
   await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'vault' }, 'Create'); await A.click('#clist button:has-text("vault")');
   await A.click('#chanset'); await dialog(A, 'Channel settings', { name: 'vault', perms: 'yes' }, 'Save'); await A.waitForSelector('dialog[open] h2:has-text("Permissions")');
   await A.locator('dialog[open] select[name^="v_"]').nth(0).selectOption('-1'); await A.locator('dialog[open] select[name^="v_"]').nth(1).selectOption('1'); await A.click('dialog[open] button:has-text("Save")');
-  await A.waitForSelector('#clist button:has-text("vault") >> text=🔒', { timeout: 8000 });
+  await A.waitForSelector('#clist button:has-text("vault") .ann[aria-label="Private channel"]', { timeout: 8000 });
   await B.waitForSelector('#clist button:has-text("vault")');
   await giveRole(false);
   await B.waitForSelector('#clist button:has-text("vault")', { state: 'detached', timeout: 8000 });
@@ -337,7 +338,7 @@ try {
   // an END-TO-END ENCRYPTED community with a second person joining, text and an image
   await A.click('button[title="Create community"]');
   await dialog(A, 'Create a community', { name: 'Vault' }, 'Create');
-  await A.waitForSelector('#cname:has-text("Vault")'); assert.match(await A.textContent('#cname') ?? '', /🔒/);
+  await A.waitForSelector('#cname:has-text("Vault")'); assert.equal(await A.locator('#cname .lock[aria-label="End-to-end encrypted"]').count(), 1);
   await A.waitForSelector('#text:not([disabled])', { timeout: 15000 });
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
   await A.waitForSelector('dialog[open] code.blk');
