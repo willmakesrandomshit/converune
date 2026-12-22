@@ -29,7 +29,7 @@ try {
   await A.click('button[title="Create community"]'); await A.fill('dialog[open] input[name=name]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Create")');
   await A.waitForSelector('#cname:has-text("Smoke")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
-  const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*#\/invite\//, ''); await A.keyboard.press('Escape');
+  const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
   await B.click('button[title="Join with invite code"]'); await B.fill('dialog[open] input[name=code]', code); await B.click('dialog[open] button:has-text("Join")');
   await B.waitForSelector('#cname:has-text("Smoke")');
   await B.waitForSelector('#text:not([disabled])', { timeout: 25000 }); // the encrypted group adds B once A's browser is online

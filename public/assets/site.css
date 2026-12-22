@@ -296,3 +296,10 @@ body[data-page=compare] nav a[href$="/compare"],body[data-page=docs] nav a[href$
 }
 /* tablets: keep the nav on one line; roadmap, changelog and GitHub stay in the footer */
 @media(max-width:980px){nav.top{flex-wrap:nowrap}nav.top a[href$="/roadmap"],nav.top a[href$="/changelog"],nav.top a[href*="github.com"]{display:none}}
+
+/* moving in: three steps that happen in this order */
+.move{list-style:none;counter-reset:step;margin:0;padding:0}
+.move li{counter-increment:step;position:relative;padding:0 0 30px 58px}
+.move li:before{content:counter(step);position:absolute;left:0;top:-2px;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:800;background:var(--blue);color:var(--onblue)}
+.move li:not(:last-child):after{content:"";position:absolute;left:17px;top:42px;bottom:8px;width:2px;background:var(--line)}
+.move h3{margin:0 0 6px}.move p{margin:0;color:var(--mute);max-width:52ch}

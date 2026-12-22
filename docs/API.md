@@ -6,7 +6,8 @@ Base: `<origin><basePath>/api` (hosted alpha: `https://wilbot.link/converune/api
 | Method & path | Notes |
 |---|---|
 | `GET /config` | public; ICE servers, limits, registration state |
-| `POST /register` `{username,password}` | returns `token` and a one-time `recoveryCode`; password 10–200 chars |
+| `POST /register` `{username,password}` | returns `token` and a one-time `recoveryCode`; password 10–200 chars. `{quick:true, name, invite}` makes an account with only a name, given a valid invite; the first `POST /me/password` `{newPassword}` returns its recovery code |
+| `GET /invites/:code` | no sign-in: community name, description, member count and whether it is encrypted |
 | `POST /login` `{username,password,totp?}` | `403 {totp:true}` if a 2FA code is needed |
 | `POST /recover` `{username,recoveryCode,newPassword}` | issues a new recovery code |
 | `POST /logout`, `GET /me`, `PUT /me/status` | |
@@ -17,14 +18,14 @@ Base: `<origin><basePath>/api` (hosted alpha: `https://wilbot.link/converune/api
 | `GET /users/:name`, `GET /blocks`, `POST|DELETE /blocks/:id` | |
 
 ## Communities, channels, DMs
-`GET|POST /communities`, `POST /communities/import`, `GET /discover`, `PATCH|DELETE /communities/:id`, `POST /communities/:id/{join,leave,transfer,channels,invites,webhooks}`, `POST /invites/:code/join`, `GET /communities/:id/{members,audit,reports,webhooks,export,search?q=}`, `DELETE /channels/:id`, `GET|POST /dms`.
+`GET|POST /communities` (`discordTemplate` copies a Discord template), `POST /discord-template` `{link}` (preview), `POST /communities/import`, `GET /discover`, `PATCH|DELETE /communities/:id`, `POST /communities/:id/{join,leave,transfer,channels,invites,webhooks}`, `POST /invites/:code/join`, `GET /communities/:id/{members,audit,reports,webhooks,export,search?q=}`, `DELETE /channels/:id`, `GET|POST /dms`.
 Moderation: `DELETE /communities/:id/members/:uid` (kick), `POST …/members/:uid/ban`, `POST …/members/:uid/role`, `POST …/members/:uid/timeout {minutes}`.
 
 ## Messages
 - `GET /channels/:id/messages?since=<rev>|before=<seq>&limit=` (`since` gives everything changed after a revision: use it to resync)
 - `POST /channels/:id/messages {content, nonce, replyTo?, attachmentIds?}`: retry-safe: the same `nonce` returns the original message
 - `PATCH|DELETE /messages/:id`, `PUT|DELETE /messages/:id/reactions/:emoji`, `POST /messages/:id/report {reason}`
-- `POST /channels/:id/read`, `POST /channels/:id/attachments?name=` (supported images, audio or videos up to 5 MB each, opaque bytes for encrypted media), `GET /files/:id` (authenticated)
+- `POST /channels/:id/read`, `POST /channels/:id/attachments?name=` (supported images, audio or videos up to 25 MB each, opaque bytes for encrypted media), `GET /files/:id` (authenticated)
 
 ## Bots and webhooks
 `GET|POST /bots`, `POST /bots/:id/token`, `DELETE /bots/:id` (max 5 per account). Incoming webhook: `POST /webhooks/:id/:token {content}` (no auth header; the URL is the secret).

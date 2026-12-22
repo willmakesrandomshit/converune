@@ -24,7 +24,8 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Feature | Status | Notes |
 |---|---|---|
 | Create / rename / delete / leave / transfer ownership | Yes | |
-| Invites (expiry, max uses, hashed) | Yes | |
+| Invites (expiry, max uses, hashed) | Yes | Links show the community name and member count in other chat apps. New people can join with only a name and set a password later. Accounts without a password are lost on sign-out. |
+| Copy a Discord server | Yes | From its public template link: categories, channels, topics, slowmode, roles and view/send permissions for roles. Not messages, members, emoji or pictures, which Discord leaves out. Voice channels people could see but not enter are hidden instead. |
 | Public discovery | Yes | |
 | Server icon / banner | Yes | Member-only artwork, server-readable. Folders and ordering stay on the device. |
 | Roles: owner / admin / member | Yes | |

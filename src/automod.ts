@@ -18,7 +18,7 @@ export function glob(pattern: string, text: string): boolean {
   while (pattern[p] === '*') p++;
   return p === pattern.length;
 }
-const INVITE = /#\/invite\/|discord(?:app)?\.com\/invite|discord\.gg\//i;
+const INVITE = /#\/invite\/|converune\/i\/|:\/\/[^/\s]+\/i\/[\w-]{3,64}(?![\w/.-])|discord(?:app)?\.com\/invite|discord\.gg\//i;
 /** Returns why a message is refused, or an empty string. */
 export function violation(a: AutomodConfig, content: string): string {
   const low = normalise(content);

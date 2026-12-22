@@ -19,7 +19,17 @@
 <main id="auth" hidden>
   <a class="back" href="%BASE%/">&larr; Converune home</a>
   <div class="logo"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 10 32 33M52 18 32 33M32 33V56"/><circle cx="32" cy="33" r="7.5"/></svg><h1>Converune</h1></div>
-  <p class="tag">Public alpha. Your community, your rules. No ads, no tracking.</p>
+  <form id="joinForm" hidden>
+    <p class="tag">You are invited to</p>
+    <h2 id="joinName"></h2>
+    <p id="joinAbout" class="fine"></p>
+    <label>What should people call you? <input name="name" autocomplete="nickname" required maxlength="40" enterkeyhint="go"></label>
+    <button id="joinGo">Join</button>
+    <p id="joinErr" role="alert"></p>
+    <p class="fine">No email, phone number or password needed. You can set a password later to keep your account. By joining you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>.</p>
+    <button type="button" id="joinSignIn" class="link">I already have an account</button>
+  </form>
+  <p class="tag" id="authTag">Public alpha. Your community, your rules. No ads, no tracking.</p>
   <form id="authForm">
     <label>Username <input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="10" maxlength="200"></label>
@@ -35,6 +45,7 @@
   <nav id="communities" aria-label="Communities and direct messages"></nav>
   <aside id="channels" aria-label="Channels">
     <header class="chead"><span id="cname"></span><span class="hacts"><button id="newChannel" class="ghost icon" aria-label="New channel"></button><button id="people" class="ghost icon" aria-label="People and encryption codes"></button><button id="manage" class="ghost icon" aria-label="Manage community"></button></span></header>
+    <button id="invitebtn" class="ghost" hidden>Invite people</button>
     <ul id="clist"></ul>
     <div id="voicebar" hidden>
       <div class="vhead"><span class="vdot" aria-hidden="true"></span><span class="vtxt"><b>Voice connected</b><small id="voicelabel"></small></span><button id="vleave" class="ghost icon danger" aria-label="Leave voice"></button></div>
@@ -58,6 +69,7 @@
       <button id="chanset" class="ghost icon" aria-label="Channel settings" hidden></button>
       <button id="togglemembers" class="ghost icon" aria-label="Show or hide member list" aria-pressed="true"></button>
     </header>
+    <div id="keepbar" hidden><span>Set a password so you don't lose this account.</span><button id="keepnow">Keep my account</button><button id="keeplater" class="ghost" aria-label="Remind me later">&times;</button></div>
     <div id="threadTools" class="row" hidden></div>
     <section id="stage" aria-label="Voice channel" hidden><div id="voicepeople" aria-label="People in this voice channel"></div><div class="grid" hidden></div></section>
     <div id="more-wrap"><button id="older" class="ghost" hidden>Load older messages</button></div>

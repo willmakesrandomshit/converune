@@ -22,9 +22,9 @@ try {
   await p.tap('#phoneChannels'); await p.waitForSelector('#communities button:visible');
   await p.touchscreen.tap(380, 300); await p.waitForFunction(() => !document.querySelector('#channels')!.classList.contains('open'));
   await p.tap('#searchbtn'); await p.waitForSelector('#search:focus'); await p.tap('#searchbtn');
-  // A sideways photo over the 5 MB limit, with a place and a phone model inside.
+  // A sideways photo over the 10 MB limit for pictures, with a place and a phone model inside.
   const raw = Buffer.from(await p.evaluate(async () => {
-    const cv = document.createElement('canvas'); cv.width = 3200; cv.height = 2400; const x = cv.getContext('2d')!, d = x.createImageData(3200, 2400);
+    const cv = document.createElement('canvas'); cv.width = 4800; cv.height = 3600; const x = cv.getContext('2d')!, d = x.createImageData(4800, 3600);
     for (let i = 0; i < d.data.length; i++) d.data[i] = i % 4 === 3 ? 255 : Math.random() * 255;
     x.putImageData(d, 0, 0);
     const blob = await new Promise<Blob>((r) => cv.toBlob((v) => r(v!), 'image/jpeg', .95)); let s = ''; for (const n of new Uint8Array(await blob.arrayBuffer())) s += String.fromCharCode(n); return btoa(s);
@@ -32,7 +32,7 @@ try {
   const tiff = Buffer.alloc(26); tiff.write('MM'); tiff.writeUInt16BE(42, 2); tiff.writeUInt32BE(8, 4); tiff.writeUInt16BE(1, 8); tiff.writeUInt16BE(0x112, 10); tiff.writeUInt16BE(3, 12); tiff.writeUInt32BE(1, 14); tiff.writeUInt16BE(6, 18);
   const body = Buffer.concat([Buffer.from('Exif\0\0'), tiff, Buffer.from('SECRET PLACE')]), head = Buffer.from([0xff, 0xe1, 0, body.length + 2]);
   const photo = Buffer.concat([raw.subarray(0, 2), head, body, raw.subarray(2)]);
-  assert.ok(photo.length > 5e6);
+  assert.ok(photo.length > 10e6);
   await p.setInputFiles('#file', { name: 'IMG_1.jpg', mimeType: 'image/jpeg', buffer: photo });
   await p.waitForSelector('#staged:has-text("IMG_1")'); await p.tap('#send');
   await p.waitForFunction(() => { const i = document.querySelector('#msgs .atts img') as HTMLImageElement | null; return !!i && i.naturalHeight > i.naturalWidth; });
@@ -42,6 +42,6 @@ try {
   const list = (await call(base, 'GET', `/channels/${chan}/messages`, b.token)).data.messages.flatMap((m: any) => m.attachments ?? []);
   assert.equal(list.length, 1);
   const stored = Buffer.from(await (await fetch(`${base}/api/files/${list[0].id}`, { headers: { authorization: 'Bearer ' + b.token } })).arrayBuffer());
-  assert.equal(stored.includes('SECRET PLACE'), false); assert.ok(stored.length <= 5e6);
+  assert.equal(stored.includes('SECRET PLACE'), false); assert.ok(stored.length <= 10e6);
   console.log('phone: full width, drawer, search, big sideways photo without its location, newest message stays in view OK');
 } finally { await browser.close(); await app.close(); }

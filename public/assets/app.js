@@ -236,7 +236,7 @@ $('#keyLogin').onclick = async () => {
   }
 };
 async function manageKey(action,id) {
-  closeDlg();
+  closeDlg(); if (needsPassword()) return;
   const fields = [{name:'password',label:'Current password',type:'password'}];
   if (S.me.totpEnabled) fields.push({name:'totp',label:'Fresh two-factor code',max:6});
   const v = await ask(action,fields,{ok:'Continue',content:action === 'Replace recovery code' ? el('p',{textContent:'Your previous code will immediately stop working.'}) : null});
@@ -275,6 +275,37 @@ $('#authForm').addEventListener('submit', async (ev) => {
     $('#authErr').textContent = e.message;
   }
 });
+// Opened from an invite without an account: the place you are joining comes first, and a name is enough to go in.
+const hashInvite = () => location.hash.match(/^#\/invite\/([\w-]+)/)?.[1];
+async function showInvite() {
+  const code = hashInvite(); if (!code || S.token) return;
+  let card; try { card = await api('GET', '/invites/' + code); } catch (e) { $('#authErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message; return; }
+  const quick = card.registration !== 'closed';
+  $('#joinName').textContent = card.name;
+  $('#joinAbout').textContent = [card.description, `${card.members} ${card.members === 1 ? 'member' : 'members'}`, card.encrypted ? 'End-to-end encrypted' : ''].filter(Boolean).join(' · ');
+  $('#joinForm').hidden = !quick; $('#authForm').hidden = $('#authTag').hidden = quick;
+  if (!quick) $('#authTag').textContent = 'Sign in to join ' + card.name + '.';
+  document.title = 'Join ' + card.name;
+}
+$('#joinSignIn').onclick = () => { $('#joinForm').hidden = true; $('#authForm').hidden = $('#authTag').hidden = false; $('#authTag').textContent = 'Sign in to join ' + $('#joinName').textContent + '.'; $('#authForm input').focus(); };
+$('#joinForm').addEventListener('submit', async (ev) => {
+  ev.preventDefault(); const code = hashInvite(), go = $('#joinGo'); go.disabled = true; $('#joinErr').textContent = '';
+  try {
+    const d = await api('POST', '/register', { quick: true, name: new FormData(ev.target).get('name'), invite: code });
+    S.token = d.token; localStorage.setItem('cc_token', d.token); S.joining = code; await boot();
+  } catch (e) { $('#joinErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message; }
+  finally { go.disabled = false; }
+});
+async function keepAccount() {
+  if ($('#dlg').open) closeDlg();
+  const v = await ask('Keep your account', [{ name: 'newPassword', label: 'Choose a password (10+ characters)', type: 'password' }], { ok: 'Save', content: el('p', {}, 'You sign in as ', el('b', { textContent: S.me.username }), '. Without a password you lose this account if you sign out, clear your browser or change phone.') });
+  if (!v) return;
+  try { const d = await api('POST', '/me/password', v); S.me.passwordSet = true; $('#keepbar').hidden = true; await showRecovery(d.recoveryCode); toast('Your account is safe to keep'); } catch (e) { toast(e.message); }
+}
+const drawKeep = () => { $('#keepbar').hidden = S.me?.passwordSet !== false || Date.now() < Number(localStorage.getItem('cc_keep_later') || 0); };
+$('#keepnow').onclick = keepAccount;
+$('#keeplater').onclick = () => { localStorage.setItem('cc_keep_later', Date.now() + 86400_000); drawKeep(); };
+const needsPassword = () => { if (S.me.passwordSet !== false) return false; keepAccount(); toast('Set a password first'); return true; };
 $('#forgot').onclick = async () => {
   const v = await ask('Recover your account', [{ name: 'username', label: 'Username', max: 32 }, { name: 'recoveryCode', label: 'Recovery code', max: 40 }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password', max: 200 }], { ok: 'Reset password' });
   if (!v) return;
@@ -433,7 +464,8 @@ async function sendEvent(payload) { const msg = await e2eeSend(S.chan, payload);
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out')), ms))]);
 async function boot() {
   if (!S.token) {
-    $('#auth').hidden = false; window.__converuneReady = true;
+    $('#auth').hidden = false; window.__converuneReady = true; showInvite();
+    if (location.hash === '#/discord') $('#authTag').textContent = 'Create an account or sign in, then paste your Discord template link.';
     const saved = savedAccounts();
     if (saved.length && !$('#savedAccounts')) $('#auth').append(el('div', { id: 'savedAccounts' }, el('p', { className: 'fine', textContent: 'Signed in on this device' }),
       ...saved.map((a) => el('button', { type: 'button', className: 'ghost', textContent: 'Continue as ' + a.username, onclick: () => switchAccount(a) }))));
@@ -443,8 +475,8 @@ async function boot() {
   catch (e) { if (S.token) { window.__converuneFail?.('Could not reach the server: ' + (e.message || e)); } return; }
   S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
-  $('#auth').hidden = true; $('#app').hidden = false;
-  try { await refresh(); if (/^#\/(chat|invite|template)\//.test(location.hash)) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
+  $('#auth').hidden = true; $('#app').hidden = false; drawKeep();
+  try { await refresh(); if (/^#\/(chat|invite|template|discord)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
@@ -741,6 +773,7 @@ function drawSidebar() {
   const dm = S.mode === 'dm';
   setIcon($('#newChannel'), 'plus', dm ? 'New message' : 'New channel');
   $('#newChannel').hidden = !dm && !hasPerm('manage_channels');
+  $('#invitebtn').hidden = dm || !S.cur || !isAdminRole(S.cur.role);
   $('#manage').hidden = dm || !S.cur; $('#people').hidden = !S.cur && !(dm && S.chan);
   if (dm) {
     $('#cname').textContent = 'Direct messages';
@@ -853,12 +886,13 @@ function clearChat(t) {
     $('#msgs').append(el('li', { className: 'welcome' },
       el('img', { className: 'wmark', src: BASE + '/assets/brand/mark.svg', alt: '', width: 56, height: 56 }),
       el('h2', { textContent: dm ? 'Start a private conversation' : `Welcome, ${S.me.username}` }),
-      el('p', { textContent: dm ? 'Direct messages and group chats are end-to-end encrypted. The server only ever stores ciphertext.' : 'Converune is made of communities. Start one for your friends, or join one with an invite code. New communities are end-to-end encrypted by default.' }),
+      el('p', { textContent: dm ? 'Direct messages and group chats are end-to-end encrypted. The server only ever stores ciphertext.' : 'Converune is made of communities. Start one for your friends, bring your Discord server over, or join one with an invite. New communities are end-to-end encrypted by default.' }),
       el('div', { className: 'row' },
         dm ? btn('New message', () => $('#newChannel').click(), 'btn') : btn('Create a community', () => createCommunity(), 'btn'),
+        dm ? null : btn('Copy my Discord server', () => copyDiscord(), 'ghost'),
         dm ? null : btn('Join with a code', joinCommunity, 'ghost'),
         dm ? null : btn('Browse public communities', discover, 'ghost')),
-      el('p', { className: 'fine', textContent: 'Tip: press ? for keyboard shortcuts. Your recovery code is the only way back in if you lose your password.' })));
+      el('p', { className: 'fine', textContent: (APPLE_TOUCH || matchMedia('(pointer:coarse)').matches ? '' : 'Tip: press ? for keyboard shortcuts. ') + 'Your recovery code is the only way back in if you lose your password.' })));
   }
 }
 
@@ -1548,6 +1582,7 @@ async function navigate(channelId, messageId) {
 async function followLink() {
   const [, ,channel, message] = location.hash.split('/');
   if (location.hash.startsWith('#/chat/')) return navigate(channel,message);
+  if (location.hash === '#/discord' && S.me) { history.replaceState(null, '', location.pathname); await copyDiscord(); return; }
   if (location.hash.startsWith('#/template/') && S.me) {
     const code = decodeURIComponent(channel ?? ''); history.replaceState(null, '', location.pathname);
     let t; try { t = await api('GET', `/templates/${encodeURIComponent(code)}`); } catch { toast('That template link does not work any more'); return; }
@@ -1556,10 +1591,13 @@ async function followLink() {
   }
   if (location.hash.startsWith('#/invite/') && S.me) {
     const code = decodeURIComponent(channel ?? ''); history.replaceState(null, '', location.pathname);
-    if (code && await ask('Join this community?', [], { needsOk: true, ok: 'Join', content: el('p', { textContent: 'You opened an invite link. Joining shows you its channels and lets its members see you in the member list.' }) })) await joinByCode(code);
+    if (S.joining === code) { S.joining = null; await joinByCode(code); return; } // already chosen on the join screen
+    const card = await api('GET', '/invites/' + encodeURIComponent(code)).catch(() => null);
+    if (!card) return toast('This invite has expired or does not exist');
+    if (await ask(`Join ${card.name}?`, [], { needsOk: true, ok: 'Join', content: el('p', { textContent: `${card.members} ${card.members === 1 ? 'member' : 'members'}. You opened an invite link. Joining shows you its channels and lets its members see you in the member list.` }) })) await joinByCode(code);
   }
 }
-window.addEventListener('hashchange',followLink);
+window.addEventListener('hashchange',() => S.token ? followLink() : showInvite());
 async function copyLink(channel,message='') {
   try { await navigator.clipboard.writeText(location.origin + location.pathname + '#/chat/' + channel + '/' + message); toast('Link copied'); }
   catch { toast('Clipboard unavailable'); }
@@ -1812,8 +1850,8 @@ $('#chat').ondragover = e => { if (e.dataTransfer.types.includes('Files')) e.pre
 $('#chat').ondrop = e => { if (e.dataTransfer.files.length) { e.preventDefault(); if (!$('#composer').hidden) stageFiles([...e.dataTransfer.files]); } };
 async function uploadTo(f, channel) { // encrypted here, before it leaves the browser, when the conversation is
   const limit = S.config.limits?.upload ?? 5e6;
-  f = await prepareFile(f, limit);
-  if (f.size > limit) throw new Error('File is too large (5 MB max)');
+  f = await prepareFile(f, f.type.startsWith('image/') ? Math.min(limit, 10e6) : limit); // pictures stay quick to load on a phone
+  if (f.size > limit) throw new Error(`File is too large (${Math.floor(limit / 1048576)} MB max)`);
   if (!channel.e2ee) return api('POST', `/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}`, f);
   if (!S.e2eeLib.MEDIA_TYPES.includes(f.type)) throw new Error('Unsupported media format');
   const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer()));
@@ -1960,18 +1998,45 @@ $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist b
 // ---------- community / DM actions ----------
 async function createCommunity(saved = null) {
   const templates = (await api('GET', '/community-templates').catch(() => ({ templates: [] }))).templates;
-  const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [['', 'Blank: one #general channel'], ...templates.map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
+  const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [['', 'Blank: one #general channel'], ['discord', 'Copy my Discord server'], ...templates.map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
   const v = await ask('Create a community', [{ name: 'name', label: 'Community name', max: 64, value: saved ? saved.name : '' }, { name: 'template', label: 'Start from', type: 'select', options: opts }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' });
   if (!v) return;
+  if (v.template === 'discord') return copyDiscord();
   let templateCode = saved?.code;
   if (v.template === 'link') {
     const l = await ask('Template link', [{ name: 'link', label: 'Paste the template link', max: 300 }], { ok: 'Use template' }); if (!l) return;
+    if (/discord/i.test(l.link)) return copyDiscord(l.link);
     templateCode = l.link.trim().match(/#\/template\/([\w-]+)/)?.[1] ?? l.link.trim().replace(/^.*\//, '');
   }
   const body = { name: v.name, encrypted: v.privacy !== 'open', ...(templateCode ? { templateCode } : v.template && v.template !== 'link' ? { template: v.template } : {}) };
   try { const c = await api('POST', '/communities', body); await goToCommunity(c.id); } catch (e) { toast(e.message === 'unknown template' ? 'That template link does not work any more' : e.message); }
 }
-const inviteLink = (code) => location.origin + BASE + '/app#/invite/' + encodeURIComponent(code);
+// Copies the layout of a Discord server from its public template link, and shows what will be made before making it.
+async function copyDiscord(link = '', problem = '') {
+  const steps = el('ol', { className: 'steps' }, ...['On a computer, open your server in Discord', 'Open Server Settings, then Server Template', 'Give it any name, press Generate Template and copy the link'].map((t) => el('li', { textContent: t })));
+  const v = await ask('Copy a Discord server', [{ name: 'link', label: 'Template link', max: 300, placeholder: 'https://discord.new/…', value: link }], { ok: 'Continue', content: el('div', {}, problem ? el('p', { className: 'problem', role: 'alert', textContent: problem }) : null, steps, el('p', { className: 'fine', textContent: 'Copies channels, categories, roles and who can see what. Discord does not include messages, members, emoji or pictures.' })) });
+  if (!v) return;
+  let t; try { t = await api('POST', '/discord-template', { link: v.link }); } catch (e) { return copyDiscord(v.link, e.message); }
+  const marks = { voice: 'speaker', stage: 'speaker', announce: 'horn' }, hidden = t.sections.flatMap((x) => x.channels).filter((c) => c.private).length;
+  const list = el('div', { className: 'layout' }, ...t.sections.map((x) => el('div', {}, x.category ? el('b', { textContent: x.category }) : null, ...x.channels.map((c) => el('span', {}, icon(c.private ? 'lock' : marks[c.kind] ?? 'hash'), c.name)))));
+  const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
+  const w = await ask('Ready to copy', [{ name: 'name', label: 'Community name', max: 64, value: t.name }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted'], ['open', 'Not encrypted, like Discord']] }], { ok: 'Create it', content: el('div', {},
+    el('p', { className: 'fine', textContent: 'Encrypted: new people only see messages sent after they join, and someone has to be online to let them in. Not encrypted: new people see the history straight away, and bots and full search work, but the server can read messages.' }),
+    el('p', { textContent: `${n(t.channels, 'channel')} and ${n(t.roles.length, 'role')}${hidden ? `. ${n(hidden, 'private channel')} will stay private` : ''}${t.skipped ? `. ${n(t.skipped, 'channel')} over the limit will be left out` : ''}.` }), list,
+    t.roles.length ? el('p', { className: 'fine', textContent: 'Check the roles afterwards: nobody is given one until you do it.' }) : null) });
+  if (!w) return;
+  try { const c = await api('POST', '/communities', { name: w.name, encrypted: w.privacy !== 'open', discordTemplate: t.code }); await goToCommunity(c.id); await invitePeople(); } catch (e) { toast(e.message); }
+}
+async function invitePeople() {
+  const c = S.cur; if (!c) return;
+  let code; try { code = (await api('POST', `/communities/${c.id}/invites`, {})).code; } catch (e) { return toast(e.message); }
+  const link = inviteLink(code), message = `Join ${c.name} on Converune. Pick a name and you're in: ${link}`;
+  if ($('#dlg').open) closeDlg();
+  await ask('Invite people to ' + c.name, [], { content: el('div', {}, el('p', { textContent: 'They open the link, pick a name and they are in. It works for 7 days.' }), el('code', { className: 'blk', textContent: link }),
+    el('div', { className: 'row' }, navigator.share ? btn('Share', () => navigator.share({ text: message }).catch((e) => { if (e.name !== 'AbortError') toast('Sharing did not work. Copy the link instead'); }), '') : null, btn('Copy link', () => copyText(link, 'Invite link copied'), navigator.share ? 'ghost' : ''), btn('Copy message', () => copyText(message, 'Message copied')))) });
+}
+$('#invitebtn').onclick = invitePeople;
+const inviteLink = (code) => location.origin + BASE + '/i/' + encodeURIComponent(code);
 // Accepts a bare code, a vanity name or a full invite link.
 const inviteCode = (v) => { const t = String(v).trim(); const m = t.match(/#\/invite\/([\w-]+)/); return m ? decodeURIComponent(m[1]) : t.replace(/^.*\//, ''); };
 // Refresh and land in one community. Setting S.cur first makes refresh() pick it, so no second pick races it.
@@ -2280,7 +2345,7 @@ $('#manage').onclick = async () => {
           if (v) { await api('PUT',path,v); toast('Join policy saved'); }
         } catch(e) {toast(e.message);}
       }));
-      box.append(section('Invite people'), btn('Create invite code', async () => { const { code } = await api('POST', `/communities/${c.id}/invites`, {}).catch((e) => (toast(e.message), {})); if (code) { closeDlg(); await ask('Invite link', [], { content: el('div', {}, el('p', { textContent: 'Anyone with this link can join for the next 7 days. It is shown once, so copy it now.' }), el('code', { className: 'blk', textContent: inviteLink(code) }), el('div', { className: 'row' }, btn('Copy link', () => copyText(inviteLink(code), 'Invite link copied'), ''), btn('Copy code only', () => copyText(code)))) }); } }, ''),
+      box.append(section('Invite people'), btn('Create invite code', invitePeople, ''),
         section('Template'), el('p', { className: 'fine', textContent: 'Share this community\'s layout: channel names, categories and roles. Messages, members and channel permissions are never included. Anyone with the link can see the layout.' }),
         (() => { const out = el('div'); const show = (code) => out.replaceChildren(...(code ? [el('code', { className: 'vlink', textContent: location.origin + BASE + '/app#/template/' + code }), el('div', { className: 'row' }, btn('Copy link', () => copyText(location.origin + BASE + '/app#/template/' + code, 'Template link copied'), ''), btn('Update from current layout', save), btn('Delete template', async () => { try { await api('DELETE', `/communities/${c.id}/template`); show(null); toast('Template deleted'); } catch (e) { toast(e.message); } }, 'danger'))] : [btn('Save as template', save, '')]));
           async function save() { try { const d = await api('POST', `/communities/${c.id}/template`); show(d.code); toast('Template saved'); } catch (e) { toast(e.message); } }
@@ -2404,11 +2469,11 @@ $('#settings').onclick = async () => {
         S.e2ee ? btn('Encryption device ID',() => ask('Encryption device ID',[],{content:el('div',{},el('p',{textContent:'On a device already in your encrypted DM, open People and select Link my other device. Only use IDs from your own devices.'}),el('code',{className:'blk',textContent:S.e2ee.deviceId}))})) : null,
         S.config.passkeys ? btn('Passkeys',showPasskeys) : null,
         btn('Replace recovery code',() => manageKey('Replace recovery code')),
-        btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
+        user.passwordSet === false ? btn('Set a password', keepAccount, '') : btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
         user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
           : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Erase encrypted data on this device', eraseLocalData, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('converune-export.json', await r.text()); else toast('Export failed'); }),
-        btn('Delete account', async () => { closeDlg(); const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) api('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
+        btn('Delete account', async () => { closeDlg(); if (needsPassword()) return; const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) api('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
       section('Signed-in devices'),
       ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
       section('Blocked users'),
@@ -2450,7 +2515,7 @@ $('#settings').onclick = async () => {
       section('Switch accounts'),
       ...savedAccounts().filter((a) => a.id !== S.me.id).map((a) => item(el('span', { textContent: a.username }), btn('Switch', () => switchAccount(a)))),
       el('p', { className: 'fine', textContent: savedAccounts().length >= MAX_ACCOUNTS ? `Up to ${MAX_ACCOUNTS} accounts can stay signed in on this device.` : 'Accounts you add stay signed in on this device so you can switch without your password. Signing out removes only the current one.' }),
-      el('div', { className: 'row' }, savedAccounts().length < MAX_ACCOUNTS ? btn('Add another account', addAccount) : null, btn('Sign out', () => { api('POST', '/logout').finally(signedOut); }, '')));
+      el('div', { className: 'row' }, savedAccounts().length < MAX_ACCOUNTS ? btn('Add another account', addAccount) : null, btn('Sign out', async () => { if (S.me.passwordSet === false) { closeDlg(); if (!await ask('Sign out and lose this account?', [], { needsOk: true, ok: 'Sign out anyway', content: el('p', { textContent: 'You have not set a password, so you could never sign in to it again.' }) })) return; } api('POST', '/logout').finally(signedOut); }, '')));
     settingsLayout(box);
   }
   const d = $('#dlg'); d.classList.add('settingsDlg');

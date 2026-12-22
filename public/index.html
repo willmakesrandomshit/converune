@@ -14,8 +14,8 @@
 <div class="hero-grid">
 <div class="hero-copy">
 <h1>Connection without compromise.</h1>
-<p class="lede">Community chat with channels, threads, voice and video, where your messages are encrypted on your device before they leave it. Open source, no ads, no tracking.</p>
-<div class="cta"><a class="btn" href="%BASE%/app">Open Converune</a><a class="btn ghost" href="%BASE%/docs#self-host">Run your own server</a></div>
+<p class="lede">A new home for your Discord server, with messages encrypted so only your people can read them. Bring your channels and roles over from one link. Friends join by picking a name.</p>
+<div class="cta"><a class="btn" href="%BASE%/app#/discord">Copy my Discord server</a><a class="btn ghost" href="%BASE%/app">Open Converune</a></div>
 <p class="fine">Public alpha, run by one person on one machine. Encryption uses MLS (RFC 9420) through an open-source library that has not been independently audited.</p>
 </div>
 
@@ -45,6 +45,15 @@
 <figure class="frame"><picture><source media="(max-width: 700px)" srcset="%BASE%/assets/img/mobile.png"><img src="%BASE%/assets/img/desktop.png" width="1200" height="760" alt="Converune in the browser: an encrypted community with channels, a conversation with replies and reactions, and the member list"></picture>
 <figcaption>A real screenshot of the app. The conversation was encrypted by real clients and decrypted by the browser that took the picture.</figcaption></figure>
 </div></section>
+
+<section><div class="wrap two">
+<div><h2>Move your server, not just yourself.</h2><p class="sub">Your friends do not have to make an account first, and you do not have to rebuild anything by hand.</p><p><a class="btn" href="%BASE%/app#/discord">Copy my Discord server</a></p></div>
+<ol class="move">
+<li><h3>Paste one link</h3><p>In Discord, make a Server Template and copy its link. Converune rebuilds the categories, channels, topics and roles. Private channels stay private.</p></li>
+<li><h3>Share the invite</h3><p>Post it in your old server. It shows your community's name and how many people are there.</p></li>
+<li><h3>They pick a name</h3><p>No email, phone number or password. They can set a password later to keep the account.</p></li>
+</ol>
+</div><div class="wrap"><p class="live-note">Discord's template link does not include messages, members, emoji or pictures, so those do not come across.</p></div></section>
 
 <section><div class="wrap">
 <h2 class="wide">Everything a community runs on, without handing over the conversation.</h2>
@@ -77,6 +86,8 @@
 <div class="versus">
 <div><h3>Where Converune is ahead</h3><ul>
 <li>Text is end-to-end encrypted by default. Discord's text is not.</li>
+<li>People join from an invite with just a name.</li>
+<li>Files up to 25 MB for everyone. Nothing is behind a subscription.</li>
 <li>All of the source is public under the AGPL.</li>
 <li>You can run your own server from one Node process.</li>
 <li>Self-serve export and deletion, no ads, no ID or face checks.</li></ul></div>
@@ -100,7 +111,7 @@ PORT=8080 DATA_DIR=./data node src/main.ts</code></pre>
 <section class="closer"><div class="wrap">
 <svg class="closer-mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 10 32 33M52 18 32 33M32 33V56"/><circle cx="32" cy="33" r="7.5"/></svg>
 <h2>Bring your people.</h2>
-<p class="sub">Start a community, then invite friends with a code.</p>
+<p class="sub">Copy your server, share the invite, and see who turns up.</p>
 <div class="cta center"><a class="btn" href="%BASE%/app">Open Converune</a><a class="btn ghost" href="https://github.com/willmakesrandomshit/converune">Read the source</a></div>
 </div></section>
 </main>

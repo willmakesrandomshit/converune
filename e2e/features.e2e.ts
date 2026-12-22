@@ -41,7 +41,7 @@ try {
   await signUp(A, 'alice'); await signUp(B, 'bobby');
   await A.click('button[title="Create community"]'); await dialog(A, 'Create a community', { name: 'Hall', privacy: 'open' }, 'Create'); await A.waitForSelector('#cname:has-text("Hall")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
-  const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*#\/invite\//, ''); await A.keyboard.press('Escape');
+  const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
   await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a community', { code }, 'Join'); await B.waitForSelector('#cname:has-text("Hall")');
   await A.waitForTimeout(500);
 
@@ -179,7 +179,7 @@ try {
     const squad = (await (await fetch(base + '/api/communities', { headers: h })).json()).communities.find((c: any) => c.name === 'Squad');
     for (const [name, color] of [['Raider', '#ff6b8a'], ['Builder', '#3ddc97']]) await fetch(base + `/api/communities/${squad.id}/roles`, { method: 'POST', headers: h, body: JSON.stringify({ name, color, selfAssign: true }) });
   }, api);
-  await C.goto(url + '#/invite/squad-hq'); await C.waitForSelector('dialog[open] h2:has-text("Join this community?")');
+  await C.goto(url + '#/invite/squad-hq'); await C.waitForSelector('dialog[open] h2:has-text("Join ")');
   await C.click('dialog[open] button:has-text("Join")'); await C.waitForSelector('#cname:has-text("Squad")');
   assert.ok(!(await C.evaluate(() => location.hash)).includes('invite'), 'invite hash cleared after use');
   console.log('custom invite link: open, confirm, joined');

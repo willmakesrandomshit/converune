@@ -1,11 +1,11 @@
 import { offsiteCopy } from './backup-tools.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
-import { readFile, writeFile, rm, stat } from 'node:fs/promises';
+import { readFile, writeFile, rm, stat, statfs } from 'node:fs/promises';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
@@ -21,18 +21,20 @@ const RANK: Record<string, number> = { member: 1, admin: 2, owner: 3 };
 const RESERVED = new Set(['admin', 'administrator', 'root', 'system', 'support', 'moderator', 'mod', 'converune', 'concord', 'staff', 'official', 'security', 'abuse', 'everyone', 'here', 'null', 'undefined']);
 const ID = '([\\w-]+)';
 const VOICE_CAP = 8;
-const MAX_UPLOAD = 5 * 1024 * 1024;
-const USER_QUOTA = 100 * 1024 * 1024;
+const MAX_UPLOAD = 25 * 1024 * 1024;
+const USER_QUOTA = 500 * 1024 * 1024;
+const KEEP_FREE = 15 * 1024 ** 3; // uploads stop before the server's disk is full
 const SESSION_TTL = 30 * 24 * 3600_000;
 
 import {passkeys} from './passkeys.ts';
+import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   postgresUploads?: boolean;
   passkeyOrigin?: string;
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
   basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
-  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; // tests only: lets link previews and push endpoints target loopback
+  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; // tests only: lets link previews and push endpoints target loopback
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
@@ -263,12 +265,35 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
-  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
+  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
 
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
     run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent) VALUES (?,?,?,?,?)', sha(token), uid, now(), ttl ? now() + ttl : null, ua?.slice(0, 200) ?? null);
     return token;
+  }
+  function findInvite(code: string): { community_id: string; code_hash: string | null } | null {
+    const inv = one<any>('SELECT * FROM invites WHERE code_hash = ?', sha(code));
+    if (inv) return (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses) ? null : inv;
+    const v = one<any>('SELECT id FROM communities WHERE vanity = ?', code.toLowerCase());
+    return v ? { community_id: v.id, code_hash: null } : null;
+  }
+  // What an invite shows before joining: enough to recognise the place, nothing about who is in it.
+  function inviteCard(code: string) {
+    const inv = findInvite(code); if (!inv) return null;
+    const c = one<any>("SELECT name, description, e2ee FROM communities WHERE id = ? AND kind = 'community'", inv.community_id); if (!c) return null;
+    return { name: c.name as string, description: (c.description ?? null) as string | null, encrypted: !!c.e2ee, members: one<{ n: number }>('SELECT COUNT(*) AS n FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0', inv.community_id)!.n };
+  }
+  const discordLayouts = new Map<string, { at: number; layout: Layout }>();
+  async function discordLayout(link: string): Promise<{ code: string; layout: Layout }> {
+    const t = templateCode(link); if ('error' in t) throw new HttpError(400, t.error);
+    const hit = discordLayouts.get(t.code); if (hit && now() - hit.at < 10 * 60_000) return { code: t.code, layout: hit.layout };
+    let layout: Layout;
+    try { layout = layoutFrom(await fetchTemplate(t.code, opts.discordBase), PERMS); }
+    catch (e) { throw (e as Error).message === 'gone' ? new HttpError(404, 'Discord has no template with that link. Check it, or make a new one in Server Settings') : new HttpError(502, 'Discord did not answer. Try again in a minute'); }
+    if (discordLayouts.size >= 50) discordLayouts.delete(discordLayouts.keys().next().value!);
+    discordLayouts.set(t.code, { at: now(), layout });
+    return { code: t.code, layout };
   }
   // ---- encrypted communities: who still needs adding to / removing from the MLS group ----
   const isE2eeCommunity = (cid: string) => !!one("SELECT 1 FROM communities WHERE id = ? AND kind = 'community' AND e2ee = 1", cid);
@@ -573,6 +598,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
       lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 100, 3600_000);
       const b = await jbody(req);
+      if (b.quick === true) {
+        // Straight in from an invite: a name is enough. There is no password until the person sets one, so nobody can sign in to it elsewhere.
+        if (!findInvite(String(b.invite ?? ''))) throw new HttpError(404, 'invalid invite');
+        const shown = str(b.name, 1, 40, 'name'), plain = shown.normalize('NFKD').replace(/[^A-Za-z0-9_]+/g, '').slice(0, 26);
+        const free = (n: string) => n.length >= 3 && !RESERVED.has(n.toLowerCase()) && !/^(deleted_|wh_|demo_)/i.test(n) && !one('SELECT 1 FROM users WHERE username = ?', n);
+        const stem = plain.length >= 3 && !/^(deleted_|wh_|demo_)/i.test(plain) ? plain : 'guest';
+        let username = plain; while (!free(username)) username = stem + randomInt(100, 100_000);
+        const id = randomUUID();
+        run('INSERT INTO users (id, username, pw_hash, created_at, display_name, pw_unset) VALUES (?,?,?,?,?,1)', id, username, 'unset', now(), shown === username ? null : shown);
+        return [201, { token: newSession(id, req.headers['user-agent']), user: { id, username } }];
+      }
       const username = validName(b.username);
       const demo = b.ephemeral === true; // throwaway accounts for the website's live encryption demo; swept automatically
       if (RESERVED.has(username.toLowerCase()) || /^(deleted_|wh_)/i.test(username) || (/^demo_/i.test(username) !== demo)) throw new HttpError(400, 'that username is reserved');
@@ -581,6 +617,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const id = randomUUID(), recoveryCode = newRecoveryCode();
       run('INSERT INTO users (id, username, pw_hash, created_at, recovery_hash, ephemeral) VALUES (?,?,?,?,?,?)', id, username, await hashPassword(pw), now(), sha(recoveryCode.replace(/-/g, '')), demo ? 1 : 0);
       return [201, { token: newSession(id, req.headers['user-agent']), user: { id, username }, recoveryCode }];
+    }
+    if (method === 'GET' && m(`/invites/${ID}`)) {
+      lim(`invite:${ip}`, 60, 60_000);
+      const card = inviteCard(r![1]); if (!card) throw new HttpError(404, 'invalid invite');
+      return [200, { ...card, registration }];
     }
     if (keys && method === 'POST' && path === '/passkeys/options') {
       lim(`auth:${ip}`,20,60000);
@@ -1348,6 +1389,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && path === '/me/password') {
       lim(`pw:${user.id}`, 10, 600_000);
       const b = await jbody(req), u = fullUser();
+      if (u.pw_unset) { // the first password for an account that began with only a name; it gets its recovery code now
+        const hash = await hashPassword(str(b.newPassword, 10, 200, 'new password (min 10 characters)')), recoveryCode = newRecoveryCode();
+        if (!run('UPDATE users SET pw_hash = ?, recovery_hash = ?, pw_unset = 0 WHERE id = ? AND pw_unset = 1', hash, sha(recoveryCode.replace(/-/g, '')), user.id).changes) throw new HttpError(409, 'a password was already set');
+        return [200, { ok: true, recoveryCode }];
+      }
       if (!(await verifyPassword(String(b.password ?? ''), u.pw_hash))) throw new HttpError(401, 'invalid password');
       run('UPDATE users SET pw_hash = ? WHERE id = ?', await hashPassword(str(b.newPassword, 10, 200, 'new password (min 10 characters)')), user.id);
       for (const s of all<{ token_hash: string }>('SELECT token_hash FROM sessions WHERE user_id = ? AND token_hash != ?', user.id, user.token_hash)) dropSessionSockets(s.token_hash);
@@ -1460,16 +1506,24 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && path === '/community-templates') {
       return [200, { templates: COMMUNITY_TEMPLATES }];
     }
+    if (method === 'POST' && path === '/discord-template') {
+      lim(`discord:${user.id}`, 20, 600_000);
+      const { code, layout } = await discordLayout(str((await jbody(req)).link, 1, 300, 'link'));
+      const chans = layout.sections.flatMap((x) => x.channels);
+      return [200, { code, name: layout.name, sections: layout.sections.map((x) => ({ category: x.category, channels: x.channels.map(([name, kind, extra]) => ({ name, kind, private: !!extra?.overrides?.some((o) => o[0] === 'everyone' && o[1] === -1) })) })), roles: layout.roles.map((x) => ({ name: x.name, color: x.color })), channels: chans.length, skipped: layout.skipped }];
+    }
     if (method === 'POST' && path === '/communities') {
       lim(`mk:${user.id}`, 10, 3600_000);
       const b = await jbody(req);
       const name = str(b.name, 1, 64, 'name');
       const cid = randomUUID(), chid = randomUUID(), t = now();
       const enc = b.encrypted === false ? 0 : 1; // new communities are end-to-end encrypted unless the creator opts out
-      let tpl: { sections: { category: string | null; channels: [string, ChannelKind][] }[]; roles?: { name: string; color: string; perms: string; selfAssign: boolean }[] } | undefined =
+      let tpl: { sections: { category: string | null; channels: Layout['sections'][0]['channels'] }[]; roles?: { name: string; color: string; perms: string; selfAssign: boolean }[] } | undefined =
         typeof b.template === 'string' ? COMMUNITY_TEMPLATES.find((x) => x.id === b.template) : undefined;
       if (typeof b.templateCode === 'string' && b.templateCode) { const saved = one<any>('SELECT data FROM saved_templates WHERE code = ?', b.templateCode); if (!saved) throw new HttpError(400, 'unknown template'); tpl = JSON.parse(saved.data); }
+      else if (typeof b.discordTemplate === 'string' && b.discordTemplate) tpl = (await discordLayout(b.discordTemplate)).layout;
       else if (b.template !== undefined && b.template !== null && b.template !== '' && !tpl) throw new HttpError(400, 'unknown template');
+      const roleIds = (tpl?.roles ?? []).map(() => randomUUID());
       tx(() => {
         run('INSERT INTO communities (id, name, owner_id, created_at, e2ee) VALUES (?,?,?,?,?)', cid, name, user.id, t, enc);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', cid, user.id, 'owner', t);
@@ -1478,9 +1532,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         else tpl.sections.forEach((sec, si) => {
           const cat = sec.category ? randomUUID() : null;
           if (cat) run('INSERT INTO categories (id, community_id, name, position) VALUES (?,?,?,?)', cat, cid, sec.category, si);
-          sec.channels.forEach(([name, kind], ci) => run('INSERT INTO channels (id, community_id, name, created_at, kind, category_id, position) VALUES (?,?,?,?,?,?,?)', si === 0 && ci === 0 ? chid : randomUUID(), cid, name, t, kind, cat, si * 100 + ci));
+          sec.channels.forEach(([name, kind, extra], ci) => {
+            const id = si === 0 && ci === 0 ? chid : randomUUID();
+            run('INSERT INTO channels (id, community_id, name, created_at, kind, category_id, position, topic, slowmode, nsfw) VALUES (?,?,?,?,?,?,?,?,?,?)', id, cid, name, t, kind, cat, si * 100 + ci, extra?.topic ?? null, extra?.slowmode ?? 0, extra?.nsfw ? 1 : 0);
+            for (const [who, view, send] of extra?.overrides ?? []) run('INSERT INTO channel_overrides (channel_id, role_id, view, send) VALUES (?,?,?,?)', id, who === 'everyone' ? who : roleIds[who], view, send);
+          });
         });
-        (tpl?.roles ?? []).forEach((ro, i) => run('INSERT INTO roles (id, community_id, name, color, perms, position, self_assign) VALUES (?,?,?,?,?,?,?)', randomUUID(), cid, ro.name, ro.color, ro.selfAssign ? '' : ro.perms, i, ro.selfAssign ? 1 : 0));
+        (tpl?.roles ?? []).forEach((ro, i) => run('INSERT INTO roles (id, community_id, name, color, perms, position, self_assign) VALUES (?,?,?,?,?,?,?)', roleIds[i], cid, ro.name, ro.color, ro.selfAssign ? '' : ro.perms, i, ro.selfAssign ? 1 : 0));
       });
       return [201, { id: cid, name, role: 'owner', e2ee: !!enc, ready: false, channels: channelsOf(cid, user.id) }];
     }
@@ -1684,9 +1742,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'POST' && m(`/invites/${ID}/join`)) {
       lim(`join:${user.id}`, 20, 60_000);
-      let inv = one<any>('SELECT * FROM invites WHERE code_hash = ?', sha(r![1]));
-      if (!inv) { const v = one<any>('SELECT id FROM communities WHERE vanity = ?', r![1].toLowerCase()); if (v) inv = { community_id: v.id, code_hash: null, vanity: true }; }
-      if (!inv || (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses)) throw new HttpError(404, 'invalid invite');
+      const inv = findInvite(r![1]);
+      if (!inv) throw new HttpError(404, 'invalid invite');
       if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', inv.community_id, user.id)) throw new HttpError(403, 'banned', { communityId: inv.community_id });
       if (!role(inv.community_id, user.id)) {
         checkJoin(inv.community_id);
@@ -2237,6 +2294,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (encrypted && buf.length < 29) throw new HttpError(400, 'invalid encrypted upload');
       const used = one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n;
       if (used + buf.length > USER_QUOTA) throw new HttpError(413, 'upload quota reached');
+      if (!blobs) { const d = await statfs(uploadDir).catch(() => null); if (d && d.bavail * d.bsize < Math.min(KEEP_FREE, d.blocks * d.bsize * .05)) throw new HttpError(507, 'the server is running out of space for files'); }
       const id = randomUUID();
       const name = encrypted ? 'encrypted' : (url.searchParams.get('name') ?? 'image').replace(/[^\w. -]+/g, '_').slice(0, 80) || 'image';
       const commit = () => tx(() => {
@@ -2495,6 +2553,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     else if (p === '/favicon.ico') rel = 'assets/brand/icon-48.png';
     else if (p === '/robots.txt' || p === '/sitemap.xml' || p === '/manifest.webmanifest') rel = `site/${p.slice(1)}`;
     else if (p.startsWith('/assets/')) rel = normalize(p.slice(1)).replace(/^(\.\.[/\\])+/, '');
+    else if (/^\/i\/[\w-]{1,64}$/.test(p)) { lim(`invite:${clientIp(req, trustProxy)}`, 60, 60_000); // an invite link: a preview for chat apps, and people go straight on to the app
+      const code = p.slice(3), card = inviteCard(code);
+      const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), to = `${base}/app#/invite/${code}`, origin = 'https://' + esc(String(req.headers.host ?? '').replace(/[^\w.:[\]-]/g, ''));
+      const title = esc(card ? `Join ${card.name} on Converune` : 'Converune invite'), about = esc(card ? `${card.members} ${card.members === 1 ? 'member' : 'members'}. Pick a name and you are in: no email, phone number or password needed to start.` : 'This invite has expired or does not exist.');
+      res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'x-robots-tag': 'noindex', ...SEC });
+      return void res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><meta property="og:site_name" content="Converune"><meta property="og:title" content="${title}"><meta property="og:description" content="${about}"><meta property="og:type" content="website"><meta property="og:image" content="${origin}${base}/assets/brand/icon-512.png"><meta name="twitter:card" content="summary"><meta name="theme-color" content="#5B86FF"><meta http-equiv="refresh" content="0;url=${to}"></head><body><p><a href="${to}">${title}</a></p></body></html>`);
+    }
     else if (p === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); return void res.end('ok'); }
     else throw new HttpError(404, 'not found');
     const file = resolve(publicDir, rel);
