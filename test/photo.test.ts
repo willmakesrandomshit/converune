@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createApp } from '../src/server.ts';
 import { call, reg } from './helpers.ts';
 // @ts-ignore plain JS module shared with the browser
-import { cleanJpeg } from '../public/assets/photo.js';
+import { cleanJpeg, cleanMp4 } from '../public/assets/photo.js';
 
 const seg = (marker: number, body: Buffer) => Buffer.concat([Buffer.from([0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 255]), body]);
 const gps = Buffer.from('GPS 51.5007 -0.1246');
@@ -41,6 +41,22 @@ test('a sideways photo stays the right way up without its other details', () => 
 test('broken or truncated files are refused, never passed through as clean', () => {
   const whole = photo();
   for (const bad of [Buffer.alloc(0), Buffer.from('nope'), whole.subarray(0, 60), whole.subarray(0, whole.length - (EOI.length + SOI.length + exif(1).length + EOI.length)), Buffer.concat([SOI, Buffer.from([0xff, 0xe1, 0xff, 0xff])])]) assert.equal(cleanJpeg(bad), null);
+});
+
+test('videos lose their location, dates, phone model and location track, and nothing moves', () => {
+  const box = (type: string, ...parts: Buffer[]) => { const body = Buffer.concat(parts), h = Buffer.alloc(8); h.writeUInt32BE(body.length + 8); h.write(type, 4, 'latin1'); return Buffer.concat([h, body]); };
+  const u32 = (...n: number[]) => { const b = Buffer.alloc(n.length * 4); n.forEach((x, i) => b.writeUInt32BE(x, i * 4)); return b; };
+  const ftyp = box('ftyp', Buffer.from('qt  \0\0\0\0')), date = 0x5eadbeef;
+  const at = ftyp.length + 8, mdat = box('mdat', Buffer.from('PICTURE1'), gps, Buffer.from('PICTURE2'), gps);
+  const track = (kind: string, sizes: number[], chunks: number[]) => box('trak', box('tkhd', u32(0, date, date, 1)), box('udta', gps), box('mdia', box('mdhd', u32(0, date, date, 600)), box('hdlr', u32(0, 0), Buffer.from(kind)),
+    box('minf', box('stbl', box('stsz', u32(0, 0, sizes.length, ...sizes)), box('stsc', u32(0, 1, 1, 1, 1)), box('stco', u32(0, chunks.length, ...chunks))))));
+  const file = Buffer.concat([ftyp, mdat, box('moov', box('mvhd', u32(0, date, date, 600)), track('vide', [8, 8], [at, at + 8 + gps.length]), track('meta', [gps.length, gps.length], [at + 8, at + 16 + gps.length]), box('meta', gps)), box('uuid', gps)]);
+  const before = Buffer.from(file), out = Buffer.from(cleanMp4(new Uint8Array(file).buffer)!);
+  assert.equal(out.length, file.length); assert.deepEqual(file, before);
+  assert.equal(out.includes('GPS'), false); assert.equal(out.includes(u32(date)), false);
+  assert.equal(out.indexOf('PICTURE1'), file.indexOf('PICTURE1')); assert.equal(out.indexOf('PICTURE2'), file.indexOf('PICTURE2'));
+  assert.equal(out.indexOf('vide'), file.indexOf('vide'));
+  for (const bad of [Buffer.alloc(0), Buffer.from('nope nope nope'), file.subarray(0, file.length - 5), ftyp]) assert.equal(cleanMp4(new Uint8Array(bad).buffer), null);
 });
 
 test('iPhone videos and voice notes are accepted, other files with a similar header are not', async () => {

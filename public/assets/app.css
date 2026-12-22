@@ -693,3 +693,14 @@ dialog code.vlink{display:block;background:var(--panel);padding:.6rem .7rem;bord
   #chat>header #menu{width:36px;height:34px}
   #chtitle{flex:1;max-width:none}
 }
+
+/* iPhone Safari */
+html{-webkit-text-size-adjust:100%}
+@media(pointer:coarse){:is(input,select,textarea):not([type=checkbox],[type=radio],[type=range],[type=file]){font-size:16px!important}} /* anything smaller zooms the page when tapped */
+.appleTouch :is(#communities button,#clist li,#msgs li[data-id]){-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}
+.appleTouch #msgs :is(a,img){-webkit-touch-callout:default}
+.keyboard #app{position:relative;top:var(--seenTop);height:var(--seen)}
+.keyboard #phoneNav{display:none}
+.keyboard #dlg{top:var(--seenTop);bottom:auto;margin-block:0;max-height:var(--seen)}
+.keyboard #dlg.asMenu{top:auto;bottom:calc(100% - var(--seenTop) - var(--seen))}
+.keyboard #dlg.settingsDlg{height:var(--seen);max-height:var(--seen)}

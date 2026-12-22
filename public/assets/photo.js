@@ -1,5 +1,5 @@
 // Prepares files on this device before they are uploaded (and before they are encrypted).
-// Phone photos carry the place they were taken, the time and the phone model. None of that is sent.
+// Phone photos (JPEG) and recordings (MP4, MOV, M4A) carry the place, the time and the phone model. None of that is sent.
 
 const orientationOf = (b, start, end) => { // the EXIF orientation tag, so a photo is not turned on its side
   const v = new DataView(b.buffer, b.byteOffset, b.byteLength), t = start + 6;
@@ -53,6 +53,60 @@ export function cleanJpeg(b) {
   return null;
 }
 
+const name4 = (b, at) => String.fromCharCode(b[at], b[at + 1], b[at + 2], b[at + 3]);
+function* boxes(b, v, from, end) { // the parts of an MP4 or MOV file; throws when a part does not fit
+  let at = from;
+  while (at < end) {
+    if (end - at < 8) { b.fill(0, at, end); return; }
+    let size = v.getUint32(at), head = 8;
+    if (size === 1) { if (end - at < 16) throw new Error('broken'); size = Number(v.getBigUint64(at + 8)); head = 16; } else if (size === 0) size = end - at;
+    if (size < head || at + size > end) throw new Error('broken');
+    yield { type: name4(b, at + 4), at, body: at + head, end: at + size };
+    at += size;
+  }
+}
+const blank = (b, x) => { b.set([0x66, 0x72, 0x65, 0x65], x.at + 4); b.fill(0, x.body, x.end); }; // becomes an empty "free" part, so nothing after it moves
+
+function blankSamples(b, v, table) { // a track can also log the place while filming: wipe what it points to
+  const t = Object.fromEntries([...boxes(b, v, table.body, table.end)].map((x) => [x.type, x.body]));
+  const chunks = t.stco ?? t.co64, runs = t.stsc, sizes = t.stsz;
+  if (chunks === undefined || runs === undefined || sizes === undefined) throw new Error('broken');
+  const same = v.getUint32(sizes + 4), total = v.getUint32(sizes + 8), nRuns = v.getUint32(runs + 4);
+  let sample = 0, run = 0;
+  for (let c = 0, n = v.getUint32(chunks + 4); c < n && sample < total; c++) {
+    let at = t.stco === undefined ? Number(v.getBigUint64(chunks + 8 + c * 8)) : v.getUint32(chunks + 8 + c * 4);
+    while (run + 1 < nRuns && v.getUint32(runs + 8 + (run + 1) * 12) <= c + 1) run++;
+    for (let k = v.getUint32(runs + 12 + run * 12); k > 0 && sample < total; k--, sample++) { const size = same || v.getUint32(sizes + 12 + sample * 4); b.fill(0, at, at + size); at += size; }
+  }
+}
+
+/** Remove the place, date and phone model from an MP4, MOV or M4A without touching the picture or sound. Returns null if it cannot be read. */
+export function cleanMp4(input) {
+  const b = new Uint8Array(input), v = new DataView(b.buffer);
+  let movie = false;
+  const child = (x, ...path) => path.reduce((p, type) => p && [...boxes(b, v, p.body, p.end)].find((y) => y.type === type), x);
+  const noDates = (x) => { if (x) b.fill(0, x.body + 4, x.body + (b[x.body] === 1 ? 20 : 12)); };
+  try {
+    if (b.length < 8 || name4(b, 4) !== 'ftyp') return null;
+    for (const top of [...boxes(b, v, 0, b.length)]) {
+      if (['meta', 'udta', 'uuid', 'free', 'skip'].includes(top.type)) blank(b, top);
+      if (top.type !== 'moov') continue;
+      movie = true;
+      for (const x of [...boxes(b, v, top.body, top.end)]) {
+        if (['meta', 'udta', 'uuid', 'free', 'skip'].includes(x.type)) blank(b, x);
+        else if (x.type === 'mvhd') noDates(x);
+        else if (x.type === 'trak') {
+          const kind = child(x, 'mdia', 'hdlr');
+          if (kind && name4(b, kind.body + 8) === 'meta') { const table = child(x, 'mdia', 'minf', 'stbl'); if (table) blankSamples(b, v, table); blank(b, x); continue; }
+          noDates(child(x, 'tkhd')); noDates(child(x, 'mdia', 'mdhd'));
+          for (const y of [...boxes(b, v, x.body, x.end)]) if (['meta', 'udta', 'uuid', 'free', 'skip'].includes(y.type)) blank(b, y);
+        }
+      }
+    }
+  } catch { return null; }
+  return movie ? b : null;
+}
+
 const VIDEO = { 'video/quicktime': 'video/mp4', 'video/x-m4v': 'video/mp4' }, AUDIO = { 'audio/x-m4a': 'audio/mp4', 'audio/m4a': 'audio/mp4', 'audio/aac': 'audio/mp4' };
 const rename = (name, ext) => (name.replace(/\.[^.]*$/, '') || 'file') + '.' + ext;
 
@@ -72,7 +126,13 @@ async function redraw(file, longest, quality) {
 /** The file to send: no location data, and a photo over the limit made smaller instead of refused. */
 export async function prepareFile(file, limit, longest = 4096) {
   const type = VIDEO[file.type] ?? AUDIO[file.type];
-  if (type) return new File([file], rename(file.name, type === 'video/mp4' ? 'mp4' : 'm4a'), { type });
+  if (type || file.type === 'video/mp4' || file.type === 'audio/mp4') {
+    const kind = type ?? file.type;
+    if (file.size > limit) return file; // refused by size; nothing is sent
+    const clean = cleanMp4(await file.arrayBuffer());
+    if (!clean) throw new Error('This recording could not be read, so its location could not be removed');
+    return new File([clean], type ? rename(file.name, kind === 'video/mp4' ? 'mp4' : 'm4a') : file.name, { type: kind });
+  }
   const heic = /^image\/hei[cf]$/.test(file.type);
   if (file.type === 'image/jpeg') {
     const clean = cleanJpeg(new Uint8Array(await file.arrayBuffer()));

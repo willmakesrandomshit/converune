@@ -665,7 +665,7 @@ function drawNav() {
     for (const c of group) {
     const { u, m } = commCounts(c);
     const cb = el('button', { title: c.name, 'aria-label': initials(c.name) + ' · ' + c.name + (u ? `, ${u} unread` : ''), textContent: initials(c.name), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, m ? el('span', { className: 'badge', textContent: num(m) }) : null); cb.classList.toggle('hasUnread', !!u); cb.style.setProperty('--vc', voiceOf(c.name)); const image = artwork(c,'icon'); if (image) cb.prepend(image);
-    cb.draggable = true;
+    cb.draggable = !APPLE_TOUCH; // there, dragging would swallow the long press that opens the menu
     cb.ondragstart = e => e.dataTransfer.setData('application/x-converune',c.id);
     cb.ondragover = e => { if (e.dataTransfer.types.includes('application/x-converune')) e.preventDefault(); };
     cb.ondrop = e => {
@@ -707,7 +707,7 @@ function moveCategory(id, beforeId) {
   return saveLayout(l);
 }
 function decorateDrag(li, ch, admin) {
-  if (!li || !admin) return;
+  if (!li || !admin || APPLE_TOUCH) return;
   li.draggable = true;
   li.addEventListener('dragstart', (e) => { drag = { type: 'ch', id: ch.id }; e.dataTransfer?.setData('text/plain', ch.id); });
   li.addEventListener('dragend', () => { drag = null; });
@@ -1132,6 +1132,34 @@ $('#older').onclick = async () => {
 const stayAtPresent = () => { if (pinned && !historical && timelineStart === null) { timeline.scrollTop = timeline.scrollHeight; $('#present').hidden = true; } };
 timeline.addEventListener('load', stayAtPresent, true); timeline.addEventListener('loadedmetadata', stayAtPresent, true);
 new ResizeObserver(stayAtPresent).observe(timeline);
+// iPhones lay the keyboard over the page instead of making the page shorter, then push the page up so the header is lost.
+// Fit the app into the part that can still be seen.
+const seen = window.visualViewport, root = document.documentElement;
+function fitKeyboard() {
+  if (!seen || seen.scale > 1.01) return;
+  const open = !$('#app').hidden && root.clientHeight - seen.height > 120;
+  if (open) { root.style.setProperty('--seen', seen.height + 'px'); root.style.setProperty('--seenTop', Math.max(0, seen.offsetTop) + 'px'); } // before the class, or the list briefly has no height and loses its place
+  root.classList.toggle('keyboard', open);
+  if (open && (window.scrollY || seen.offsetTop)) window.scrollTo(0, 0);
+}
+seen?.addEventListener('resize', fitKeyboard); seen?.addEventListener('scroll', fitKeyboard);
+// iPhones and iPads never send "contextmenu", so a long press is turned into one here. Other phones send it themselves.
+const APPLE_TOUCH = /iP(hone|ad|od)/.test(navigator.userAgent) || /Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1;
+if (APPLE_TOUCH) {
+  root.classList.add('appleTouch');
+  let timer, from = null, opened = false;
+  const cancel = () => { clearTimeout(timer); from = null; };
+  document.addEventListener('touchstart', (e) => {
+    cancel(); opened = false;
+    if (e.touches.length !== 1 || !e.target.closest?.('#communities button,#clist li,#msgs li[data-id]') || e.target.closest('video,audio,input,textarea')) return;
+    const { clientX, clientY } = e.touches[0], target = e.target;
+    from = { x: clientX, y: clientY };
+    timer = setTimeout(() => { if (target.isConnected) opened = !target.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY })); }, 480);
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => { const t = e.touches[0]; if (from && Math.hypot(t.clientX - from.x, t.clientY - from.y) > 10) cancel(); }, { passive: true });
+  document.addEventListener('touchcancel', cancel);
+  document.addEventListener('touchend', (e) => { cancel(); if (opened) { opened = false; e.preventDefault(); } }); // lifting the finger must not also press what is under it
+}
 $('#present').onclick = () => {
   const ch = S.chan;
   if (historical && ch) return open(ch, headTitle, ch.dmId);
@@ -1495,7 +1523,7 @@ $('#callbtn').onclick = async () => {
 };
 function b64uToBytes(b) { const p = '='.repeat((4 - (b.length % 4)) % 4), r = atob((b + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, (c) => c.charCodeAt(0)); }
 async function pushEnable() {
-  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return toast('This browser does not support push notifications');
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) return toast(APPLE_TOUCH && !navigator.standalone ? 'On iPhone, first tap Share, then Add to Home Screen, and open Converune from there' : 'This browser does not support push notifications');
   try {
     if ((await Notification.requestPermission()) !== 'granted') return toast('Notifications were not allowed');
     const reg = await navigator.serviceWorker.register(BASE + '/sw.js'); await navigator.serviceWorker.ready;

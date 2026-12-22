@@ -68,7 +68,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Role mentions, channel links | Yes | Type @ to pick a role; holders are alerted and see it highlighted, and unread mention counts include it in unencrypted communities (in encrypted ones the mention is detected on your device). Any member can mention a role; there is no per-role "mentionable" switch yet, and auto-moderation's mention limit counts role mentions. Channel autocomplete and links for simple names. |
 | Pins | Yes | |
 | Typing indicators | Yes | |
-| Attachments / images (E2EE) | Yes | Up to four supported images, audio clips or videos. Encrypted in DMs and encrypted communities. JPEG photos lose their location, time and device details on your device before sending, and photos over the limit are made smaller. Videos and other files are sent as they are. |
+| Attachments / images (E2EE) | Yes | Up to four supported images, audio clips or videos. Encrypted in DMs and encrypted communities. JPEG photos and MP4, MOV and M4A recordings lose their location, time and device details on your device before sending, and photos over the limit are made smaller. Other files, including PNG, WebP and WebM, are sent as they are. |
 | Image previews inline | Yes | |
 | Link previews / embeds | Partial | Off by default and opt-in per device. The Converune server fetches the page (SSRF protections: public http/https only, ports 80/443, no credentials, redirects re-checked), so it learns the link even in encrypted chats. Title, description and one picture (2 MB, relayed by the server so the site never sees the reader). No video embeds. |
 | Custom emoji | Yes | Stored server-side, not E2EE. |

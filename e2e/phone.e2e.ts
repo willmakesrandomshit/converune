@@ -18,6 +18,7 @@ try {
   await p.goto(base + '/app'); await p.waitForSelector('#conn.on'); await p.waitForSelector('#msgs li');
   const width = () => p.evaluate(() => document.querySelector('#chat')!.getBoundingClientRect().width / innerWidth);
   assert.equal(await width(), 1, 'the conversation uses the whole width');
+  assert.deepEqual(await p.evaluate(() => [...document.querySelectorAll('input,textarea,select')].filter((e) => !['file', 'checkbox', 'radio', 'range'].includes((e as HTMLInputElement).type) && parseFloat(getComputedStyle(e).fontSize) < 16).map((e) => e.id || (e as HTMLInputElement).name)), [], 'an iPhone zooms the page when a smaller field is tapped');
   await p.tap('#phoneChannels'); await p.waitForSelector('#communities button:visible');
   await p.touchscreen.tap(380, 300); await p.waitForFunction(() => !document.querySelector('#channels')!.classList.contains('open'));
   await p.tap('#searchbtn'); await p.waitForSelector('#search:focus'); await p.tap('#searchbtn');
