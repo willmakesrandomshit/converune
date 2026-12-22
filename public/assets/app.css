@@ -677,3 +677,19 @@ dialog code.vlink{display:block;background:var(--panel);padding:.6rem .7rem;bord
 .pcard .pbio{margin:10px 0}
 .pcard .pnote{margin:12px 0}
 .pcard .row{margin:0}
+
+/* phones: the server list and channel list share one drawer, so a conversation gets the whole width */
+#searchbtn{display:none}
+@media(max-width:700px){
+  #app,#app.withmembers{grid-template-columns:minmax(0,1fr)}
+  #communities{position:fixed;left:0;top:0;bottom:0;width:58px;z-index:6;transform:translateX(-100%);visibility:hidden;transition:transform .2s,visibility .2s}
+  #app:has(#channels.open) #communities{transform:none;visibility:visible}
+  #app:has(#channels.open) #chat::after{content:"";position:fixed;inset:0;z-index:4;background:#050a1d99}
+  #searchbtn{display:inline-grid}
+  #channels>.me,#voicebar{margin-left:0}
+  #chat #searchForm{display:none}#chat.searching #searchForm{display:block}
+  #chat>header{flex-wrap:wrap;gap:4px}
+  #chat>header button.icon{width:34px;height:34px}
+  #chat>header #menu{width:36px;height:34px}
+  #chtitle{flex:1;max-width:none}
+}

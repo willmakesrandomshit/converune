@@ -14,7 +14,7 @@ import { normalise, readAutomod, violation } from './automod.ts';
 import { createOauth } from './oauth.ts';
 import { passwordFile, readStatus } from './offsite.ts';
 import { makeVapid, vapidHeaders, type Vapid } from './push.ts';
-import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, sniffAudio, sniffImage, totpVerify, verifyPassword } from './lib.ts';
+import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, sniffAudio, sniffImage, totpVerify, verifyPassword } from './lib.ts';
 import { initDb } from './schema.ts';
 
 const RANK: Record<string, number> = { member: 1, admin: 2, owner: 3 };
@@ -2230,8 +2230,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       // Encrypted conversations: the client encrypts the image before upload, so the server stores an opaque blob and cannot inspect it.
       const buf = await readBody(req, encrypted ? MAX_UPLOAD + 1024 : MAX_UPLOAD);
       const audio = encrypted ? null : sniffAudio(buf);
-      const mp4 = !encrypted && buf.length > 12 && buf.toString('ascii',4,8) === 'ftyp' && ['isom','iso2','mp41','mp42','avc1'].includes(buf.toString('ascii',8,12));
-      const mime = encrypted ? 'application/octet-stream' : sniffImage(buf) ?? (mp4 ? 'video/mp4' :
+      const mp4 = !encrypted && isMp4(buf);
+      const mime = encrypted ? 'application/octet-stream' : sniffImage(buf) ?? (mp4 ? (String(req.headers['content-type']).startsWith('audio/') || isM4a(buf) ? 'audio/mp4' : 'video/mp4') :
         audio === 'audio/webm' && req.headers['content-type'] === 'video/webm' ? 'video/webm' : audio);
       if (!mime) throw new HttpError(415, 'Choose an image, audio clip, WebM or MP4 video');
       if (encrypted && buf.length < 29) throw new HttpError(400, 'invalid encrypted upload');

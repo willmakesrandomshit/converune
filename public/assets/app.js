@@ -2,6 +2,7 @@
 import { createIndex } from './search-index.js';
 import { codeBlock } from './highlight.js';
 import { EMOJI_DATA } from './emoji-data.js';
+import { prepareFile } from './photo.js';
 let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
@@ -30,7 +31,7 @@ function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); a
 applyPrefs();
 // ---------- icons (inline SVG, drawn for this project; no icon font or third-party files) ----------
 const ICONS = {
-  reply: 'M10 9V5l-7 7 7 7v-4c5 0 8.5 1.5 11 5-1-5-4-10-11-11z', thread: 'M4 5h16v10H9l-5 4z M8 9h8M8 12h5',
+  search: 'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM16 16l5 5', reply: 'M10 9V5l-7 7 7 7v-4c5 0 8.5 1.5 11 5-1-5-4-10-11-11z', thread: 'M4 5h16v10H9l-5 4z M8 9h8M8 12h5',
   forward: 'M14 9V5l7 7-7 7v-4c-5 0-8.5 1.5-11 5 1-5 4-10 11-11z', share: 'M12 3v12M7 8l5-5 5 5M5 13v6h14v-6',
   link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1', bookmark: 'M6 3h12v18l-6-4-6 4z',
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
@@ -606,7 +607,7 @@ function artwork(c,kind) {
 async function changeArt(c,kind,remove=false) {
   const path = `/communities/${c.id}/art?kind=${kind}`;
   const update = async file => {
-    try { await api(remove ? 'DELETE' : 'PUT',path,file); closeDlg(); await refresh(); }
+    try { await api(remove ? 'DELETE' : 'PUT',path,remove ? undefined : await prepareFile(file, kind === 'icon' ? 500_000 : 1_000_000, kind === 'icon' ? 640 : 1600)); closeDlg(); await refresh(); }
     catch(e) { toast(e.message); }
   };
   if (remove) return update();
@@ -1054,6 +1055,7 @@ function remember(kind, id, value) {
 const timeline = $('#msgs'), windowSize = 150;
 let timelineStart = null, historical = false, loadingOlder = false;
 const ordered = () => [...S.msgs.values()].sort((a,b) => a.seq - b.seq);
+let pinned = true; // reading the newest messages: stay there when a picture loads or the phone keyboard opens
 const atPresent = () => !historical && timelineStart === null && timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight - 45;
 let headTitle = '', introFor = '', introRow = null, introReady = null; // set once a conversation's history has loaded, so the intro never flashes first
 function introEl() { // the very beginning of a conversation says where you are
@@ -1090,7 +1092,8 @@ function render() {
   rows.forEach((row,i) => { if (timeline.children[i] !== row) timeline.insertBefore(row, timeline.children[i] ?? null); });
   pruneMedia();
   if (stick) timeline.scrollTop = timeline.scrollHeight;
-  $('#present').hidden = !S.chan || atPresent();
+  pinned = atPresent();
+  $('#present').hidden = !S.chan || pinned;
   $('#older').hidden = !(start || S.hasOlder);
   if (!historical) cacheSave();
 }
@@ -1126,6 +1129,9 @@ $('#older').onclick = async () => {
   moveWindow(Math.max(0,index-50), first);
   timeline.scrollTop = 0;
 };
+const stayAtPresent = () => { if (pinned && !historical && timelineStart === null) { timeline.scrollTop = timeline.scrollHeight; $('#present').hidden = true; } };
+timeline.addEventListener('load', stayAtPresent, true); timeline.addEventListener('loadedmetadata', stayAtPresent, true);
+new ResizeObserver(stayAtPresent).observe(timeline);
 $('#present').onclick = () => {
   const ch = S.chan;
   if (historical && ch) return open(ch, headTitle, ch.dmId);
@@ -1136,7 +1142,7 @@ timeline.onscroll = () => {
   const start = timelineStart ?? Math.max(0,S.msgs.size-windowSize);
   if (timeline.scrollTop < 35 && start) moveWindow(start-50,timeline.firstElementChild);
   else if (timelineStart !== null && timeline.scrollHeight-timeline.scrollTop-timeline.clientHeight < 35) moveWindow(start+50,timeline.lastElementChild);
-  $('#present').hidden = atPresent();
+  $('#present').hidden = pinned = atPresent();
   if (atPresent()) markRead();
 };
 function forgetChannel(id) {
@@ -1676,8 +1682,8 @@ setIcon($('#recordNote'),'mic','Voice note');
 $('#recordNote').onclick = async () => {
   const channel = S.chan;
   if (!channel || field.disabled || uploadCount || S.staged.length >= 4) return toast('Cannot add a voice note right now');
-  const type = ['audio/webm','audio/ogg'].find(t => window.MediaRecorder?.isTypeSupported(t));
-  if (!type) return toast('Voice recording requires WebM or Ogg support');
+  const type = ['audio/webm','audio/mp4','audio/ogg'].find(t => window.MediaRecorder?.isTypeSupported(t));
+  if (!type) return toast('This browser cannot record voice notes');
   let mic, recorder, timer, url;
   const chunks = [];
   const release = () => { clearInterval(timer); mic?.getTracks().forEach(track => track.stop()); };
@@ -1698,7 +1704,7 @@ $('#recordNote').onclick = async () => {
       time.textContent = 'Listen before attaching. Nothing has been uploaded.';
       finish.hidden = true;
       if (!chunks.length) { time.textContent = 'No audio captured'; return; }
-      file = new File(chunks,'voice-note.'+type.split('/')[1],{type});
+      file = new File(chunks,'voice-note.'+(type === 'audio/mp4' ? 'm4a' : type.split('/')[1]),{type});
       player.src = url = URL.createObjectURL(file); player.hidden = false;
       $('#dlgOk').hidden = false;
     };
@@ -1777,7 +1783,9 @@ field.addEventListener('paste', e => { if (e.clipboardData.files.length) { e.pre
 $('#chat').ondragover = e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); };
 $('#chat').ondrop = e => { if (e.dataTransfer.files.length) { e.preventDefault(); if (!$('#composer').hidden) stageFiles([...e.dataTransfer.files]); } };
 async function uploadTo(f, channel) { // encrypted here, before it leaves the browser, when the conversation is
-  if (f.size > (S.config.limits?.upload ?? 5e6)) throw new Error('File is too large (5 MB max)');
+  const limit = S.config.limits?.upload ?? 5e6;
+  f = await prepareFile(f, limit);
+  if (f.size > limit) throw new Error('File is too large (5 MB max)');
   if (!channel.e2ee) return api('POST', `/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}`, f);
   if (!S.e2eeLib.MEDIA_TYPES.includes(f.type)) throw new Error('Unsupported media format');
   const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer()));
@@ -1912,7 +1920,13 @@ $('#searchForm').addEventListener('submit', async (ev) => {
 $('#phoneChannels').onclick = () => $('#menu').click();
 $('#phoneJump').onclick = () => quickSwitch();
 $('#phoneInbox').onclick = () => $('#inbox').click();
+const closeDrawer = () => { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); };
 $('#menu').onclick = () => { const o = $('#channels').classList.toggle('open'); $('#menu').setAttribute('aria-expanded', String(o)); };
+// On a phone the chat stays visible beside the open list. Touching it closes the list and does nothing else.
+$('#chat').addEventListener('click', (e) => { if ($('#channels').classList.contains('open') && matchMedia('(max-width:700px)').matches && !e.target.closest('#menu,#phoneChannels')) { e.preventDefault(); e.stopPropagation(); closeDrawer(); } }, true);
+setIcon($('#searchbtn'),'search','Search');
+$('#searchbtn').onclick = () => { const on = $('#chat').classList.toggle('searching'); $('#searchbtn').setAttribute('aria-expanded', String(on)); if (on) $('#search').focus(); };
+if (matchMedia('(pointer:coarse)').matches) $('#search').placeholder = 'Search';
 $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist button, .tools button')) { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); } });
 
 // ---------- community / DM actions ----------
@@ -2041,7 +2055,7 @@ function pickImage(kind) {
   const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
   f.onchange = async () => {
     const file = f.files[0]; if (!file) return;
-    try { const r = await api('PUT', `/me/image?kind=${kind}`, file); if (kind === 'avatar') { avatars.set(S.me.username, { id: S.me.id, ver: r.updatedAt }); drawMe(); drawMembers(); render(); } toast(kind === 'avatar' ? 'Avatar updated' : 'Banner updated'); } catch (e) { toast(e.message); }
+    try { const small = await prepareFile(file, kind === 'avatar' ? 500_000 : 1_000_000, kind === 'avatar' ? 640 : 1600); const r = await api('PUT', `/me/image?kind=${kind}`, small); if (kind === 'avatar') { avatars.set(S.me.username, { id: S.me.id, ver: r.updatedAt }); drawMe(); drawMembers(); render(); } toast(kind === 'avatar' ? 'Avatar updated' : 'Banner updated'); } catch (e) { toast(e.message); }
   };
   f.click();
 }
@@ -2139,7 +2153,7 @@ $('#manage').onclick = async () => {
       const { sounds } = await api('GET',`/communities/${c.id}/sounds`);
       box.append(section('Soundboard • stored on the server'),
           ...sounds.map((x) => item(el('span', { textContent: '🔊 ' + x.name }), btn('Remove', async () => { try { await api('DELETE', `/sounds/${x.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
-          btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
+          btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm,audio/mp4,audio/x-m4a' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
     if (!admin && hasPerm('view_audit')) {
       const {entries} = await api('GET',`/communities/${c.id}/audit`);
       box.append(auditList(entries));
@@ -2211,7 +2225,7 @@ $('#manage').onclick = async () => {
         box.append(section(`Stickers and sounds`), el('p', { className: 'fine', textContent: 'Stickers are large emoji (PNG, GIF or WebP up to 512 KB, max 30). Sounds are short clips (MP3, OGG, WAV or WebM up to 200 KB, max 20) that play for everyone in your voice channel. Both are stored on the server, not end-to-end encrypted.' }),
           btn('Add sticker', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sticker name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}&sticker=1`, file); await loadEmoji(); toast('Sticker added'); } catch (e) { toast(e.message); } }; f.click(); }),
           ...sounds.map((x) => item(el('span', { textContent: '🔊 ' + x.name }), btn('Remove', async () => { try { await api('DELETE', `/sounds/${x.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
-          btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
+          btn('Add sound', () => { const f = el('input', { type: 'file', accept: 'audio/mpeg,audio/ogg,audio/wav,audio/webm,audio/mp4,audio/x-m4a' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const v = await ask('Sound name', [{ name: 'name', label: 'Name (letters, numbers, underscore)', max: 32 }], { ok: 'Add' }); if (!v) return; try { await api('POST', `/communities/${c.id}/sounds?name=${encodeURIComponent(v.name)}`, file); toast('Sound added'); } catch (e) { toast(e.message); } }; f.click(); })); }
       if (!c.e2ee && S.chan?.kind === 'text' && c.channels.some(ch => ch.id === S.chan.id)) {
         const channel = S.chan, path = '/channels/'+channel.id+'/apps';
         const {apps} = await api('GET',path);

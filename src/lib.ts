@@ -75,7 +75,13 @@ export function sniffImage(b: Buffer): string | null {
   return null;
 }
 
+const MP4_BRANDS = new Set(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp42', 'avc1', 'M4V ', 'M4A ', 'M4B ', 'qt  ', 'dash']);
+/** MP4 family, including iPhone videos (QuickTime) and Safari voice recordings. */
+export const isMp4 = (b: Buffer) => b.length > 12 && b.toString('latin1', 4, 8) === 'ftyp' && MP4_BRANDS.has(b.toString('latin1', 8, 12));
+export const isM4a = (b: Buffer) => isMp4(b) && b.toString('latin1', 8, 11) === 'M4A';
+
 export function sniffAudio(b: Buffer): string | null {
+  if (isM4a(b)) return 'audio/mp4';
   if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE') return 'audio/wav';
   if (b.length > 4 && b.subarray(0, 4).toString('latin1') === 'OggS') return 'audio/ogg';
   if (b.length > 4 && b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return 'audio/webm';

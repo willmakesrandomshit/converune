@@ -49,6 +49,7 @@
       <span id="chtitle"></span><span id="chtopic" class="chtopic"></span>
       <form id="searchForm" role="search"><input id="search" type="search" placeholder="Search (Ctrl+Shift+F)" aria-label="Search this community" maxlength="100"></form>
       <span id="conn" role="status">offline</span>
+      <button id="searchbtn" class="ghost icon" aria-label="Search" aria-expanded="false" aria-controls="searchForm"></button>
       <button id="inbox" class="ghost icon" aria-label="Inbox"></button>
       <button id="eventsbtn" class="ghost icon" aria-label="Events" hidden></button>
       <button id="callbtn" class="ghost icon" aria-label="Start a call" hidden></button>
@@ -68,7 +69,7 @@
     <div id="typing" role="status" aria-live="polite"></div>
     <form id="composer">
       <button type="button" id="attach" class="ghost" aria-label="Attach media">+</button>
-      <input type="file" id="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,audio/webm,audio/mpeg,audio/ogg,audio/wav,video/webm,video/mp4" hidden>
+      <input type="file" id="file" multiple accept="image/png,image/jpeg,image/gif,image/webp,audio/webm,audio/mpeg,audio/ogg,audio/wav,audio/mp4,audio/x-m4a,video/webm,video/mp4,video/quicktime" hidden>
       <textarea dir="auto" rows="1" id="text" placeholder="Message (Markdown supported)" maxlength="4000" autocomplete="off" aria-label="Message"></textarea>
       <button type="button" id="emobtn" class="ghost" aria-label="Emoji" title="Emoji">☺</button>
       <button id="recordNote" type="button" class="ghost icon" aria-label="Voice note"></button>
