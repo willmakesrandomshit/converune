@@ -47,6 +47,11 @@ try {
   await call(base, 'POST', '/login', null, { username: 'console_troll', password: PW }).then(async (r) => { for (const m of ['GET', 'PUT', 'DELETE']) assert.equal((await call(base, m, '/admin/gif-key', r.data.token, m === 'PUT' ? { key: GOOD } : undefined)).status, 404); });
   for (const path of ['/admin/gif-key', '/config', '/admin/stats', '/me/export']) assert.doesNotMatch(JSON.stringify((await call(base, 'GET', path, boss.token)).data), /goodkey/);
   const q = new DatabaseSync(dbPath, { readOnly: true }); assert.doesNotMatch(JSON.stringify(q.prepare("SELECT * FROM audit_log WHERE action LIKE 'gif%'").all()), /goodkey/); q.close();
+  // backup password: must match, must be confirmed as saved, stored privately and never echoed
+  const bk = async (x: string, y: string) => { await p.fill('#bkform input[name=a]', x); await p.fill('#bkform input[name=b]', y); await p.check('#bkform input[name=saved]'); await p.click('#bkform button'); };
+  await bk('a long enough password', 'a long enough passwerd'); await p.waitForSelector('#bkmsg:has-text("different")'); assert.equal(existsSync(join(dir, 'backup.pass')), false);
+  await bk('a long enough password', 'a long enough password'); await p.waitForSelector('#bkmsg:has-text("Saved")'); assert.equal(readFileSync(join(dir, 'backup.pass'), 'utf8'), 'a long enough password'); assert.equal(statSync(join(dir, 'backup.pass')).mode & 0o777, 0o600);
+  assert.equal(await p.inputValue('#bkform input[name=a]'), ''); assert.doesNotMatch(JSON.stringify((await call(base, 'GET', '/admin/backup-password', boss.token)).data), /long enough/); assert.equal((await call(base, 'PUT', '/admin/backup-password', boss.token, { password: 'short' })).status, 400);
   await app.close(); app = await createApp(opts); base = `http://localhost:${app.port}/converune`; assert.equal(await gifs(), true, 'kept across a restart');
   assert.equal((await call(base, 'DELETE', '/admin/gif-key', boss.token)).status, 200); assert.equal(await gifs(), false); assert.equal(existsSync(file), false);
   assert.deepEqual(errors, []);

@@ -27,6 +27,17 @@
       <button id="gifoff" class="danger" hidden>Remove key</button>
       <p id="gifmsg" role="status"></p>
     </section>
+    <section aria-labelledby="h-bk"><h2 id="h-bk">Off-site backups</h2>
+      <p id="bkstate"></p>
+      <form id="bkform" autocomplete="off">
+        <label>Backup password (16 characters or more) <input name="a" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" minlength="16" maxlength="200" required></label>
+        <label>Type it again <input name="b" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" minlength="16" maxlength="200" required></label>
+        <label class="check"><input name="saved" type="checkbox" required> I saved this password somewhere other than the server</label>
+        <button>Save password</button>
+      </form>
+      <p class="meta">Backups are encrypted with this password before they leave the server. If you lose both the server and the password, nobody can open them. It is never shown again. A new password only applies to later backups.</p>
+      <p id="bkmsg" role="status"></p>
+    </section>
     <p id="msg" role="status"></p>
   </div>
 </main>

@@ -12,6 +12,7 @@ import type { WebSocket } from 'ws';
 import { fetchImage, fetchPreview } from './preview.ts';
 import { normalise, readAutomod, violation } from './automod.ts';
 import { createOauth } from './oauth.ts';
+import { passwordFile, readStatus } from './offsite.ts';
 import { makeVapid, vapidHeaders, type Vapid } from './push.ts';
 import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, sniffAudio, sniffImage, totpVerify, verifyPassword } from './lib.ts';
 import { initDb } from './schema.ts';
@@ -2439,6 +2440,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           const t = await giphy(key, ''); if (!t.data) throw new HttpError(422, [401, 403].includes(t.status) ? 'GIPHY did not accept that key' : 'could not reach GIPHY to check the key, try again');
           const tmp = gifKeyFile + '.new'; rmSync(tmp, { force: true }); writeFileSync(tmp, key, { mode: 0o600 }); renameSync(tmp, gifKeyFile);
           gifKey = key; audit(null, user.id, 'gif-key.set'); return [200, { set: true }];
+        }
+      }
+      if (path === '/admin/backup-password') { // write-only, like the GIF key. A separate job picks the file up; see offsite.ts
+        const file = passwordFile(dataDir);
+        if (method === 'GET') return [200, { set: existsSync(file), status: readStatus(dataDir) }];
+        if (method === 'PUT') {
+          lim(`bkpass:${user.id}`, 10, 600_000);
+          const pw = (await jbody(req)).password; if (typeof pw !== 'string' || pw.length < 16 || pw.length > 200 || pw !== pw.trim() || /[\r\n]/.test(pw)) throw new HttpError(400, 'use 16 to 200 characters, without spaces at either end');
+          const tmp = file + '.new'; rmSync(tmp, { force: true }); writeFileSync(tmp, pw, { mode: 0o600 }); renameSync(tmp, file);
+          audit(null, user.id, 'backup-password.set'); return [200, { set: true }];
         }
       }
       if (method === 'GET' && path === '/admin/users') {

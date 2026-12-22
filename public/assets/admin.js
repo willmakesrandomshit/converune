@@ -41,6 +41,19 @@ async function loadUsers(q = '') {
   }
   if (!users.length) tb.append(el('tr', {}, el('td', { colSpan: 4, textContent: 'No matching users.' })));
 }
+async function loadBackup() {
+  const { set, status: s } = await api('GET', '/admin/backup-password'), at = (t) => new Date(t).toLocaleString();
+  const good = s?.lastGood ? 'Last good backup: ' + at(s.lastGood) + (s.ok ? ` (${s.message}, ${(s.bytes / 1e6).toFixed(1)} MB).` : '.') : 'No backup has been made yet.';
+  $('#bkstate').textContent = !set ? 'Off. Choose a password to start daily backups.' : good + (s && !s.ok && set && s.message !== 'no backup password set yet' ? ` The last try failed on ${at(s.at)}: ${s.message}` : '');
+  $('#bkform button').textContent = set ? 'Change password' : 'Save password';
+}
+$('#bkform').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target.elements, button = e.target.querySelector('button');
+  if (f.a.value !== f.b.value) { $('#bkmsg').textContent = 'The two passwords are different.'; return; }
+  button.disabled = true;
+  try { await api('PUT', '/admin/backup-password', { password: f.a.value }); e.target.reset(); $('#bkmsg').textContent = 'Saved. The first backup with it starts within a minute; reload this page to check.'; await loadBackup(); } catch (x) { $('#bkmsg').textContent = x.message; }
+  button.disabled = false;
+});
 async function loadGif() {
   const g = await api('GET', '/admin/gif-key');
   $('#gifstate').textContent = g.set ? 'GIFs are on.' + (g.fixed ? ' The key is set in the server settings.' : '') : 'GIFs are off. Paste a GIPHY key to turn them on.';
@@ -55,5 +68,5 @@ $('#gifoff').addEventListener('click', async () => { try { await api('DELETE', '
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); loadUsers(new FormData(e.target).get('q') || ''); });
 (async () => {
   try { await loadStats(); } catch { $('#denied').hidden = false; return; }
-  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif()]);
+  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup()]);
 })();
