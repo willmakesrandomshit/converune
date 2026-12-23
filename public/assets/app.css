@@ -805,3 +805,4 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 }
 #expirybar{padding:6px 18px;font-size:.85rem;color:var(--mute)}
 .qr{display:block;width:min(260px,70vw);margin:16px auto;background:#fff;border-radius:18px;padding:8px}.qr path{fill:#06201B}
+#msgs .bot.via{background:color-mix(in srgb,#5865F2 24%,transparent);color:color-mix(in srgb,#5865F2 60%,var(--ink));text-transform:none}

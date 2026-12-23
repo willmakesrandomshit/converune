@@ -1,10 +1,16 @@
 // Operator CLI. Usage: node src/cli.ts official <owner username>  (creates the community every account starts in)  | node src/cli.ts make-admin|remove-admin <username>  |  grant-badge|revoke-badge <username> <verified|og>   (env: DB_PATH or DATA_DIR)
 import { defaultDbPath } from './lib.ts';
 import { DatabaseSync } from 'node:sqlite';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 const [cmd, username, badge] = process.argv.slice(2);
+if (cmd === 'bridge-secret') { // lets a bot on this machine connect Discord channels; see src/bridge.ts
+  const file = join(process.env.DATA_DIR ?? 'data', 'bridge-secret');
+  if (existsSync(file)) { console.log('the bridge is already on'); process.exit(0); }
+  writeFileSync(file, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' }); console.log('bridge secret written to ' + file); process.exit(0);
+}
 const path = process.env.DB_PATH ?? defaultDbPath(process.env.DATA_DIR ?? 'data');
 if (!['official', 'make-admin', 'remove-admin', 'grant-badge', 'revoke-badge'].includes(cmd ?? '') || !username) {
   console.error('usage: node src/cli.ts official <owner username> | make-admin|remove-admin <username> | grant-badge|revoke-badge <username> <verified|og>');

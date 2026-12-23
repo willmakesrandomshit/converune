@@ -575,6 +575,18 @@ function dropExpired(channelId, before) {
   for (const map of [S.raw, S.msgs]) for (const [id, m] of map) if (m.createdAt < before) { map.delete(id); S.e2ee?.store.del('pt:' + id); }
   render();
 }
+async function discordBridge(ch) {
+  let s; try { s = await api('GET', `/channels/${ch.id}/bridge`); } catch (e) { return toast(e.message); }
+  if (s.bridge) {
+    if (await ask('Connected to Discord', [], { needsOk: true, ok: 'Disconnect', cancel: 'Keep it', content: el('p', { textContent: `Messages here also appear in #${s.bridge.channel} in ${s.bridge.guild}, and the other way round.` }) })) try { await api('DELETE', `/channels/${ch.id}/bridge`); toast('Disconnected'); } catch (e) { toast(e.message); }
+    return;
+  }
+  if (!s.available) return toast('This server has no Discord bridge');
+  if (!await ask('Connect #' + ch.name + ' to Discord', [], { needsOk: true, ok: 'Get a code', content: el('p', { textContent: 'Messages, pictures, edits and deletions go both ways, so both groups can talk while people move over. Everyone in this channel should know that Discord sees what is written here. WilBot must be in your Discord server.' }) })) return;
+  let c; try { c = await api('POST', `/channels/${ch.id}/bridge`); } catch (e) { return toast(e.message); }
+  const command = '/utility converune_link code:' + c.code;
+  await ask('Now in Discord', [], { cancel: 'Done', content: el('div', {}, el('p', { textContent: `In the Discord channel you want to connect, send this command. You need Manage Server there. The code works for ${c.minutes} minutes.` }), el('code', { className: 'blk', textContent: command }), btn('Copy the command', () => copyText(command), '')) });
+}
 $('#chanset').onclick = async () => {
   const ch = S.chan; if (!ch || !S.cur) return;
   const v = await ask('Channel settings', [
@@ -583,12 +595,13 @@ $('#chanset').onclick = async () => {
     { name: 'slowmode', label: 'Slowmode, seconds between messages per member (0 = off)', value: String(ch.slowmode ?? 0), max: 5 },
     { name: 'expire', label: 'Messages disappear', type: 'select', value: ch.expireHours, options: EXPIRY },
     { name: 'nsfw', label: 'Age-restricted content', type: 'select', options: [['no', 'No'], ['yes', 'Yes, mark as NSFW']] },
-    { name: 'perms', label: 'Open the permissions editor after saving?', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] },
+    { name: 'perms', label: 'Then open', type: 'select', options: [['no', 'Nothing else'], ['yes', 'The permissions editor'], ...(ch.e2ee || ch.kind !== 'text' ? [] : [['discord', 'The Discord connection']])] },
     ...((S.cur.categories ?? []).length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...S.cur.categories.map((k) => [k.id, k.name])] }] : [])], { ok: 'Save' });
   if (!v) return;
   if (v.categoryId !== undefined && (v.categoryId || null) !== (ch.categoryId ?? null)) await moveChannel(ch.id, null, v.categoryId || null);
   try { await api('PATCH', `/channels/${ch.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes', expireHours: Number(v.expire) }); toast('Channel updated'); }
   catch (e) { toast(e.message); }
+  if (v.perms === 'discord') return discordBridge(ch);
   if (v.perms === 'yes') channelPermissions(ch).catch((e) => toast(e.message));
 };
 // Scheduled messages: plaintext community channels only. The server posts them at the chosen time as you, re-checking your permissions then.
@@ -1080,11 +1093,12 @@ function avatar(name) {
   return a;
 }
 function msgEl(m, cont) {
+  if (m.via) m = { ...m, author: m.via.name, badges: [], bot: false };
   const li = el('li', { 'data-id': m.id, className: cont ? 'cont' : '' });
   li.style.setProperty('--vc', voiceOf(m.author));
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
-  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.forward) col.append(el('div', { className: 'xpost fwd', textContent: `↪ Forwarded from ${m.forward.author} · ${new Date(m.forward.createdAt).toLocaleDateString()}` }));
   if (m.crosspost) col.prepend(el('div', { className: 'xpost', textContent: `From ${m.crosspost.community} #${m.crosspost.channel}` }));
   if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); return w; })(), el('span', { className: 'rtext', textContent: m.replyTo.snippet || 'message deleted' })));
@@ -1164,7 +1178,7 @@ function render() {
   for (let i = start; i < Math.min(start + windowSize, all.length); i++) {
     const m = all[i], prev = all[i-1], boundary = !prev || day(prev) !== day(m);
     const unread = S.chan?.unread && m.seq > S.chan.lastRead && (!prev || prev.seq <= S.chan.lastRead);
-    const cont = !boundary && !unread && !prev.deleted && !m.deleted && prev.authorId === m.authorId && !m.replyTo && m.createdAt - prev.createdAt < 300000;
+    const cont = !boundary && !unread && !prev.deleted && !m.deleted && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
     let row = old.get(m.id);
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
     const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color].join(':');

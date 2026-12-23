@@ -27,6 +27,7 @@ const KEEP_FREE = 15 * 1024 ** 3; // uploads stop before the server's disk is fu
 const SESSION_TTL = 30 * 24 * 3600_000;
 
 import {passkeys} from './passkeys.ts';
+import { createBridge } from './bridge.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   postgresUploads?: boolean;
@@ -180,6 +181,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const dropSessionSockets = (tokenHash: string) => { for (const c of sockets) if (c.tokenHash === tokenHash) c.ws.close(4401, 'session revoked'); };
   const dropUserSockets = (uid: string) => { for (const c of sockets) if (c.userId === uid) c.ws.close(4401, 'session revoked'); };
   function broadcast(communityId: string, event: unknown) {
+    if (String((event as any)?.type).startsWith('message.')) setImmediate(() => bridge.wake());
     const e = event as any, chId: string | null = e?.channelId ?? e?.message?.channelId ?? (typeof e?.type === 'string' && e.type.startsWith('channel.') ? e?.channel?.id : null) ?? null;
     const guarded = !!chId && !!one('SELECT 1 FROM channel_overrides WHERE channel_id = ? OR channel_id = (SELECT parent_channel_id FROM channels WHERE id = ?) LIMIT 1', chId, chId);
     for (const c of sockets) if (c.userId && role(communityId, c.userId) && (!guarded || chanAccess({ id: chId!, community_id: communityId }, c.userId, 'view'))) send(c.ws, event); // membership (and channel access) rechecked per delivery
@@ -215,7 +217,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     for (const c of sockets) if (c.userId && c.userId !== uid && shares(c.userId, uid)) send(c.ws, { type: 'presence', userId: uid, online: isOnline && !hidden, status, mode });
   }
 
-  const authUser = (token: string | undefined) => token
+  const authUser = (token: string | undefined) => token?.startsWith('bridge:') ? bridge.user(token) as { id: string; username: string; is_admin: number; is_bot: number; token_hash: string } | undefined : token
     ? one<{ id: string; username: string; is_admin: number; is_bot: number; token_hash: string }>(
       `SELECT u.id, u.username, u.is_admin, u.is_bot, s.token_hash FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = ? AND (s.expires_at IS NULL OR s.expires_at > ?) AND u.suspended = 0 AND u.deleted_at IS NULL`, sha(token), now())
@@ -228,12 +230,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     for (const r of all<{ emoji: string; user_id: string }>('SELECT emoji, user_id FROM reactions WHERE message_id = ? ORDER BY rowid', m.id)) {
       const g = reactions.find((x) => x.emoji === r.emoji); if (g) g.users.push(r.user_id); else reactions.push({ emoji: r.emoji, users: [r.user_id] });
     }
-    const rp = m.reply_to ? one<any>('SELECT m.id, m.content, m.deleted, u.username FROM messages m JOIN users u ON u.id = m.author_id WHERE m.id = ?', m.reply_to) : null;
+    const rp = m.reply_to ? one<any>("SELECT m.id, m.content, m.deleted, COALESCE(json_extract(m.via, '$.name'), u.username) AS username FROM messages m JOIN users u ON u.id = m.author_id WHERE m.id = ?", m.reply_to) : null;
     const au = one<{ username: string; is_bot: number; badges: string }>('SELECT username, is_bot, badges FROM users WHERE id = ?', m.author_id);
     return {
       poll: m.poll && !m.deleted ? JSON.parse(m.poll) : undefined,
       components: m.components ? JSON.parse(m.components) : undefined, thread: (() => { const t = one<any>("SELECT id FROM channels WHERE parent_message_id = ?", m.id); return t ? { id: t.id, count: one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND deleted = 0', t.id).n } : undefined; })(),
-      id: m.id, quiet: m.quiet || undefined, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
+      id: m.id, via: m.via ? JSON.parse(m.via) : undefined, quiet: m.quiet || undefined, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined, forward: m.forward && !m.deleted ? JSON.parse(m.forward) : undefined,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
@@ -464,6 +466,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   // Auto-moderation only sees plaintext, so it applies to unencrypted communities. It covers new messages and edits alike.
   const recent = new Map<string, { at: number; text: string }[]>(); // last few messages per member, for flood and repeat checks
   function automod(ch: { id: string; community_id: string }, uid: string, content: string, fresh: boolean) {
+    if (bridge.isBot(uid)) return;
     const cid = ch.community_id, raw = one<any>("SELECT automod FROM communities WHERE id = ? AND kind = 'community'", cid)?.automod;
     if (!raw || role(cid, uid) !== 'member') return;
     const am = readAutomod(raw);
@@ -496,7 +499,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     checkVerified(ch.community_id, user.id);
     const slow = one<{ slowmode: number }>('SELECT slowmode FROM channels WHERE id = ?', ch.id)?.slowmode ?? 0;
-    if (slow > 0 && role(ch.community_id, user.id) === 'member') {
+    const bridged = bridge.isBot(user.id); // one account speaks for a whole Discord channel, which has its own limits and moderators
+    if (slow > 0 && !bridged && role(ch.community_id, user.id) === 'member') {
       const k = `${ch.id}:${user.id}`, wait = (slowAt.get(k) ?? 0) + slow * 1000 - Date.now();
       if (wait > 0) throw new HttpError(429, `slowmode: wait ${Math.ceil(wait / 1000)}s`);
       slowPending = k; // only recorded once the message is actually accepted, so a retry after a stale-epoch 409 is not penalised
@@ -586,6 +590,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       run('INSERT INTO messages (id, channel_id, author_id, content, nonce, created_at, rev, reply_to, components) VALUES (?,?,?,?,?,?,?,?,?)', id, ch.id, user.id, content, nonce, now(), nextRev(), replyTo, components);
       if (poll) run('UPDATE messages SET poll=? WHERE id=?',poll,id);
       if (forward) run('UPDATE messages SET forward = ? WHERE id = ?', forward, id);
+      if (bridged) run('UPDATE messages SET via = ? WHERE id = ?', JSON.stringify({ app: 'Discord', name: String(b.via ?? 'Someone').replace(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/g, '').trim().slice(0, 80) || 'Someone' }), id);
       for (const a of attIds) run('UPDATE attachments SET message_id = ? WHERE id = ?', id, a);
     });
     const msg = msgById(id);
@@ -615,6 +620,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     try { const v = JSON.parse(buf.toString('utf8')); return v && typeof v === 'object' ? v : {}; } catch { throw new HttpError(400, 'invalid json'); }
   }
 
+  const bridge = createBridge({ one, all, run, tx, str, jbody, lim, audit, secretFile: join(dataDir, 'bridge-secret'), announce: (cid) => broadcast(cid, { type: 'layout', communityId: cid }) });
   const oauth = createOauth({ one, all, run, lim, str, jbody, audit,
     profile: (id) => { const u = one<any>('SELECT * FROM users WHERE id = ?', id)!; return { id: u.id, username: u.username, displayName: u.display_name ?? null, badges: badgeList(u.badges) }; },
     communities: (id) => all("SELECT c.id, c.name, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.name", id) });
@@ -732,6 +738,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return postMessage({ id: wh.bot_user_id }, { id: wh.channel_id, community_id: wh.community_id, kind: 'text' }, { content: b.content });
     }
 
+    if (path.startsWith('/bridge/')) return bridge.bot(req, method, path, url, auth, ip);
     { const out = await oauth.open(req, method, path, auth, ip); if (out) return out; }
     const user = authUser(auth);
     if (!user) throw new HttpError(401, 'authentication required');
@@ -886,6 +893,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       for (const peer of sockets) if (peer.userId === r![2] && peer.voiceCommunity === r![1] && peer.voiceChannel && !chanAccess({ id:peer.voiceChannel,community_id:r![1] },r![2],'view')) voiceLeave(peer);
       audit(r![1], user.id, 'member.roles', r![2], want.length + ' roles'); broadcast(r![1], { type: 'layout', communityId: r![1] });
       return [200, { ok: true }];
+    }
+    if (['GET', 'POST', 'DELETE'].includes(method) && m(`/channels/${ID}/bridge`)) {
+      const ch = one<any>('SELECT ch.id, ch.community_id, ch.kind, c.e2ee FROM channels ch JOIN communities c ON c.id = ch.community_id WHERE ch.id = ?', r![1]);
+      if (!ch) throw new HttpError(404, 'not found');
+      assertCommunity(ch.community_id); requirePerm(ch.community_id, user.id, 'manage_channels');
+      return bridge.owner(method, ch, user.id);
     }
     if ((method === 'GET' || method === 'PUT') && m(`/channels/${ID}/overrides`)) {
       const ch = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![1]);
