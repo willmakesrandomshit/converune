@@ -2921,7 +2921,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const siteUrl = (req: IncomingMessage) => publicUrl ?? `https://${String(req.headers.host ?? '').replace(/[^\w.:[\]-]/g, '')}${base}`;
   async function serveStatic(req: IncomingMessage, res: ServerResponse, p: string) {
     let rel: string;
-    if (p === '' || p === '/') rel = 'index.html';
+    const lost = p === ' lost'; // not an address anyone can ask for
+    if (lost) rel = 'lost.html';
+    else if (p === '' || p === '/') rel = 'index.html';
     else if (p === '/app' || p === '/app/') rel = 'app.html';
     else if (p === '/admin' || p === '/admin/') rel = 'admin.html';
     else if (p === '/authorize') rel = 'authorize.html';
@@ -2967,8 +2969,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     const etag = '"' + sha(data.toString('latin1')).slice(0, 16) + '"';
     const headers = { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', etag, ...SEC };
-    if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return void res.end(); }
-    res.writeHead(200, headers); res.end(data);
+    if (!lost && req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return void res.end(); }
+    res.writeHead(lost ? 404 : 200, lost ? { ...headers, 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } : headers); res.end(data);
   }
 
   const server = createServer(async (req, res) => {
@@ -3008,6 +3010,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       }
       await serveStatic(req, res, p);
     } catch (e) {
+      // Somebody looking for a page gets a page; apps and scripts get the short answer.
+      if (e instanceof HttpError && e.status === 404 && ['GET', 'HEAD'].includes(req.method ?? '') && (req.headers.accept ?? '').includes('text/html') && !/(^|\/)api\//.test(url.pathname)) return void await serveStatic(req, res, ' lost').catch(() => json(res, 404, { error: 'not found' }));
       if (e instanceof HttpError) return json(res, e.status, { error: e.message, ...e.extra });
       console.error(e);
       json(res, 500, { error: 'internal error' });

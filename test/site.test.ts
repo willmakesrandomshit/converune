@@ -54,6 +54,19 @@ test('website pages are served under the base path with nav, footer and no lefto
   } finally { await app.close(); }
 });
 
+test('a wrong address: a page for people, a short answer for programs, and never the address echoed back by the server', async () => {
+  for (const basePath of ['', '/converune']) {
+    const app = await createApp({ basePath, rateLimit: false }), o = `http://localhost:${app.port}${basePath}`, html = { accept: 'text/html,*/*' };
+    try {
+      for (const p of ['/nope', '/legal/nope', '/a/b/c', '/%3Cscript%3Ealert(1)%3C/script%3E', '/assets/none.js']) {
+        const r = await fetch(o + p, { headers: html }), t = await r.text(); assert.equal(r.status, 404, p); assert.match(r.headers.get('content-type')!, /text\/html/); assert.match(t, /No trail leads here/); assert.ok(!/nope|alert\(1\)|%BASE%|%NAV%/.test(t), p); assert.ok(t.includes(`href="${basePath}/app"`)); assert.equal(r.headers.get('cache-control'), 'no-store'); assert.match(r.headers.get('x-robots-tag')!, /noindex/);
+      }
+      const api = await fetch(o + '/api/nope', { headers: html }); assert.match(api.headers.get('content-type')!, /json/); const js = await fetch(o + '/nope'); assert.equal(js.status, 404); assert.deepEqual(await js.json(), { error: 'not found' });
+      for (const p of ['/lost', '/lost.html', '/%20lost']) assert.equal((await fetch(o + p)).status, 404, p); assert.equal((await fetch(o + '/nope', { method: 'POST', headers: html })).headers.get('content-type')?.includes('json'), true);
+    } finally { await app.close(); }
+  }
+});
+
 test('demo accounts: only demo_ names may be ephemeral, and stale ones are deleted on the next start', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cv-')); const dbPath = join(dir, 't.db');
   try {

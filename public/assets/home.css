@@ -83,3 +83,9 @@
 }
 @media(max-width:560px){.arrive{padding-bottom:210px}.wood.near{height:24%}.wood.far{height:33%}.lane{grid-template-columns:1fr}.lane.server .live-note{grid-column:1}.vault form{flex-direction:column}.field .btn{padding:0 20px}.home .lede{font-size:1.1rem}.circle{height:140px}}
 @media(prefers-reduced-motion:reduce){.stone path{animation:none;stroke-dashoffset:0}.stone circle,.vault[data-state=done] .lane.them p{animation:none}}
+
+/* a wrong address: the same night, one rune, nowhere to go but back */
+.lost #aurora.on{opacity:.62}.lost .arrive{padding-bottom:clamp(90px,16vh,170px)}.lost .arrive h1{font-size:clamp(3.2rem,min(8.2vw,13vh),7.4rem);margin-top:10px;margin-bottom:24px}
+.lost .sky,.lost .sky .wrap{min-height:100svh}.lost .arrive h1{max-width:8ch}.lost .ways{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 8px}.lost .ways .btn{background:#5CF2B8;color:#04130F}.lost .ways .ghost{background:none;color:#EAF6EF}
+.lost #maybe{font-size:1.1rem;margin:0 0 20px}.lost #maybe a{color:#FFD166;font-weight:700}.lost .fine b{overflow-wrap:anywhere;color:#fff}.lost .fine a{color:inherit}
+@media(max-width:700px){.lost .arrive{align-content:start;padding-top:6vh}}
