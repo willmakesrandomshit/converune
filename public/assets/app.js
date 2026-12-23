@@ -3314,11 +3314,15 @@ function pathNote(id) {
   return v.relay?.people?.get(id)?.open ? 'voice only' : 'connecting…';
 }
 function dropPeer(id) { const v = S.voice, p = v?.peers.get(id); if (!p) return; clearTimeout(p.timer); v.relay?.stop?.(id); p.pc.close(); p.audio.remove(); v.peers.delete(id); unwatch(id); for (const [sid, t] of [...v.tiles]) if (t.userId === id) removeTile(sid); }
-async function handleSignal(from, data) {
+// One at a time for each person. Handled side by side, an offer that arrives while the answer before it is still being taken in
+// looks like two people talking at once and is thrown away: whoever joined then never saw a camera that was already on.
+const signalLine = new Map();
+function handleSignal(from, data) { const next = (signalLine.get(from) ?? Promise.resolve()).then(() => takeSignal(from, data)).catch((e) => console.warn('voice signal error', e?.name)); signalLine.set(from, next); }
+async function takeSignal(from, data) {
   if (!S.voice) return;
   let peer = makePeer(from); if (!peer) return;
   if (data.relay) { // they need the voice relay, or no longer do
-    if (typeof data.relay.key === 'string' && data.relay.key.length < 200) return useRelay(peer, data.relay.key);
+    if (typeof data.relay.key === 'string' && data.relay.key.length < 200) { useRelay(peer, data.relay.key); return; } // not waited for: it may have to load first
     peer.theyHear = data.relay.direct === true; if (peer.theyHear && peer.pc.connectionState === 'connected') { if (peer.direct) hear(peer, peer.direct); S.voice.relay?.stop?.(from); drawPeople(); } return;
   }
   if (typeof data.pc === 'string') {
