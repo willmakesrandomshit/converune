@@ -123,7 +123,7 @@ const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', tex
 let lastPointer = { x: 0, y: 0, t: 0 };
 document.addEventListener('pointerdown', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
 document.addEventListener('contextmenu', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
-const MENU_ICONS = [[/^reply/i, 'reply'], [/thread/i, 'thread'], [/^forward/i, 'forward'], [/share/i, 'share'], [/link/i, 'link'], [/save|unsave/i, 'bookmark'],
+const MENU_ICONS = [[/^reply/i, 'reply'], [/thread/i, 'thread'], [/^forward/i, 'forward'], [/share/i, 'share'], [/link/i, 'link'], [/save|unsave/i, 'bookmark'], [/remind|^in |tomorrow|saturday/i, 'bell'], [/draw/i, 'edit'], [/photo/i, 'share'],
   [/^copy/i, 'copy'], [/^edit|rename/i, 'edit'], [/pin/i, 'pin'], [/delete|remove|ban|kick/i, 'trash'], [/report/i, 'flag'], [/emoji|react/i, 'smile'],
   [/move up/i, 'up'], [/move down/i, 'down'], [/folder/i, 'folder'], [/unmute/i, 'bell'], [/mute/i, 'bellOff'], [/read/i, 'check'], [/open/i, 'chat'],
   [/leave/i, 'door'], [/settings|manage/i, 'gear'], [/invite/i, 'users'], [/profile/i, 'users'], [/call/i, 'phone']];
@@ -309,6 +309,12 @@ $('#joinForm').addEventListener('submit', async (ev) => {
   } catch (e) { $('#joinErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message; }
   finally { go.disabled = false; }
 });
+const THEMES = [['auto', 'Match system'], ['light', 'Snow'], ['dark', 'Pine'], ['ember', 'Ember'], ['tide', 'Tide'], ['dusk', 'Dusk'], ['blossom', 'Blossom'], ['graphite', 'Graphite'], ['contrast', 'High contrast']];
+function themePicker() {
+  const box = el('div', { className: 'themes', role: 'group', 'aria-label': 'Theme' });
+  for (const [id, name] of THEMES) { const b = el('button', { type: 'button', 'aria-pressed': prefs.theme === id, onclick: () => { prefs.theme = id; savePrefs(); for (const o of box.children) o.setAttribute('aria-pressed', o === b); } }, el('span', { className: 'swatch', 'data-theme': id === 'auto' ? 'dark' : id }, el('i'), el('i'), el('i')), name); box.append(b); }
+  return box;
+}
 async function openOnPhone() {
   if ($('#dlg').open) closeDlg();
   let d; try { d = await api('POST', '/me/device-links'); } catch (e) { return toast(e.message); }
@@ -1826,6 +1832,7 @@ async function messageActions(m) {
         try { await navigator.share({url:location.origin + location.pathname + '#/chat/' + S.chan.id + '/' + m.id}); }
         catch (e) { if (e.name !== 'AbortError') toast('Sharing unavailable'); }
       }) : null,
+      !m.deleted ? btn('Remind me…', () => { closeDlg(); remindMe(m); }) : null,
       btn('Copy message link', () => { closeDlg(); copyLink(S.chan.id, m.id); }),
       btn(recalled('saved',m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); remember('saved',m.id,recalled('saved',m.id) ? null : S.chan.id); toast(recalled('saved',m.id) ? 'Saved on this device' : 'Removed'); }),
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
@@ -1835,6 +1842,22 @@ async function messageActions(m) {
       !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
   await menu('Message', box);
 }
+const REMIND = [['20', 'In 20 minutes'], ['60', 'In 1 hour'], ['180', 'In 3 hours'], ['tomorrow', 'Tomorrow at 9'], ['weekend', 'Saturday at 10'], ['10080', 'In a week']];
+function minutesUntil(choice) {
+  if (/^\d+$/.test(choice)) return Number(choice);
+  const t = new Date(); if (choice === 'tomorrow') { t.setDate(t.getDate() + 1); t.setHours(9, 0, 0, 0); } else { t.setDate(t.getDate() + ((6 - t.getDay() + 7) % 7 || 7)); t.setHours(10, 0, 0, 0); }
+  return Math.max(1, Math.round((t - Date.now()) / 60000));
+}
+function remindMe(m) { return menu('Remind me about this', el('div', { className: 'row' }, ...REMIND.map(([v, label]) => btn(label, async () => { closeDlg(); try { const r = await api('POST', `/messages/${m.id}/reminder`, { minutes: minutesUntil(v) }); toast('I will remind you ' + new Date(r.at).toLocaleString(undefined, { weekday: 'long', hour: 'numeric', minute: '2-digit' })); } catch (e) { toast(e.message); } })))); }
+const placeName = (channelId) => { const d = S.dms.find((x) => x.channelId === channelId); if (d) return dmName(d); for (const c of S.communities) { const ch = c.channels.find((x) => x.id === channelId); if (ch) return '#' + ch.name + ' in ' + c.name; } return 'a chat'; };
+let reminder = null;
+async function checkReminders() {
+  let list; try { list = (await api('GET', '/reminders')).reminders; } catch { return; }
+  reminder = list.find((r) => r.due) ?? null; $('#remindbar').hidden = !reminder; if (!reminder) return;
+  $('#remindbar span').textContent = 'You asked to be reminded about a message in ' + placeName(reminder.channelId) + '.';
+}
+const reminderDone = async (open) => { const r = reminder; if (!r) return; $('#remindbar').hidden = true; await api('DELETE', '/reminders/' + r.id).catch(() => {}); if (open) navigate(r.channelId, r.messageId); checkReminders(); };
+$('#remindopen').onclick = () => reminderDone(true); $('#reminddone').onclick = () => reminderDone(false);
 async function forwardTo(t, m) {
   const leaving = S.chan?.e2ee && !t.encrypted;
   const v = await ask('Forward to ' + t.label, [{ name: 'body', label: 'Add a comment (optional)', max: 1000, required: false }], { ok: 'Forward', content: el('div', {},
@@ -1859,7 +1882,32 @@ function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: m.cont
 function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
 $('#replycancel').onclick = clearReply;
 function drawStaged() { $('#staged').replaceChildren(...S.staged.map((s, i) => el('span', {}, s.name + ' ', btn('✕', () => { S.staged.splice(i, 1); drawStaged(); }, 'link')))); }
-$('#attach').onclick = () => $('#file').click();
+$('#attach').onclick = () => {
+  if ($('#text').disabled) return;
+  menu('Add', el('div', { className: 'row' }, btn('Photo or file', () => { closeDlg(); $('#file').click(); }), btn('Draw something', () => { closeDlg(); draw(); }), btn('Start a poll', () => { closeDlg(); newPoll(); })));
+};
+async function newPoll() {
+  const v = await ask('New poll', [{ name: 'question', label: 'Question', max: 200 }, ...[1, 2, 3, 4].map((n) => ({ name: 'o' + n, label: 'Choice ' + n, max: 80, required: n < 3 }))], { ok: 'Post poll' }); if (!v) return;
+  const clean = (t) => t.replace(/\|/g, '/').trim(), before = field.value; field.value = '/poll ' + [v.question, v.o1, v.o2, v.o3, v.o4].filter((x) => x?.trim()).map(clean).join(' | '); $('#composer').requestSubmit(); if (!field.value) { field.value = before; sizeField(); }
+}
+// A small sketch pad. The drawing is an ordinary picture afterwards: encrypted where pictures are.
+async function draw() {
+  const channel = S.chan, W = 900, H = 700, INKS = ['#08211C', '#C2406A', '#FF8A4C', '#FFD166', '#12A777', '#2F8FD0', '#7257D1', '#FFFFFF'];
+  const cv = el('canvas', { className: 'pad', width: W, height: H, 'aria-label': 'Drawing area' }), x = cv.getContext('2d'); let strokes = [], ink = INKS[0], size = 8, now = null;
+  const paint = (s) => { x.strokeStyle = x.fillStyle = s.ink; x.lineWidth = s.size; x.lineCap = x.lineJoin = 'round'; x.beginPath(); const [a, ...rest] = s.points; if (!rest.length) { x.arc(a[0], a[1], s.size / 2, 0, 7); x.fill(); return; } x.moveTo(...a); rest.forEach((p, i) => { const n = rest[i + 1]; if (n) x.quadraticCurveTo(p[0], p[1], (p[0] + n[0]) / 2, (p[1] + n[1]) / 2); else x.lineTo(...p); }); x.stroke(); };
+  const all = () => { x.fillStyle = '#FBFDF9'; x.fillRect(0, 0, W, H); strokes.forEach(paint); undo.disabled = !strokes.length; };
+  const at = (e) => { const r = cv.getBoundingClientRect(); return [(e.clientX - r.x) / r.width * W, (e.clientY - r.y) / r.height * H]; };
+  cv.onpointerdown = (e) => { if (!e.isPrimary) return; e.preventDefault(); cv.setPointerCapture?.(e.pointerId); now = { ink, size, points: [at(e)] }; strokes.push(now); all(); };
+  cv.onpointermove = (e) => { if (!now || !e.isPrimary) return; for (const p of e.getCoalescedEvents?.() ?? [e]) now.points.push(at(p)); all(); };
+  cv.onpointerup = cv.onpointercancel = () => { now = null; };
+  const press = (box, b) => { for (const o of box.children) o.setAttribute('aria-pressed', o === b); };
+  const inks = el('div', { className: 'inks' }, ...INKS.map((c, i) => { const b = el('button', { type: 'button', 'aria-label': ['Black', 'Red', 'Orange', 'Yellow', 'Green', 'Blue', 'Violet', 'White'][i], 'aria-pressed': !i, onclick: () => { ink = c; press(inks, b); } }); b.style.setProperty('--ink-now', c); return b; }));
+  const sizes = el('div', { className: 'sizes' }, ...[4, 8, 18, 40].map((s) => { const b = el('button', { type: 'button', 'aria-label': 'Brush ' + s, 'aria-pressed': s === 8, onclick: () => { size = s; press(sizes, b); } }, el('i')); b.style.setProperty('--dot', Math.max(5, s / 1.7) + 'px'); return b; }));
+  const undo = btn('Undo', () => { strokes.pop(); all(); }); all();
+  const ok = await ask('Draw something', [], { needsOk: true, ok: 'Add it', content: el('div', {}, cv, inks, el('div', { className: 'row' }, sizes, undo, btn('Clear', () => { strokes = []; all(); }))) });
+  if (!ok || !strokes.length || S.chan !== channel) return;
+  const blob = await new Promise((r) => cv.toBlob(r, 'image/png')); await stageFiles([new File([blob], 'drawing.png', { type: 'image/png' })]);
+}
 setIcon($('#recordNote'),'mic','Voice note');
 $('#recordNote').onclick = async () => {
   const channel = S.chan;
@@ -2601,7 +2649,7 @@ function voiceSettings(sel, lab) {
     lab('Input mode', mode), keyRow, window.__converuneDesktop ? el('p', { className: 'fine', textContent: 'Desktop app: the global push-to-talk hotkey ' + window.__converuneDesktop.pttHotkey + ' works even when Converune is in the background.' }) : null, chk('echo', 'Echo cancellation'), chk('noise', 'Noise suppression'), chk('agc', 'Automatic gain control')];
 }
 const keyName = (c) => ({ Backquote: '` (backtick)', Space: 'Space', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', ShiftRight: 'Right Shift', AltRight: 'Right Alt', CapsLock: 'Caps Lock' })[c] ?? String(c).replace(/^Key|^Digit/, '');
-const ACCENTS = ['', '#2D5BFF', '#7CF2FF', '#3DDC97', '#FF6B8B', '#B58CFF', '#FFB347', '#FF8F5E'];
+const ACCENTS = ['', '#5B86FF', '#7CF2FF', '#3DDC97', '#FF6B8B', '#B58CFF', '#FFB347', '#FF8F5E'];
 $('#settings').onclick = async () => {
   const box = el('div');
   const sel = (name, opts, cur) => el('select', { onchange: (e) => { prefs[name] = e.target.value; savePrefs(); } }, ...opts.map(([v, t]) => el('option', { value: v, textContent: t, selected: v === cur })));
@@ -2613,8 +2661,8 @@ $('#settings').onclick = async () => {
     const allChans = [...S.communities.flatMap((c) => c.channels.filter((x) => x.kind === 'text').map((x) => [x.id, `${c.name} › #${x.name}`])), ...S.dms.map((d) => [d.channelId, '✉ ' + dmName(d)])];
     box.replaceChildren(
       section('Appearance'),
-      lab('Theme', sel('theme', [['auto', 'Match system'], ['light', 'Light'], ['dark', 'Dark'], ['graphite', 'Graphite'], ['contrast', 'High contrast']], prefs.theme)),
-      el('div', {}, el('span', { className: 'fine', textContent: 'Accent colour' }), el('div', { className: 'swatches' }, ...ACCENTS.map((a) => el('button', { type: 'button', 'aria-label': a ? 'Accent ' + a : 'Default accent', 'aria-pressed': prefs.accent === a, style: `background:${a || '#5B86FF'}`, onclick: () => { prefs.accent = a; savePrefs(); fill(); } })))),
+      el('div', {}, el('span', { className: 'fine', textContent: 'Theme' }), themePicker()),
+      el('div', {}, el('span', { className: 'fine', textContent: 'Accent colour' }), el('div', { className: 'swatches' }, ...ACCENTS.map((a) => el('button', { type: 'button', 'aria-label': a ? 'Accent ' + a : 'Default accent', 'aria-pressed': prefs.accent === a, style: `background:${a || '#12A777'}`, onclick: () => { prefs.accent = a; savePrefs(); fill(); } })))),
       lab('Density', sel('density', [['comfortable', 'Comfortable'], ['compact', 'Compact'], ['spacious', 'Spacious']], prefs.density)),
       lab('Text size', sel('scale', ['85','100','110','125','150'].map(n => [n,n+'%']), prefs.scale)),
       lab('Channel sidebar', sel('sidebar', ['212','252','292','332'].map(n => [n,n+' px']), prefs.sidebar)),
@@ -2769,7 +2817,7 @@ function connect() {
             cursor = next;
           }
         }
-        await refresh().catch(() => {});
+        await refresh().catch(() => {}); checkReminders();
         break;
       case 'message.create': case 'message.update': case 'message.delete':
         if (localIndex && e.type !== 'message.create') localIndex.forget(e.message.channelId).catch(() => {});
@@ -2789,6 +2837,7 @@ function connect() {
         break;
       }
       case 'channel.expire': dropExpired(e.channelId, e.before); localIndex?.forget(e.channelId).catch(() => {}); break;
+      case 'reminder': checkReminders(); break;
       case 'device.signin': toast('You signed in on another device'); break;
       case 'avatar': refreshMembersSoon(true); break;
       case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else toast('Your friends list changed'); break;

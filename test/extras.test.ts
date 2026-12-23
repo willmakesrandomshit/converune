@@ -42,3 +42,17 @@ test('opening the account on another device: one use, nothing without the code',
     assert.equal((await call(base, 'POST', '/device-links/' + code, null)).status, 404); assert.equal((await call(base, 'GET', '/device-links/nope', null)).status, 404);
   } finally { await app.close(); }
 });
+
+test('reminders come back at their time, only to the person who asked', async () => {
+  const app = await createApp({ rateLimit: false }), base = `http://localhost:${app.port}`;
+  try {
+    const a = await reg(base, 'maya'), b = await reg(base, 'sam'), c = (await call(base, 'POST', '/communities', a.token, { name: 'X', encrypted: false })).data, ch = c.channels[0].id;
+    const m = (await call(base, 'POST', `/channels/${ch}/messages`, a.token, { content: 'buy milk' })).data;
+    assert.equal((await call(base, 'POST', `/messages/${m.id}/reminder`, b.token, { minutes: 5 })).status, 404);
+    for (const minutes of [0, 1.5, '5', 1e9]) assert.equal((await call(base, 'POST', `/messages/${m.id}/reminder`, a.token, { minutes })).status, 400);
+    const r = (await call(base, 'POST', `/messages/${m.id}/reminder`, a.token, { minutes: 5 })).data; await call(base, 'POST', `/messages/${m.id}/reminder`, a.token, { minutes: 1 });
+    const list = (await call(base, 'GET', '/reminders', a.token)).data.reminders; assert.equal(list.length, 1, 'asking again moves it'); assert.notEqual(list[0].id, r.id); assert.equal(list[0].due, false); assert.equal(list[0].channelId, ch);
+    assert.equal((await call(base, 'GET', '/reminders', b.token)).data.reminders.length, 0); await call(base, 'DELETE', '/reminders/' + list[0].id, b.token); assert.equal((await call(base, 'GET', '/reminders', a.token)).data.reminders.length, 1);
+    await call(base, 'DELETE', '/reminders/' + list[0].id, a.token); assert.equal((await call(base, 'GET', '/reminders', a.token)).data.reminders.length, 0);
+  } finally { await app.close(); }
+});

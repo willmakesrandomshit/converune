@@ -418,7 +418,7 @@ try {
 
   // settings: theme persists
   await A.click('#settings'); await A.waitForSelector('dialog[open] h2:has-text("Settings")');
-  await A.selectOption('dialog[open] select >> nth=0', 'dark');
+  await A.click('.themes button:has-text("Pine")');
   assert.equal(await A.getAttribute('html', 'data-theme'), 'dark');
   if (shots) await A.screenshot({ path: `${shots}/settings.png` });
   await A.keyboard.press('Escape');

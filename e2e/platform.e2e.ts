@@ -34,7 +34,7 @@ try {
   await make(p, 'Harbour', 'open');
 
   // forward text and a picture inside plain communities: attributed by the server
-  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('#attach')]); await fc.setFiles({ name: 'boat.png', mimeType: 'image/png', buffer: PNG }); await p.waitForSelector('#staged span');
+  await p.click('#attach'); const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('dialog[open] button:has-text("Photo or file")')]); await fc.setFiles({ name: 'boat.png', mimeType: 'image/png', buffer: PNG }); await p.waitForSelector('#staged span');
   await say(p, 'look at **this** boat'); await row(p, 'boat').waitFor();
   await act(p, 'boat', 'Forward'); await p.click('dialog[open] .qsi:has-text("general")'); await p.fill('dialog[open] textarea[name=body]', 'nice one'); await p.click('#dlgOk');
   await p.waitForSelector('#msgs .fwd:has-text("Forwarded from plat_owner")'); await row(p, 'nice one').waitFor(); assert.equal(await p.locator('#msgs li[data-id] img[alt="boat.png"]').count(), 2);

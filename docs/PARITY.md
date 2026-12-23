@@ -71,6 +71,8 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Mentions (@user, @everyone, @here) with unread badge | Yes | Detected on the client, so it also works for encrypted channels. `@here` alerts people who are connected when it is sent and is not counted as an unread mention later. Start a message with `@silent` to send it without alerts. |
 | Role mentions, channel links | Yes | Type @ to pick a role; holders are alerted and see it highlighted, and unread mention counts include it in unencrypted communities (in encrypted ones the mention is detected on your device). Any member can mention a role; there is no per-role "mentionable" switch yet, and auto-moderation's mention limit counts role mentions. Channel autocomplete and links for simple names. |
 | Pins | Yes | |
+| Message reminders | Yes | From a message's menu, 20 minutes to a week. Works in encrypted chats: only the message ID is stored. |
+| Drawings | Yes | A small sketch pad behind the plus button. Sent as a picture. |
 | Disappearing messages | Yes | 1 hour to 30 days, per channel or direct chat. Rows and files are deleted on the server every minute, and open apps drop them. Backups keep them until rotated. Not in Discord. |
 | Typing indicators | Yes | |
 | Attachments / images (E2EE) | Yes | Up to four supported images, audio clips or videos. Encrypted in DMs and encrypted communities. JPEG photos and MP4, MOV and M4A recordings lose their location, time and device details on your device before sending, and photos over the limit are made smaller. Other files, including PNG, WebP and WebM, are sent as they are. |
@@ -96,7 +98,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Feature | Status | Notes |
 |---|---|---|
 | 1:1 DMs, group DMs (E2EE) | Yes | Link a device or add a friend to a group as creator. New participants only decrypt future traffic. |
-| Direct messages on several devices | Yes | Sign in anywhere and the conversation opens; nobody else has to be online. Older 1:1 messages follow from your other devices, or the other person's for what they wrote. Group chats show messages from then on. |
+| Encrypted messages on several devices | Yes | Sign in with your password anywhere and conversations open with everything your account could read, with all other devices off. Saved to the account locked with a key made from the password. |
 | Block users | Yes | |
 | Friends list / friend requests | Yes | Request, accept, decline, cancel, remove. Blocked users look like missing users. Friends are not required to message anyone. |
 | Private notes about people | Yes | On the profile card, up to 500 characters. Only you can read them in the app; stored on the server without end-to-end encryption. |
@@ -122,7 +124,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Desktop notifications, quiet hours, mute channel | Yes | Per-channel level (every message or mentions only) on this device. Push while closed does not follow it. |
 | Ctrl+K search | Yes | Ctrl/Cmd+Shift+F opens search. Ctrl/Cmd+K opens the switcher. |
 | Quick switcher (Ctrl/Cmd+K), shortcut list (Ctrl/Cmd+/) | Yes | Search moved to Ctrl/Cmd+Shift+F. |
-| Themes / accent colour | Yes | |
+| Themes / accent colour | Yes | Nine themes, including high contrast. |
 | Compact mode / font scaling | Yes | Three densities, text size, channel sidebar width and Midnight theme. |
 | Mobile app | Partial | PWA, Android debug and iOS simulator shells. No physical phone tests or store releases. |
 | Push notifications when closed | Partial | Web Push with no content in the notification (VAPID, no payload), for offline members. Delivery to real devices not yet verified. |

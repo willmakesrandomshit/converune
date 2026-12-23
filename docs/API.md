@@ -8,6 +8,7 @@ Base: `<origin><basePath>/api` (hosted alpha: `https://wilbot.link/converune/api
 | `GET /config` | public; ICE servers, limits, registration state |
 | `POST /register` `{username,password}` | returns `token` and a one-time `recoveryCode`; password 10–200 chars. `{quick:true, name, invite}` makes an account with only a name, given a valid invite; the first `POST /me/password` `{newPassword}` returns its recovery code |
 | `POST /me/device-links`, `GET|POST /device-links/:code` | one-time sign-in on another device, valid for two minutes |
+| `POST /messages/:id/reminder` `{minutes}`, `GET /reminders`, `DELETE /reminders/:id` | personal reminders; a `reminder` event arrives when one is due |
 | `GET /invites/:code` | no sign-in: community name, description, member count and whether it is encrypted |
 | `POST /login` `{username,password,totp?}` | `403 {totp:true}` if a 2FA code is needed |
 | `POST /recover` `{username,recoveryCode,newPassword}` | issues a new recovery code |

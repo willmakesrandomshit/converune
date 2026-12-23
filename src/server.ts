@@ -411,6 +411,21 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }
   const pushAt = new Map<string, number>();
   const pushEndpointOk = (e: string) => { try { const u = new URL(e); return e.length <= 600 && (u.protocol === 'https:' || (allowPrivateFetch && u.protocol === 'http:')) && !u.username; } catch { return false; } };
+  function pushUser(uid: string): boolean {
+    const subs = all<{ endpoint: string }>('SELECT endpoint FROM push_subs WHERE user_id = ?', uid);
+    for (const sub of subs) {
+      fetch(sub.endpoint, { method: 'POST', headers: vapidHeaders(sub.endpoint, vapid, pushSubject), signal: AbortSignal.timeout(5000) })
+        .then((r) => { if (r.status === 404 || r.status === 410) run('DELETE FROM push_subs WHERE endpoint = ?', sub.endpoint); }, () => { /* push service unreachable: best effort */ });
+    }
+    return subs.length > 0;
+  }
+  // Reminders name a message, never its text, so they work in encrypted chats too. They wait until the person has dealt with them.
+  function tellReminders() {
+    for (const x of all<any>('SELECT id, user_id FROM reminders WHERE told = 0 AND at <= ? LIMIT 200', now())) {
+      run('UPDATE reminders SET told = 1 WHERE id = ?', x.id);
+      if ([...sockets].some((c) => c.userId === x.user_id)) notifyUser(x.user_id, { type: 'reminder' }); else pushUser(x.user_id);
+    }
+  }
   function pushNotify(ch: { id: string; community_id: string }, authorId: string) {
     const dm = commKind(ch.community_id) !== 'community';
     for (const mrow of all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', ch.community_id, authorId)) {
@@ -421,12 +436,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const gap = dm ? 15_000 : 300_000, last = pushAt.get(uid) ?? 0;
       if (Date.now() - last < gap) continue;
       if (one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", uid)) continue;
-      const subs = all<{ endpoint: string }>('SELECT endpoint FROM push_subs WHERE user_id = ?', uid); if (!subs.length) continue;
-      pushAt.set(uid, Date.now());
-      for (const sub of subs) {
-        fetch(sub.endpoint, { method: 'POST', headers: vapidHeaders(sub.endpoint, vapid, pushSubject), signal: AbortSignal.timeout(5000) })
-          .then((r) => { if (r.status === 404 || r.status === 410) run('DELETE FROM push_subs WHERE endpoint = ?', sub.endpoint); }, () => { /* push service unreachable: best effort */ });
-      }
+      if (pushUser(uid)) pushAt.set(uid, Date.now());
     }
   }
   const slowAt = new Map<string, number>();
@@ -2333,6 +2343,20 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
 
     // ---- messages ----
+    if (method === 'POST' && m(`/messages/${ID}/reminder`)) {
+      const msg = one<any>('SELECT id, channel_id FROM messages WHERE id = ? AND deleted = 0', r![1]); if (!msg) throw new HttpError(404, 'not found');
+      channelFor(msg.channel_id, user.id); lim(`remind:${user.id}`, 60, 3600_000);
+      const minutes = (await jbody(req)).minutes; if (!Number.isInteger(minutes) || minutes < 1 || minutes > 60 * 24 * 366) throw new HttpError(400, 'pick a time within a year');
+      if (one<any>('SELECT COUNT(*) AS n FROM reminders WHERE user_id = ?', user.id).n >= 100) throw new HttpError(400, 'you have 100 reminders waiting; clear some first');
+      run('DELETE FROM reminders WHERE user_id = ? AND message_id = ?', user.id, msg.id);
+      const id = randomUUID(), at = now() + minutes * 60_000; run('INSERT INTO reminders (id, user_id, message_id, at) VALUES (?,?,?,?)', id, user.id, msg.id, at);
+      return [201, { id, at }];
+    }
+    if (method === 'GET' && path === '/reminders') {
+      const rows = all<any>('SELECT r.id, r.at, r.message_id, m.channel_id, ch.community_id FROM reminders r JOIN messages m ON m.id = r.message_id JOIN channels ch ON ch.id = m.channel_id WHERE r.user_id = ? ORDER BY r.at', user.id);
+      return [200, { reminders: rows.filter((x) => role(x.community_id, user.id) && chanAccess({ id: x.channel_id, community_id: x.community_id }, user.id, 'view')).map((x) => ({ id: x.id, at: x.at, due: x.at <= now(), messageId: x.message_id, channelId: x.channel_id })) }];
+    }
+    if (method === 'DELETE' && m(`/reminders/${ID}`)) { run('DELETE FROM reminders WHERE id = ? AND user_id = ?', r![1], user.id); return [200, { ok: true }]; }
     if (method === 'GET' && m(`/channels/${ID}/revision`)) {
       const ch = channelFor(r![1],user.id);
       return [200,{revision:one<any>('SELECT COALESCE(MAX(rev),0) AS rev FROM messages WHERE channel_id=?',ch.id).rev}];
@@ -2906,6 +2930,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   backup();
   const backupTimer = opts.backupDir ? setInterval(backup, 6 * 3600_000) : null;
   // throwaway demo accounts (website live demo) never outlive 30 minutes, even if the visitor closes the tab
+  const reminderTimer = setInterval(() => { try { tellReminders(); } catch (e) { console.error('reminders failed', e); } }, 10_000);
   const expiryTimer = setInterval(() => { try { expireMessages(); } catch (e) { console.error('expiry sweep failed', e); } }, 60_000);
   const sweepDemo = () => {
     run('DELETE FROM device_requests WHERE expires<=?',now());
@@ -2941,7 +2966,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     server, port,
     archiveQuietThreads, deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
     close: () => new Promise<void>((done) => {
-      media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(expiryTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
+      media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       wss.close(() => server.close(async () => { await blobs?.close(); db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),
