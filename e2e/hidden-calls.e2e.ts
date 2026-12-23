@@ -35,6 +35,6 @@ try {
     for (const [n, p] of [['maya', A], ['otis', B]] as const) {
       const lines = (await said(p)).match(/candidate:[^"\\]+/g) ?? []; assert.ok(lines.length, n); for (const l of lines) { assert.match(l, / typ relay\b/, l); assert.match(l, / raddr 0\.0\.0\.0 rport 0\b/, l); }
       const used = await p.evaluate(async () => { const out: any[] = []; for (const pc of (window as any).pcs) { const s = await pc.getStats(), all = [...s.values()], pair = all.find((x: any) => x.type === 'candidate-pair' && x.nominated); if (pair) out.push([s.get(pair.localCandidateId).candidateType, pc.getConfiguration().iceTransportPolicy]); } return out; }); assert.ok(used.length); for (const u of used) assert.deepEqual(u, ['relay', 'relay'], n); }
-    assert.ok(turn.seen.bytes > 40_000, 'it really went through the relay: ' + turn.seen.bytes); await A.context().close(); await B.context().close(); }
+    for (let i = 0; i < 100 && turn.seen.bytes < 40_000; i++) await new Promise((d) => setTimeout(d, 250)); assert.ok(turn.seen.bytes >= 40_000, 'it really went through the relay: ' + turn.seen.bytes); await A.context().close(); await B.context().close(); }
   console.log('hidden calls: no direct connections, no addresses sent, voice always, camera and screen through the relay OK');
 } finally { await browser.close(); await app.close(); cf.close(); turn.close(); rmSync(dir, { recursive: true, force: true }); }

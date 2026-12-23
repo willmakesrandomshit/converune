@@ -86,6 +86,17 @@ $('#gifform').addEventListener('submit', async (e) => {
   button.disabled = false;
 });
 $('#gifoff').addEventListener('click', async () => { try { await api('DELETE', '/admin/gif-key'); $('#gifmsg').textContent = 'Key removed.'; await loadGif(); } catch (x) { $('#gifmsg').textContent = x.message; } });
+async function loadRunes() {
+  const { requests, badged } = await api('GET', '/admin/community-badges'), say = (t) => { $('#runemsg').textContent = t; }; $('#norunes').hidden = requests.length > 0;
+  $('#runes').replaceChildren(...requests.map((r) => { const what = r.kind === 'partner' ? 'become a partner' : 'be verified', note = el('input', { maxLength: 300, placeholder: 'A few words to them (optional)', ariaLabel: 'Note to the owner of ' + r.name });
+    const decide = async (approve) => { if (approve && r.kind === 'verified' && !confirm(`Verify ${r.name}? Only if you found an invite to it on their own page.`)) return; try { await api('POST', '/admin/community-badges/requests/' + r.id, { approve, note: note.value }); say(`${r.name}: ${approve ? 'approved' : 'declined'}.`); loadRunes(); } catch (e) { say(e.message); } };
+    return el('li', { className: 'report' }, el('div', {}, el('b', { textContent: r.name }), ` wants to ${what}`), el('div', { className: 'meta', textContent: `Owner ${r.owner}${r.ownerVerified ? ' (verified)' : ''}. ${r.members} members, made ${when(r.since)}, applied ${when(r.at)}.${r.encrypted ? ' End-to-end encrypted.' : ''}` }), r.description ? el('div', { className: 'meta', textContent: r.description }) : '',
+      r.reports ? el('div', { className: 'warnline', textContent: `${r.reports} report${r.reports === 1 ? '' : 's'} from there. Look at that first.` }) : '', r.teen ? el('div', { className: 'warnline', textContent: 'The owner is under 18. Do not ask for anything personal.' }) : '',
+      el('div', { className: 'snap', textContent: r.about }), el('ul', { className: 'links' }, ...r.links.map((l) => el('li', {}, el('a', { href: /^https:\/\//.test(l) ? l : '#', target: '_blank', rel: 'noopener noreferrer nofollow', textContent: l })))), note,
+      el('div', { className: 'row' }, el('button', { textContent: 'Approve', onclick: () => decide(true) }), el('button', { className: 'ghost', textContent: 'Decline', onclick: () => decide(false) }))); }));
+  $('#badged').replaceChildren(...badged.map((b) => el('li', {}, el('b', { textContent: b.name }), ` · ${b.badge === 'partner' ? 'Partner' : 'Verified'} · ${b.members} members · owner ${b.owner} `, el('button', { className: 'ghost', textContent: 'Take away', ariaLabel: 'Take the badge from ' + b.name, onclick: async () => { if (!confirm(`Take the badge from ${b.name}?`)) return; try { await api('POST', '/admin/community-badges', { communityId: b.id, badge: null }); say(`${b.name}: badge taken away.`); loadRunes(); } catch (e) { say(e.message); } } }))));
+}
+$('#runeform').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target; try { const d = await api('POST', '/admin/community-badges', Object.fromEntries(new FormData(f))); f.reset(); $('#runemsg').textContent = `${d.name} has its badge.`; loadRunes(); } catch (x) { $('#runemsg').textContent = x.message; } });
 const KINDS = { creator: 'Makes videos, streams, music or art', community: 'Runs a community', project: 'Project, team or business', known: 'People pretend to be them' };
 async function loadVerify() {
   const { requests } = await api('GET', '/admin/verification'), ul = $('#verify'); ul.replaceChildren(); $('#noverify').hidden = requests.length > 0;
@@ -100,7 +111,7 @@ async function loadVerify() {
 const PHASE = { 'early-alpha': 'early alpha', alpha: 'alpha', beta: 'beta' };
 async function loadPhase() { const p = await api('GET', '/admin/phase'); $('#phasestate').textContent = p.phase ? `Now: ${PHASE[p.phase]}. OG is ${p.og ? 'still being given out' : 'finished'}.` : 'Off. Choose a phase to start giving out badges; everyone who is already here gets theirs at once.'; if (p.phase) $('#phaseform').elements.phase.value = p.phase; }
 $('#phaseform').addEventListener('submit', async (e) => { e.preventDefault(); const phase = e.target.elements.phase.value; if (!confirm(`Start the ${PHASE[phase]}? Everyone who opens Converune from now on gets its badge.`)) return; try { await api('PUT', '/admin/phase', { phase }); await loadPhase(); $('#phasemsg').textContent = 'Saved.'; loadUsers(); } catch (x) { $('#phasemsg').textContent = x.message; } });
-async function loadTurn() { const t = await api('GET', '/admin/turn'); $('#turnstate').textContent = t.set ? 'On. Calls go through Cloudflare, encrypted between the people in them, and hide everybody\u2019s IP address.' : 'Off. Calls hide everybody\u2019s IP address, but only voice works.'; $('#turnoff').hidden = !t.set; }
+async function loadTurn() { const t = await api('GET', '/admin/turn'); $('#turnstate').textContent = t.set ? 'On. Calls go through Cloudflare, encrypted between the people in them, and hide everybody\u2019s IP address. ' + (t.usedGb >= t.capGb ? `It is resting until next month, because this month\u2019s ${t.capGb} GB are used. Calls are voice only until then.` : `This month: at most ${t.usedGb} of ${t.capGb} GB. You are never charged below 1,000 GB.`) : 'Off. Calls hide everybody\u2019s IP address, but only voice works.'; $('#turnoff').hidden = !t.set; }
 $('#turnform').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target, button = f.querySelector('button'), tell = (t, bad) => { const m = $('#turnmsg'); m.textContent = t; m.classList.toggle('bad', !!bad); m.scrollIntoView({ block: 'nearest' }); }; button.disabled = true; tell('Checking with Cloudflare…');
   try { await api('PUT', '/admin/turn', Object.fromEntries(new FormData(f))); f.reset(); await loadTurn(); tell('Saved. New calls use it.'); } catch (x) { tell(x.message, true); }
@@ -110,5 +121,5 @@ $('#turnoff').addEventListener('click', async () => { try { await api('DELETE', 
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); loadUsers(new FormData(e.target).get('q') || ''); });
 (async () => {
   try { await loadStats(); } catch { $('#denied').hidden = false; return; }
-  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup(), loadWays(), loadTurn(), loadVerify(), loadPhase()]);
+  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup(), loadWays(), loadTurn(), loadVerify(), loadRunes(), loadPhase()]);
 })();

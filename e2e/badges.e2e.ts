@@ -21,6 +21,6 @@ try {
   await A.fill('[name=links]', 'https://example.com/maya'); await A.tap('#dlgOk'); await A.waitForSelector('#toast.show:has-text("Sent")');
   await B.reload(); await B.waitForSelector('#verify li:has-text("maya")'); await B.locator('#h-verify').scrollIntoViewIfNeeded(); await shot(B, 'review'); assert.equal(await B.getAttribute('#verify a', 'rel'), 'noopener noreferrer nofollow'); await B.tap('#verify button:text-is("Verify")'); await B.waitForSelector('#noverify:visible');
   await A.waitForSelector('#toast.show:has-text("New badge: Verified")'); await A.waitForSelector('#msgs .badge2[aria-label=Verified]'); await shot(A, 'verified');
-  await A.goto(base + '/badges'); await A.waitForSelector('.badgewall .pin'); assert.equal(await A.locator('.badgewall li').count(), 8); await A.locator('#badges').scrollIntoViewIfNeeded(); await shot(A, 'page');
+  await A.goto(base + '/badges'); await A.waitForSelector('.badgewall .pin'); assert.equal(await A.locator('#badges li').count(), 8); await A.locator('#badges').scrollIntoViewIfNeeded(); await shot(A, 'page');
   console.log('badges: pins, list, applying, deciding and arriving OK');
 } finally { await b.close(); await app.close(); }

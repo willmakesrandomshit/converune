@@ -4,7 +4,7 @@ import { chromium, devices } from 'playwright';
 import { createApp } from '../src/server.ts';
 import { call, reg } from '../test/helpers.ts';
 const app = await createApp({ rateLimit: false }), base = `http://localhost:${app.port}`, b = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
-const open = async (o: any) => { const p = await (await b.newContext({ ...o, permissions: ['microphone', 'camera'] })).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => { throw e; }); return p; };
+const open = async (o: any) => { const p = await (await b.newContext({ ...o, permissions: ['microphone', 'camera'] })).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => { throw e; }); await p.addInitScript(() => { if (!localStorage.getItem('cc_prefs')) localStorage.setItem('cc_prefs', JSON.stringify({ route: 'direct' })); }); return p; }; // these two let each other connect directly, so the camera works without a relay
 const over = (p: any, a: string, c: string) => p.evaluate(([a, c]: string[]) => { const x = document.querySelector(a)!.getBoundingClientRect(), y = document.querySelector(c)!.getBoundingClientRect(); return x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom; }, [a, c]);
 try {
   const host = await reg(base, 'maya'), H = await open(devices['Desktop Chrome']); await H.addInitScript((t: string) => localStorage.setItem('cc_token', t), host.token); await H.goto(base + '/app'); await H.waitForSelector('#conn.on');

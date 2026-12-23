@@ -14,11 +14,17 @@ export const BADGES = {
   alpha: ['Alpha', 'Here during the alpha.', 'Use Converune during the alpha.', HEX, '#8CF0E6', '#0E8FA3', 'M16.600 8c-1.600 4.600-3.600 8-6 8-1.800 0-2.900-1.600-2.900-3.900S8.800 8.200 10.600 8.200c2.600 0 3.600 4 5.900 7.800', 0],
   beta: ['Beta', 'Here during the beta.', 'Use Converune during the beta.', HEX, '#FFB3D9', '#C92C82', 'M9.300 18.200V9.300c0-1.700 1-2.700 2.600-2.700s2.500.9 2.500 2.200-.9 2.200-2.300 2.200c1.900 0 3 1 3 2.600s-1.200 2.700-3 2.700c-1.200 0-2.100-.4-2.800-1.100', 0],
 };
+/** For whole communities. The same seal as a verified person, in colours of their own. */
+export const COMMUNITY_BADGES = {
+  verified: ['Verified community', 'Converune checked that this is the real home of who it says.', 'The owner applies under Manage.', SEAL, '#8DF5B0', '#0E8F4F', 'M7.600 12.300l3 3 5.800-6.400'],
+  partner: ['Converune partner', 'An active, well-run community that Converune recommends.', 'The owner applies under Manage. Partners come first in Discover.', SEAL, '#D9B4FF', '#6D35E8', 'M10.700 13.300a2.700 2.700 0 0 0 3.900.200l2-2a2.700 2.700 0 0 0-3.800-3.800l-.700.700M13.300 11.700a2.700 2.700 0 0 0-3.900-.200l-2 2a2.700 2.700 0 0 0 3.800 3.800l.700-.700'],
+};
 const ORDER = Object.keys(BADGES); let count = 0;
 const node = (tag, a, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); n.append(...kids); return n; };
 /** The pin itself. Decoration only: whoever shows it also says its name. */
-export function pin(id) {
-  const [, , , shape, light, deep, mark] = BADGES[id], g = 'bdg' + ++count;
+export const communityPin = (id) => pin(id, COMMUNITY_BADGES);
+export function pin(id, from = BADGES) {
+  const [, , , shape, light, deep, mark] = from[id], g = 'bdg' + ++count;
   return node('svg', { viewBox: '0 0 24 24', class: 'pin', 'aria-hidden': 'true' },
     node('defs', {}, node('linearGradient', { id: g, x1: '0', y1: '0', x2: '.6', y2: '1' }, node('stop', { offset: '0', 'stop-color': light }), node('stop', { offset: '1', 'stop-color': deep })), node('clipPath', { id: g + 'c' }, node('path', { d: shape }))),
     node('path', { d: shape, fill: `url(#${g})` }), node('path', { d: 'M-2 -2H26V8.500C18 12.500 8 12.500 -2 8.500z', fill: '#fff', 'fill-opacity': '.2', 'clip-path': `url(#${g}c)` }),

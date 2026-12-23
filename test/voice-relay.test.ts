@@ -57,10 +57,10 @@ test('Cloudflare relay: checked before it is saved, never read back, and only sh
   try {
     const d = new DatabaseSync(t.dbPath); d.prepare('UPDATE users SET is_admin = 1 WHERE id = ?').run(t.a.id); d.close();
     assert.equal((await call(t.base, 'GET', '/voice/ice', t.b.token)).data.iceServers.length, 1); assert.equal((await call(t.base, 'GET', '/voice/ice')).status, 401); assert.equal((await call(t.base, 'PUT', '/admin/turn', t.b.token, { id, token })).status, 404);
-    assert.equal((await call(t.base, 'PUT', '/admin/turn', t.a.token, { id: 'nope', token })).status, 400); assert.equal((await call(t.base, 'PUT', '/admin/turn', t.a.token, { id, token: token + '-wrong' })).status, 422); assert.deepEqual((await call(t.base, 'GET', '/admin/turn', t.a.token)).data, { set: false });
+    assert.equal((await call(t.base, 'PUT', '/admin/turn', t.a.token, { id: 'nope', token })).status, 400); assert.equal((await call(t.base, 'PUT', '/admin/turn', t.a.token, { id, token: token + '-wrong' })).status, 422); assert.deepEqual((await call(t.base, 'GET', '/admin/turn', t.a.token)).data, { set: false, usedGb: 0, capGb: 500 });
     assert.equal((await call(t.base, 'PUT', '/admin/turn', t.a.token, { id, token })).status, 200); assert.equal(statSync(join(t.dir, 'turn.json')).mode & 0o777, 0o600); assert.ok(readFileSync(join(t.dir, 'turn.json'), 'utf8').includes(token));
     const got = (await call(t.base, 'GET', '/voice/ice', t.b.token)).data.iceServers; assert.deepEqual(got[1], { urls: ['turn:turn.cloudflare.com:3478?transport=udp', 'turns:turn.cloudflare.com:443?transport=tcp'], username: 'u1', credential: 'c1' }); assert.ok(!JSON.stringify(got).includes(token)); assert.ok(asked.at(-1)[1].ttl <= 6 * 3600);
     cf.closeAllConnections(); cf.close(); assert.equal((await call(t.base, 'GET', '/voice/ice', t.b.token)).data.iceServers.length, 1, 'calls still start when Cloudflare does not answer');
-    assert.equal((await call(t.base, 'DELETE', '/admin/turn', t.a.token)).status, 200); assert.deepEqual((await call(t.base, 'GET', '/admin/turn', t.a.token)).data, { set: false });
+    assert.equal((await call(t.base, 'DELETE', '/admin/turn', t.a.token)).status, 200); assert.deepEqual((await call(t.base, 'GET', '/admin/turn', t.a.token)).data, { set: false, usedGb: 0, capGb: 500 });
   } finally { cf.close(); await t.close(); }
 });

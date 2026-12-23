@@ -31,7 +31,7 @@ const SESSION_TTL = 30 * 24 * 3600_000;
 import {passkeys} from './passkeys.ts';
 import { createBridge } from './bridge.ts';
 import { createSignin, type Mail } from './signin.ts';
-import { GRANTABLE, OG_PEOPLE, PHASES, withBadge } from './badges.ts';
+import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   postgresUploads?: boolean;
@@ -39,7 +39,7 @@ export interface AppOptions {
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
   basePath?: string; legacyBasePath?: string; /** Where people reach this, as `https://chat.example.com`. Needed for movedFrom. */ publicUrl?: string; /** The full address it used to have. Pages forward, bots keep working, browsers bring their sign-in along. */ movedFrom?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
-  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; turnBase?: string; voiceGrace?: number; /** Asks everybody's age, protects under-18s and turns messages from strangers into requests. Always on for real servers (main.ts); tests about other things leave it out. */ safety?: boolean; // tests only: lets link previews and push endpoints target loopback
+  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; turnBase?: string; /** Gigabytes a month after which the relay rests. */ turnCapGb?: number; /** How often relay use is counted. */ turnTick?: number; voiceGrace?: number; /** Asks everybody's age, protects under-18s and turns messages from strangers into requests. Always on for real servers (main.ts); tests about other things leave it out. */ safety?: boolean; // tests only: lets link previews and push endpoints target loopback
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
@@ -368,10 +368,19 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return v ? { community_id: v.id, code_hash: null } : null;
   }
   // What an invite shows before joining: enough to recognise the place, nothing about who is in it.
+  const communityBadge = (c: { id: string; badge?: string | null }) => c.badge ?? (c.id === officialId() ? 'verified' : null);
+  /** One to three links to pages that show who somebody is. */
+  const proofLinks = (v: unknown, least = 1) => {
+    const links = (Array.isArray(v) ? v : []).map((x: unknown) => String(x).trim()).filter(Boolean);
+    if (links.length < least || links.length > 3) throw new HttpError(400, least ? 'Add one to three links' : 'Add at most three links');
+    for (const l of links) { let x: URL | null = null; try { x = new URL(l); } catch { /* said below */ } if (!x || x.protocol !== 'https:' || x.username || l.length > 300 || !x.hostname.includes('.')) throw new HttpError(400, 'Links have to start with https://'); }
+    return links;
+  };
+  const tellAdmins = (subject: string, line: string) => { for (const a of all<any>('SELECT username, email FROM users WHERE is_admin = 1 AND email IS NOT NULL AND deleted_at IS NULL')) try { lim(`verifymail:${a.email}`, 10, 3600_000); signin.notice(a.email, subject, [`Hi ${a.username},`, line], '/admin'); } catch { /* enough emails for one hour */ } };
   function inviteCard(code: string) {
     const inv = findInvite(code); if (!inv) return null;
-    const c = one<any>("SELECT name, description, e2ee FROM communities WHERE id = ? AND kind = 'community'", inv.community_id); if (!c) return null;
-    return { name: c.name as string, description: (c.description ?? null) as string | null, encrypted: !!c.e2ee, members: one<{ n: number }>('SELECT COUNT(*) AS n FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0', inv.community_id)!.n };
+    const c = one<any>("SELECT id, name, description, e2ee, badge FROM communities WHERE id = ? AND kind = 'community'", inv.community_id); if (!c) return null;
+    return { badge: communityBadge(c), name: c.name as string, description: (c.description ?? null) as string | null, encrypted: !!c.e2ee, members: one<{ n: number }>('SELECT COUNT(*) AS n FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0', inv.community_id)!.n };
   }
   const discordLayouts = new Map<string, { at: number; layout: Layout }>();
   async function discordLayout(link: string): Promise<{ code: string; layout: Layout }> {
@@ -420,7 +429,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid); run('DELETE FROM identities WHERE user_id = ?', uid); run('DELETE FROM mail_codes WHERE user_id = ?', uid);
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
-    run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
+    run('DELETE FROM community_requests WHERE user_id = ?', uid); run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
@@ -511,6 +520,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   // Cloudflare's relay for calls (optional). Browsers only ever get sign-ins for it that run out after a few hours.
   type TurnKey = { id: string; token: string }; const turnFile = join(dataDir, 'turn.json'); let turn: TurnKey | undefined;
   if (existsSync(turnFile)) try { turn = JSON.parse(readFileSync(turnFile, 'utf8')); } catch { console.error('the call relay settings cannot be read; the relay is off'); }
+  // Counted high on purpose: every minute as if each camera and screen used all it may, to everybody, both ways. Far below the 1,000 GB a month that cost nothing it switches
+  // itself off until the next month, so nobody ever gets a bill; calls are then voice only, through this server.
+  const TURN_CAP = (opts.turnCapGb ?? 500) * 1e9, turnMonth = () => 'turn:' + new Date(now()).toISOString().slice(0, 7), turnUsed = () => Number(one<any>('SELECT v FROM kv WHERE k = ?', turnMonth())?.v ?? 0);
+  function countTurn(seconds: number) {
+    if (!turn) return; let bits = 0;
+    for (const room of voice.values()) if (room.size > 1) for (const e of room.values()) bits += (60_000 + (e.media.camera ? 1_000_000 : 0) + (e.media.screen ? 2_500_000 : 0)) * (room.size - 1) * 2;
+    if (bits) run('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = ?', turnMonth(), String(turnUsed() + bits * seconds / 8), String(turnUsed() + bits * seconds / 8));
+  }
   async function turnServers(k: TurnKey): Promise<{ status: number; servers?: unknown[] }> {
     const r = await fetch(`${opts.turnBase ?? 'https://rtc.live.cloudflare.com'}/v1/turn/keys/${k.id}/credentials/generate-ice-servers`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000), headers: { authorization: `Bearer ${k.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ ttl: 6 * 3600 }) });
     const d = await r.json().catch(() => ({})) as any; if (!r.ok) return { status: r.status };
@@ -1611,6 +1628,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         scheduledMessages: all('SELECT channel_id, content, send_at, status, created_at FROM scheduled_messages WHERE author_id = ?', user.id),
         notes: all('SELECT u.username, n.note FROM user_notes n JOIN users u ON u.id = n.target_id WHERE n.owner_id = ?', user.id),
         connectedApps: all('SELECT a.name, t.scopes, t.created_at, t.expires_at FROM oauth_tokens t JOIN oauth_apps a ON a.id = t.app_id WHERE t.user_id = ?', user.id),
+        communityBadgeRequests: all('SELECT community_id, kind, about, links, status, note, created_at, decided_at FROM community_requests WHERE user_id = ?', user.id),
         verificationRequests: all('SELECT kind, about, links, status, note, created_at, decided_at FROM verify_requests WHERE user_id = ?', user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         reportsFiled: all('SELECT message_id, reason, status, created_at FROM reports WHERE reporter_id = ?', user.id),
@@ -1655,16 +1673,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         lim(`verify:${user.id}`, 5, 86400_000);
         if (verified) throw new HttpError(409, 'You are already verified'); if (last?.status === 'open') throw new HttpError(409, 'Your application is already waiting'); if (needs.length) throw new HttpError(403, needs[0]!);
         const b = await jbody(req), kind = String(b.kind); if (!['creator', 'community', 'project', 'known'].includes(kind)) throw new HttpError(400, 'Choose what describes you best');
-        const about = str(b.about, 20, 600, 'answer (20 to 600 characters)'), links = (Array.isArray(b.links) ? b.links : []).map((x: unknown) => String(x).trim()).filter(Boolean);
-        if (!links.length || links.length > 3) throw new HttpError(400, 'Add one to three links'); for (const l of links) { let x: URL | null = null; try { x = new URL(l); } catch { /* said below */ } if (!x || x.protocol !== 'https:' || x.username || l.length > 300 || !x.hostname.includes('.')) throw new HttpError(400, 'Links have to start with https://'); }
+        const about = str(b.about, 20, 600, 'answer (20 to 600 characters)'), links = proofLinks(b.links);
         run('INSERT INTO verify_requests (id, user_id, kind, about, links, created_at) VALUES (?,?,?,?,?,?)', randomUUID(), user.id, kind, about, JSON.stringify(links), now());
-        for (const a of all<any>('SELECT username, email FROM users WHERE is_admin = 1 AND email IS NOT NULL AND deleted_at IS NULL')) try { lim(`verifymail:${a.email}`, 10, 3600_000); signin.notice(a.email, 'Someone applied for verification on Converune', [`Hi ${a.username},`, 'A new application is waiting for you.'], '/admin'); } catch { /* enough emails for one hour */ }
+        tellAdmins('Someone applied for verification on Converune', 'A new application is waiting for you.');
         return [201, { ok: true }];
       }
     }
     if (method === 'GET' && path === '/voice/ice') { // asked for just before a call: how to find a way to the others
       lim(`ice:${user.id}`, 60, 3600_000);
-      const relay = turn ? await turnServers(turn).catch(() => null) : null;
+      const relay = turn && turnUsed() < TURN_CAP ? await turnServers(turn).catch(() => null) : null;
       return [200, { iceServers: [...iceServers, ...(relay?.servers ?? [])] }];
     }
     if (method === 'GET' && path === '/blocks')
@@ -1733,9 +1750,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
 
     // ---- communities ----
     if (method === 'GET' && path === '/communities') {
-      const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
+      const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.badge, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
       const official = officialId();
-      return [200, { communities: cs.map((c) => ({ ...c, official: c.id === official || undefined, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, hasInfo: !c.e2ee || !!one('SELECT 1 FROM mls_info i JOIN communities k ON k.id=i.community_id WHERE i.community_id=? AND i.epoch=k.mls_epoch', c.id), channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)), roleIds: roleIdsOf(c.id, user.id), roles: all('SELECT id, name, color FROM roles WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
+      return [200, { communities: cs.map((c) => ({ ...c, badge: communityBadge(c), official: c.id === official || undefined, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, hasInfo: !c.e2ee || !!one('SELECT 1 FROM mls_info i JOIN communities k ON k.id=i.community_id WHERE i.community_id=? AND i.epoch=k.mls_epoch', c.id), channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)), roleIds: roleIdsOf(c.id, user.id), roles: all('SELECT id, name, color FROM roles WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
     }
     if (method === 'GET' && path === '/community-templates') {
       return [200, { templates: COMMUNITY_TEMPLATES }];
@@ -1819,14 +1836,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [201, { id: cid, name, channels: channelsOf(cid, user.id) }];
     }
     if (method === 'GET' && path === '/discover') {
-      const rows = all<any>(`SELECT c.id, c.name, c.description,
+      const rows = all<any>(`SELECT c.id, c.name, c.description, c.badge,
           (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) AS members,
           (SELECT COUNT(DISTINCT msg.author_id) FROM messages msg JOIN channels ch ON ch.id = msg.channel_id WHERE ch.community_id = c.id AND msg.created_at > ? AND msg.deleted = 0) AS active
         FROM communities c WHERE c.kind = 'community' AND c.public = 1
         AND (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) >= 3
         AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.community_id = c.id AND b.user_id = ?)
-        ORDER BY active DESC, members DESC, c.name LIMIT 50`, now() - 7 * 86400_000, user.id);
-      return [200, { ranking: 'Listed if public with at least 3 members. Ordered by distinct people who posted in the last 7 days, then member count, then name. No payment or promotion influences order.', communities: rows.map((c) => ({ ...c, joined: !!role(c.id, user.id) })) }];
+        ORDER BY c.badge IS 'partner' DESC, active DESC, members DESC, c.name LIMIT 50`, now() - 7 * 86400_000, user.id);
+      return [200, { ranking: 'Listed if public with at least 3 members. Partners come first, then the communities where the most different people wrote in the last 7 days, then the larger ones. Nobody can pay for a place.', communities: rows.map((c) => ({ ...c, badge: communityBadge(c), joined: !!role(c.id, user.id) })) }];
     }
     if (method === 'POST' && m(`/communities/${ID}/join`)) {
       lim(`join:${user.id}`, 20, 60_000);
@@ -1844,7 +1861,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'PATCH' && m(`/communities/${ID}`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
       const b = await jbody(req);
-      if (b.name !== undefined) run('UPDATE communities SET name = ? WHERE id = ?', str(b.name, 1, 64, 'name'), r![1]);
+      if (b.name !== undefined) { const name = str(b.name, 1, 64, 'name'), had = one<any>('SELECT name, badge FROM communities WHERE id = ?', r![1])!;
+        if (had.badge && name !== had.name) throw new HttpError(409, 'The name was checked when this community got its badge. Give up the badge first, then rename it and apply again');
+        if (name !== had.name) decent(name); run('UPDATE communities SET name = ? WHERE id = ?', name, r![1]); }
       if (b.description !== undefined) run('UPDATE communities SET description = ? WHERE id = ?', b.description === null || b.description === '' ? null : str(b.description, 1, 300, 'description'), r![1]);
       if (b.public && isE2eeCommunity(r![1])) throw new HttpError(400, 'encrypted communities cannot be public: nobody outside can be let in without a member adding them');
       if (b.public !== undefined) { requireRole(r![1], user.id, 'owner'); run('UPDATE communities SET public = ? WHERE id = ?', b.public ? 1 : 0, r![1]); audit(r![1], user.id, 'community.public', undefined, String(!!b.public)); }
@@ -1870,6 +1889,26 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       broadcast(cid, { type: 'member.leave', communityId: cid, userId: user.id });
       return [200, { ok: true }];
     }
+    if (m(`/communities/${ID}/badge`)) { // the owner asks for a badge for the whole community, or gives it up
+      const cid = r![1]; assertCommunity(cid); requireRole(cid, user.id, 'owner');
+      const u = fullUser(), c = one<any>('SELECT id, name, badge, rules, description, created_at FROM communities WHERE id = ?', cid)!, last = one<any>('SELECT kind, status, note, created_at, decided_at FROM community_requests WHERE community_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', cid);
+      const people = one<any>('SELECT COUNT(*) AS n FROM members m JOIN users x ON x.id = m.user_id WHERE m.community_id = ? AND x.is_bot = 0 AND x.suspended = 0 AND x.deleted_at IS NULL', cid)!.n, active = one<any>('SELECT COUNT(DISTINCT s.author_id) AS n FROM messages s JOIN channels h ON h.id = s.channel_id JOIN users x ON x.id = s.author_id WHERE h.community_id = ? AND x.is_bot = 0 AND s.created_at > ?', cid, now() - 7 * 86400_000)!.n;
+      const both = [u.email || one('SELECT 1 FROM identities WHERE user_id = ?', user.id) ? null : 'Add an email, Google or Discord to your account', last?.status === 'declined' && last.decided_at > now() - VERIFY_AGAIN ? `You can apply again on ${new Date(last.decided_at + VERIFY_AGAIN).toISOString().slice(0, 10)}` : null];
+      const needs = { verified: [...both, c.created_at > now() - VERIFY_AGE ? 'The community must be at least 3 days old' : null].filter(Boolean) as string[],
+        partner: [...both, c.created_at > now() - PARTNER.days * 86400_000 ? `The community must be at least ${PARTNER.days} days old` : null, people < PARTNER.members ? `At least ${PARTNER.members} members (now ${people})` : null, active < PARTNER.active ? `At least ${PARTNER.active} different people who wrote this week (now ${active})` : null, c.rules ? null : 'Community rules, set under Manage', c.description ? null : 'A description'].filter(Boolean) as string[] };
+      if (method === 'GET') return [200, { badge: communityBadge(c), needs, request: last ? { kind: last.kind, status: last.status, note: last.note, at: last.created_at } : null }];
+      if (method === 'DELETE') {
+        if (run("DELETE FROM community_requests WHERE community_id = ? AND status = 'open'", cid).changes) return [200, { ok: true }];
+        if (c.badge) { run('UPDATE communities SET badge = NULL WHERE id = ?', cid); audit(cid, user.id, 'community.badge.give-up', undefined, c.badge); broadcast(cid, { type: 'layout', communityId: cid }); } return [200, { ok: true }];
+      }
+      if (method === 'POST') {
+        lim(`runebadge:${user.id}`, 5, 86400_000); const b = await jbody(req), kind = b.kind as 'verified' | 'partner'; if (!(COMMUNITY_BADGES as readonly string[]).includes(kind)) throw new HttpError(400, 'Choose verified or partner');
+        if (communityBadge(c) === kind) throw new HttpError(409, 'This community already has that badge'); if (last?.status === 'open') throw new HttpError(409, 'Your application is already waiting'); if (needs[kind].length) throw new HttpError(403, needs[kind][0]!);
+        const about = str(b.about, 20, 600, 'answer (20 to 600 characters)'), links = proofLinks(b.links, kind === 'verified' ? 1 : 0);
+        run('INSERT INTO community_requests (id, community_id, user_id, kind, about, links, created_at) VALUES (?,?,?,?,?,?,?)', randomUUID(), cid, user.id, kind, about, JSON.stringify(links), now());
+        tellAdmins(kind === 'partner' ? 'A community wants to be a partner on Converune' : 'A community applied for verification on Converune', 'A new application is waiting for you.'); return [201, { ok: true }];
+      }
+    }
     if (method === 'POST' && m(`/communities/${ID}/transfer`)) {
       const cid = r![1];
       assertCommunity(cid); requireRole(cid, user.id, 'owner');
@@ -1877,6 +1916,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const tu = one<any>('SELECT u.id, u.is_bot FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND m.user_id = ?', cid, target);
       if (!tu || tu.is_bot || target === user.id) throw new HttpError(400, 'invalid target');
       tx(() => {
+        run('UPDATE communities SET badge = NULL WHERE id = ?', cid); run("DELETE FROM community_requests WHERE community_id = ? AND status = 'open'", cid); // it was given to the person who ran it
         run("UPDATE members SET role = 'admin' WHERE community_id = ? AND user_id = ?", cid, user.id);
         run("UPDATE members SET role = 'owner' WHERE community_id = ? AND user_id = ?", cid, target);
         run('UPDATE communities SET owner_id = ? WHERE id = ?', target, cid);
@@ -2851,6 +2891,24 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (v.email) signin.notice(v.email, ok ? 'You are verified on Converune' : 'About your verification on Converune', [`Hi ${v.username},`, ok ? 'Your application was approved. The blue badge is next to your name now.' : 'Your application was not approved this time. You can apply again in two weeks.', ...(note ? ['What the team wrote: ' + note] : [])], '/app', 'Open Converune');
         return [200, { ok: true }];
       }
+      if (method === 'GET' && path === '/admin/community-badges') return [200, {
+        requests: all<any>("SELECT q.id, q.kind, q.about, q.links, q.created_at, c.name, c.description, c.e2ee, c.created_at AS since, u.username, u.badges, u.minor_until, (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) AS members, (SELECT COUNT(*) FROM reports p WHERE p.community_id = c.id) AS reports FROM community_requests q JOIN communities c ON c.id = q.community_id JOIN users u ON u.id = q.user_id WHERE q.status = 'open' ORDER BY q.created_at")
+          .map((x) => ({ id: x.id, kind: x.kind, about: x.about, links: JSON.parse(x.links), at: x.created_at, name: x.name, description: x.description, encrypted: !!x.e2ee, since: x.since, owner: x.username, ownerVerified: badgeList(x.badges).includes('verified'), teen: (x.minor_until ?? 0) > now(), members: x.members, reports: x.reports })),
+        badged: all('SELECT c.id, c.name, c.badge, u.username AS owner, (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) AS members FROM communities c JOIN members o ON o.community_id = c.id AND o.role = \'owner\' JOIN users u ON u.id = o.user_id WHERE c.badge IS NOT NULL ORDER BY c.name') }];
+      const giveBadge = (cid: string, badge: string | null) => { run('UPDATE communities SET badge = ? WHERE id = ?', badge, cid); broadcast(cid, { type: 'layout', communityId: cid }); };
+      if (method === 'POST' && m(`/admin/community-badges/requests/${ID}`)) {
+        const q = one<any>("SELECT q.*, c.name, u.username, u.email FROM community_requests q JOIN communities c ON c.id = q.community_id JOIN users u ON u.id = q.user_id WHERE q.id = ? AND q.status = 'open'", r![1]); if (!q) throw new HttpError(404, 'not found');
+        const b = await jbody(req), ok = b.approve === true, note = typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 300) : null, what = q.kind === 'partner' ? 'a partner' : 'verified';
+        run('UPDATE community_requests SET status = ?, note = ?, decided_at = ?, decided_by = ? WHERE id = ?', ok ? 'approved' : 'declined', note, now(), user.id, q.id); if (ok) giveBadge(q.community_id, q.kind);
+        audit(null, user.id, ok ? 'community.badge.approve' : 'community.badge.decline', q.community_id, q.kind); notifyUser(q.user_id, { type: 'community.badge', communityId: q.community_id, name: q.name, kind: q.kind, approved: ok });
+        if (q.email) signin.notice(q.email, ok ? 'Your community has a badge on Converune' : 'About your application on Converune', [`Hi ${q.username},`, ok ? `${q.name} is ${what} now. The badge is next to its name.` : `${q.name} did not become ${what} this time. You can apply again in two weeks.`, ...(note ? ['What the team wrote: ' + note] : [])], '/app', 'Open Converune');
+        return [200, { ok: true }];
+      }
+      if (method === 'POST' && path === '/admin/community-badges') { // by any invite to it, so nobody has to browse other people's communities
+        const b = await jbody(req), badge = b.badge === null ? null : String(b.badge); if (badge !== null && !(COMMUNITY_BADGES as readonly string[]).includes(badge)) throw new HttpError(400, 'Choose verified or partner');
+        const cid = b.communityId ? String(b.communityId) : findInvite(String(b.invite ?? '').trim().replace(/[?#]?$/, '').split(/[/=]/).pop()!)?.community_id, c = cid ? one<any>("SELECT id, name FROM communities WHERE id = ? AND kind = 'community'", cid) : null; if (!c) throw new HttpError(404, 'No community behind that invite');
+        giveBadge(c.id, badge); if (badge) run("UPDATE community_requests SET status = 'approved', decided_at = ?, decided_by = ? WHERE community_id = ? AND status = 'open'", now(), user.id, c.id); audit(null, user.id, badge ? 'community.badge.give' : 'community.badge.take', c.id, badge ?? undefined); return [200, { name: c.name, badge }];
+      }
       if (method === 'POST' && m('/admin/users/([A-Za-z0-9_]{3,32})/badges')) {
         const b = await jbody(req), t = one<any>('SELECT id, badges FROM users WHERE username = ? AND is_bot = 0 AND deleted_at IS NULL', r![1]); if (!t) throw new HttpError(404, 'not found');
         if (!(GRANTABLE as readonly string[]).includes(b.badge)) throw new HttpError(400, 'that badge cannot be given by hand');
@@ -2858,7 +2916,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         return [200, { badges: badgeList(one<any>('SELECT badges FROM users WHERE id = ?', t.id).badges) }];
       }
       if (path === '/admin/turn') { // write-only as well
-        if (method === 'GET') return [200, { set: !!turn }];
+        if (method === 'GET') return [200, { set: !!turn, usedGb: Math.round(turnUsed() / 1e8) / 10, capGb: TURN_CAP / 1e9 }];
         lim(`turnkey:${user.id}`, 10, 600_000);
         if (method === 'DELETE') { rmSync(turnFile, { force: true }); turn = undefined; audit(null, user.id, 'turn-key.remove'); return [200, { set: false }]; }
         if (method === 'PUT') {
@@ -3160,6 +3218,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const backupTimer = opts.backupDir ? setInterval(backup, 6 * 3600_000) : null;
   // throwaway demo accounts (website live demo) never outlive 30 minutes, even if the visitor closes the tab
   const reminderTimer = setInterval(() => { try { tellReminders(); } catch (e) { console.error('reminders failed', e); } }, 10_000);
+  const turnTimer = setInterval(() => { try { countTurn((opts.turnTick ?? 60_000) / 1000); } catch (e) { console.error('counting relay use failed', e); } }, opts.turnTick ?? 60_000);
   const expiryTimer = setInterval(() => { try { expireMessages(); } catch (e) { console.error('expiry sweep failed', e); } }, 60_000);
   const sweepDemo = () => {
     run('DELETE FROM device_requests WHERE expires<=?',now());
@@ -3195,7 +3254,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     server, port,
     archiveQuietThreads, deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
     close: () => new Promise<void>((done) => {
-      closing = true; for (const c of sockets) hangUp(c); media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
+      closing = true; for (const c of sockets) hangUp(c); media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(turnTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       wss.close(() => server.close(async () => { await blobs?.close(); db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),

@@ -1,0 +1,25 @@
+// A community gets its badge: the owner applies in the app, an admin approves on the admin page, and it shows everywhere the name does.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { DatabaseSync } from 'node:sqlite';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { chromium, devices } from 'playwright';
+import { createApp } from '../src/server.ts';
+import { call, reg } from '../test/helpers.ts';
+const dir = mkdtempSync(join(tmpdir(), 'cv-cbe-')), dbPath = join(dir, 'c.db'), app = await createApp({ rateLimit: false, dbPath, dataDir: dir }), base = `http://localhost:${app.port}`, SHOTS = process.env.SHOTS, browser = await chromium.launch();
+const sql = (q: string) => { const d = new DatabaseSync(dbPath); d.exec('PRAGMA busy_timeout=5000'); d.exec(q); d.close(); }, shot = async (p: any, n: string) => { if (SHOTS) { await p.waitForTimeout(400); await p.screenshot({ path: `${SHOTS}/cb-${n}.png` }); } };
+const open = async (token: string | null, path: string, o: any = {}) => { const p = await (await browser.newContext({ colorScheme: 'dark', viewport: { width: 1200, height: 780 }, ...o })).newPage(); p.setDefaultTimeout(12000); p.on('pageerror', (e) => { throw e; }); p.on('dialog', (d) => d.accept()); if (token) await p.addInitScript((t: string) => localStorage.setItem('cc_token', t), token); await p.goto(base + path); return p; };
+try {
+  const boss = await reg(base, 'boss'), owner = await reg(base, 'owner_o'), c = (await call(base, 'POST', '/communities', owner.token, { name: 'Trainspotters of the very long northern line', encrypted: false })).data, code = (await call(base, 'POST', `/communities/${c.id}/invites`, owner.token, {})).data.code;
+  sql("UPDATE users SET is_admin = 1 WHERE username = 'boss'; UPDATE users SET email = 'o@example.com' WHERE username = 'owner_o'; UPDATE communities SET created_at = created_at - 864000000"); for (const n of ['ann_a', 'ben_b', 'cat_c']) await call(base, 'POST', `/invites/${code}/join`, (await reg(base, n)).token); await call(base, 'PATCH', '/communities/' + c.id, owner.token, { public: true, description: 'Old engines, new friends' });
+  const O = await open(owner.token, '/app'); await O.waitForSelector('#conn.on'); await O.click('#manage'); await O.click('dialog[open] button:has-text("Verified and partner badges")'); await O.waitForSelector('dialog[open] h2:has-text("Community badges")'); assert.ok(await O.locator('dialog[open] li:has-text("At least 10 members")').count()); await shot(O, 'choose');
+  await O.click('dialog[open] button:has-text("Get verified")'); await O.fill('dialog[open] [name=links]', 'https://example.com/trains'); await O.fill('dialog[open] [name=body]', 'The home of my channel about old trains.'); await shot(O, 'apply'); await O.click('#dlgOk'); await O.waitForSelector('#toast.show:has-text("Sent")');
+  const A = await open(boss.token, '/admin'); await A.waitForSelector('#runes li:has-text("Trainspotters")'); await A.locator('#h-runes').scrollIntoViewIfNeeded(); await shot(A, 'admin'); await A.click('#runes button:has-text("Approve")'); await A.waitForSelector('#badged li:has-text("Trainspotters")');
+  await O.waitForSelector('#toast.show:has-text("is verified now")'); await O.waitForSelector('#cname .badge2 .pin'); const seen = await O.evaluate(() => { const b = document.querySelector('#cname .badge2')!.getBoundingClientRect(), n = document.querySelector('#cname')!.getBoundingClientRect(); return b.right <= n.right + 1 && b.width > 10; }); assert.ok(seen, 'in sight beside a long name'); await shot(O, 'named');
+  const G = await open(null, '/i/' + code, devices['iPhone 14']); await G.waitForSelector('#joinName .badge2 .pin'); assert.equal((await G.textContent('#joinName'))!.trim(), 'Trainspotters of the very long northern line'); await shot(G, 'invite');
+  await A.fill('#runeform [name=invite]', `${base}/i/${code}`); await A.selectOption('#runeform [name=badge]', 'partner'); await A.click('#runeform button'); await A.waitForSelector('#badged li:has-text("Partner")'); const B = await open(boss.token, '/app'); await B.waitForSelector('#conn.on'); await B.click('button[aria-label="Discover communities"]'); await B.waitForSelector('dialog[open] .item .badge2[aria-label="Converune partner"]'); await shot(B, 'discover');
+  const W = await open(null, '/badges'); await W.waitForSelector('#runebadges li:nth-child(2) .pin'); await W.locator('#runebadges').scrollIntoViewIfNeeded(); await shot(W, 'site'); assert.equal(await W.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+  await O.keyboard.press('Escape'); await O.click('#manage'); await O.click('dialog[open] button:has-text("Verified and partner badges")'); await O.click('dialog[open] button:has-text("Give up the badge")'); await O.click('#dlgOk'); await O.waitForFunction(() => !document.querySelector('#cname .badge2'));
+  console.log('community badges: apply, approve, shown on the name, invites and Discover, given up OK');
+} finally { await browser.close(); await app.close(); rmSync(dir, { recursive: true, force: true }); }

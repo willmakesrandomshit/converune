@@ -112,7 +112,7 @@ const COLUMNS: [string, string, string][] = [
   ['communities', 'kind', "TEXT NOT NULL DEFAULT 'community'"],
   ['communities', 'description', 'TEXT'],
   ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],
-  ['communities', 'vanity', 'TEXT'],
+  ['communities', 'vanity', 'TEXT'], ['communities', 'badge', 'TEXT'], // verified or partner, given by an admin
   ['roles', 'self_assign', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'questions', "TEXT NOT NULL DEFAULT '[]'"], ['communities', 'verification', 'INTEGER NOT NULL DEFAULT 0'],
   ['messages', 'via', 'TEXT'], ['channels', 'expire_hours', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'quiet', 'INTEGER NOT NULL DEFAULT 0'], ['devices', 'last_seen', 'INTEGER NOT NULL DEFAULT 0'],
@@ -171,6 +171,7 @@ CREATE TABLE IF NOT EXISTS events (id TEXT PRIMARY KEY, community_id TEXT NOT NU
 CREATE TABLE IF NOT EXISTS event_rsvps (event_id TEXT NOT NULL REFERENCES events(id) ON DELETE CASCADE, user_id TEXT NOT NULL, PRIMARY KEY (event_id, user_id));
 CREATE TABLE IF NOT EXISTS sounds (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL COLLATE NOCASE, mime TEXT NOT NULL, data BLOB NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, UNIQUE(community_id, name));
 CREATE TABLE IF NOT EXISTS commands (bot_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, name TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', PRIMARY KEY (bot_id, name));
+CREATE TABLE IF NOT EXISTS community_requests (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL CHECK (kind IN ('verified','partner')), about TEXT NOT NULL, links TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','approved','declined')), note TEXT, created_at INTEGER NOT NULL, decided_at INTEGER, decided_by TEXT);
 CREATE TABLE IF NOT EXISTS verify_requests (id TEXT PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, kind TEXT NOT NULL, about TEXT NOT NULL, links TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','approved','declined')), note TEXT, created_at INTEGER NOT NULL, decided_at INTEGER, decided_by TEXT);
 CREATE TABLE IF NOT EXISTS push_subs (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, endpoint TEXT NOT NULL UNIQUE, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);

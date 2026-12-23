@@ -916,3 +916,7 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
   #msgs li .more,#msgs li:hover .more{right:16px;top:-14px;width:35px;height:38px;padding:0;border:1px solid var(--line);border-left:0;border-radius:0 10px 10px 0;box-shadow:none;background:var(--raise);opacity:0}
   #msgs li:is(:hover,:focus-within) .more{opacity:1}#msgs li .more:hover{color:var(--ink);background:var(--field)}
 }
+
+/* a community's badge stays in sight when its name is too long */
+#cname:has(.cnm){display:flex;align-items:center}#cname .cnm{min-width:0;overflow:hidden;text-overflow:ellipsis}#cname .ic{flex:none}
+.badgelist small ul{margin:4px 0 0;padding-left:18px}.badgelist small li{display:list-item}.badgelist li .btn{margin-top:8px;justify-self:start}

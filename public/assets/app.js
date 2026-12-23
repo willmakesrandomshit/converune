@@ -7,7 +7,7 @@ import { prepareFile } from './photo.js';
 import { runeSvg } from './rune.js';
 import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
-import { BADGES, besideName, known, pin } from './badges.js';
+import { BADGES, besideName, known, pin, COMMUNITY_BADGES, communityPin } from './badges.js';
 import { carry, forgetOld } from './carry.js';
 await carry(); // before anything reads what this browser has saved
 let localIndex;
@@ -61,6 +61,8 @@ const ICONS = {
 function icon(name) { const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'ic'); svg.setAttribute('aria-hidden', 'true'); path.setAttribute('d', ICONS[name]); svg.append(path); return svg; }
 function setIcon(btn, name, label) { btn.replaceChildren(icon(name)); if (label) { btn.title = label; btn.setAttribute('aria-label', label); } }
 
+/** The badge of a whole community, to stand after its name. */
+const commBadge = (c) => (COMMUNITY_BADGES[c?.badge] ? [el('span', { className: 'badge2', title: COMMUNITY_BADGES[c.badge][0] + ': ' + COMMUNITY_BADGES[c.badge][1], role: 'img', 'aria-label': COMMUNITY_BADGES[c.badge][0] }, communityPin(c.badge))] : []);
 function badgeEls(list) { return besideName(list).map((b) => el('span', { className: 'badge2', title: BADGES[b][0], role: 'img', 'aria-label': BADGES[b][0] }, pin(b))); }
 // ---------- state ----------
 const S = {
@@ -317,7 +319,7 @@ async function showInvite() {
   const code = hashInvite(); if (!code || S.token) return;
   let card; try { card = await api('GET', '/invites/' + code); } catch (e) { $('#authErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message; return; }
   const quick = card.registration !== 'closed';
-  $('#joinName').textContent = card.name;
+  $('#joinName').replaceChildren(card.name, ...commBadge(card));
   $('#joinAbout').textContent = [card.description, `${card.members} ${card.members === 1 ? 'member' : 'members'}`, card.encrypted ? 'End-to-end encrypted' : ''].filter(Boolean).join(' · ');
   $('#joinForm').hidden = !quick; $('#authForm').hidden = $('#authTag').hidden = quick;
   if (!quick) $('#authTag').textContent = 'Sign in to join ' + card.name + '.';
@@ -996,7 +998,7 @@ function drawNav() {
     }
     for (const c of group) {
     const { u, m } = commCounts(c);
-    const cb = el('button', { title: c.name, 'aria-label': initials(c.name) + ' · ' + c.name + (u ? `, ${u} unread` : ''), textContent: initials(c.name), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, m ? el('span', { className: 'badge', textContent: num(m) }) : null); cb.classList.toggle('hasUnread', !!u); cb.style.setProperty('--vc', voiceOf(c.name)); const image = artwork(c,'icon'); if (image) cb.prepend(image);
+    const cb = el('button', { title: c.name + (COMMUNITY_BADGES[c.badge] ? ' · ' + COMMUNITY_BADGES[c.badge][0] : ''), 'aria-label': initials(c.name) + ' · ' + c.name + (u ? `, ${u} unread` : ''), textContent: initials(c.name), 'aria-current': S.mode === 'community' && S.cur?.id === c.id, onclick: () => { S.mode = 'community'; pick(c.id); } }, m ? el('span', { className: 'badge', textContent: num(m) }) : null); cb.classList.toggle('hasUnread', !!u); cb.style.setProperty('--vc', voiceOf(c.name)); const image = artwork(c,'icon'); if (image) cb.prepend(image);
     cb.draggable = !APPLE_TOUCH; // there, dragging would swallow the long press that opens the menu
     cb.ondragstart = e => e.dataTransfer.setData('application/x-converune',c.id);
     cb.ondragover = e => { if (e.dataTransfer.types.includes('application/x-converune')) e.preventDefault(); };
@@ -1081,7 +1083,7 @@ function drawSidebar() {
     if (S.requests.length) ul.append(el('li',{},btn('Message requests ('+S.requests.filter(d => d.requestState === 'pending').length+')',messageRequests)));
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, el('span', { className: 'cn dm' }, avatar(dmName(d)), dmName(d)), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
-    $('#cname').replaceChildren(...(S.cur.e2ee ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock'))] : []), S.cur.name); $('#cname').title = S.cur.name + (S.cur.e2ee ? ' · end-to-end encrypted' : '');
+    $('#cname').replaceChildren(...(S.cur.e2ee ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock'))] : []), el('span', { className: 'cnm', textContent: S.cur.name }), ...commBadge(S.cur)); $('#cname').title = S.cur.name + (COMMUNITY_BADGES[S.cur.badge] ? ' · ' + COMMUNITY_BADGES[S.cur.badge][0] : '') + (S.cur.e2ee ? ' · end-to-end encrypted' : '');
     const cats = S.cur.categories ?? [], admin = hasPerm('manage_channels'), known = new Set(cats.map((k) => k.id));
     const groups = [{ cat: null, chans: S.cur.channels.filter((c) => !c.categoryId || !known.has(c.categoryId)) }, ...cats.map((k) => ({ cat: k, chans: S.cur.channels.filter((c) => c.categoryId === k.id) }))];
     for (const g of groups) {
@@ -2529,7 +2531,7 @@ async function discover() {
   try {
     const d = await api('GET', '/discover');
     const box = el('div', {}, el('p', { className: 'fine', textContent: d.ranking }), d.communities.length ? null : el('p', { textContent: 'No public communities yet. Owners can opt in from Manage.' }),
-      ...d.communities.map((c) => item(el('span', {}, el('b', { textContent: c.name }), ` · ${c.members} members · ${c.active} active this week`, c.description ? el('div', { className: 'fine', textContent: c.description }) : null),
+      ...d.communities.map((c) => item(el('span', {}, el('b', { textContent: c.name }), ...commBadge(c), ` · ${c.members} members · ${c.active} active this week`, c.description ? el('div', { className: 'fine', textContent: c.description }) : null),
         c.joined ? el('span', { textContent: 'Joined' }) : btn('Join', async () => { try { await api('POST', `/communities/${c.id}/join`); closeDlg(); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }, ''))));
     await ask('Discover communities', [], { content: box });
   } catch (e) { toast(e.message); }
@@ -2611,6 +2613,20 @@ async function getVerified(kept = {}) {
   const f = await ask('Get verified', [{ name: 'kind', label: 'What describes you best?', type: 'select', options: VERIFY_KINDS, value: kept.kind }, { name: 'links', label: 'Your own page (one to three links, with a space between)', placeholder: 'https://', max: 920, value: kept.links }, { name: 'body', label: 'Why should this account be verified?', max: 600, value: kept.body }], { ok: 'Apply', content: el('div', {}, el('p', {}, el('b', { textContent: 'Prove it is yours: ' }), `put your Converune name, ${S.me.username}, on one of those pages, for example in the description. You can remove it afterwards.`), el('p', { className: 'fine', textContent: 'Never send a photo of an ID, your address, your school or a password. Nobody at Converune will ask for them.' }), intro) });
   if (!f) return; if (!f.kind) { toast('Choose what describes you best'); return getVerified(f); }
   try { await api('POST', '/me/verification', { kind: f.kind, about: f.body, links: f.links.split(/\s+/).filter(Boolean) }); toast('Sent. Somebody will read it in the next few days.'); } catch (e) { toast(e.message); return getVerified(f); }
+}
+/** The owner asks for a badge for the whole community, sees how that is going, or gives it up. */
+async function communityBadge(c, kept = {}) {
+  let v; try { v = await api('GET', `/communities/${c.id}/badge`); } catch (e) { return toast(e.message); }
+  if (v.request?.status === 'open') { if (await ask('Your application is waiting', [], { needsOk: true, ok: 'Withdraw it', cancel: 'Close', content: el('p', { textContent: `${c.name} applied on ${dayOf(v.request.at)} to ${v.request.kind === 'partner' ? 'become a partner' : 'be verified'}. Somebody reads every application, so it can take a few days.` }) })) { try { await api('DELETE', `/communities/${c.id}/badge`); toast('Withdrawn'); } catch (e) { toast(e.message); } } return; }
+  const row = (id) => { const has = v.badge === id, needs = v.needs[id]; return el('li', { className: 'got' }, communityPin(id), el('span', {}, el('b', { textContent: COMMUNITY_BADGES[id][0] }), el('span', { textContent: COMMUNITY_BADGES[id][1] }),
+    has ? el('small', { textContent: `${c.name} has this badge.` }) : needs.length ? el('small', {}, 'Before you can apply:', el('ul', {}, ...needs.map((t) => el('li', { textContent: t })))) : el('span', {}, btn(id === 'partner' ? 'Become a partner' : 'Get verified', () => { closeDlg(); apply(id); }, 'btn')))); };
+  const apply = async (kind) => {
+    const f = await ask(kind === 'partner' ? 'Become a partner' : 'Verify ' + c.name, [{ name: 'links', label: kind === 'partner' ? 'Links about you or the community (optional, up to three)' : 'Your own page (one to three links, with a space between)', placeholder: 'https://', max: 920, required: kind !== 'partner', value: kept.links }, { name: 'body', label: kind === 'partner' ? 'What is your community about, and how do you keep it friendly?' : 'Who or what is this the home of?', max: 600, value: kept.body }], { ok: 'Apply', content: el('div', {}, kind === 'partner' ? null : el('p', {}, el('b', { textContent: 'Prove it is yours: ' }), `put an invite to ${c.name} on one of those pages. You can remove it afterwards.`), el('p', { className: 'fine', textContent: 'Never send a photo of an ID, your address, your school or a password. Nobody at Converune will ask for them, or for money.' })) });
+    if (!f) return; try { await api('POST', `/communities/${c.id}/badge`, { kind, about: f.body, links: (f.links ?? '').split(/\s+/).filter(Boolean) }); toast('Sent. Somebody will read it in the next few days.'); } catch (e) { toast(e.message); kept = f; return apply(kind); }
+  };
+  if (kept.kind) return apply(kept.kind);
+  await ask('Community badges', [], { content: el('div', {}, v.request?.status === 'declined' && v.request.note ? el('p', { className: 'fine', textContent: 'Last time: ' + v.request.note }) : null, el('ul', { className: 'badgelist' }, row('verified'), row('partner')),
+    el('p', { className: 'fine', textContent: 'A community has one badge at a time. While it has one its name cannot change, and the badge goes when somebody else takes over.' }), v.badge && !c.official ? btn('Give up the badge', async () => { closeDlg(); if (await ask('Give up the badge?', [], { needsOk: true, ok: 'Give it up', content: el('p', { textContent: `${c.name} would have to apply again to get it back.` }) })) { try { await api('DELETE', `/communities/${c.id}/badge`); toast('The badge is gone'); await refresh(); } catch (e) { toast(e.message); } } }, 'danger') : null) });
 }
 /** Says so once when a badge has arrived since last time on this device. */
 function newBadges() {
@@ -2902,6 +2918,7 @@ $('#manage').onclick = async () => {
         el('div',{className:'row'},...['icon','banner'].flatMap(kind => [btn('Upload '+kind,() => changeArt(c,kind)),c.art?.[kind] ? btn('Remove '+kind,() => changeArt(c,kind,true)) : null])));
       box.append(section('Community'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit community', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
         btn('Export structure (JSON)', async () => { const r = await api('GET', `/communities/${c.id}/export`, undefined, true); download('converune-community.json', await r.text()); }),
+        owner ? btn('Verified and partner badges', () => { closeDlg(); communityBadge(c); }) : null,
         owner && !c.e2ee ? btn(c.public ? 'Make private' : 'List in Discover', async () => { await api('PATCH', `/communities/${c.id}`, { public: !c.public }).catch((e) => toast(e.message)); await refresh(); closeDlg(); }) : null));
     }
     box.append(section('Leave'), el('div', { className: 'row' }, !owner ? btn('Leave community', async () => { await api('POST', `/communities/${c.id}/leave`).catch((e) => toast(e.message)); closeDlg(); S.cur = null; S.chan = null; refresh(); }, 'danger') : null,
@@ -3192,6 +3209,7 @@ function connect() {
       case 'voice.signal': handleSignal(e.from, e.data); break;
       case 'error': toast(e.error); if (S.voice && !S.voice.joined) leaveVoice(true); break;
       case 'pong': break;
+      case 'community.badge': toast(e.approved ? `${e.name} is ${e.kind === 'partner' ? 'a Converune partner' : 'verified'} now!` : `The application for ${e.name} was not approved this time. Look under Manage.`, 9000); await refresh(); break;
       case 'verification': case 'badges': try { S.me = (await api('GET', '/me')).user; newBadges(); if (e.type === 'verification' && !e.approved) toast('Your verification application was not approved this time. Look under Badges in Settings.', 9000); for (const [id, m] of S.msgs) if (m.authorId === S.me.id) S.msgs.set(id, { ...m, badges: S.me.badges }); render(); await refresh(); } catch { /* next time */ } break;
     }
   };
