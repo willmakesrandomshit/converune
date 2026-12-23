@@ -65,7 +65,7 @@ export function createBridge(d: { one: any; all: any; run: any; tx: any; str: an
       if (method === 'GET' && path === '/bridge/events') {
         const read = () => ({
           links: d.all('SELECT b.discord_channel AS discord, b.channel_id AS channel, c.name AS community, ch.name AS name FROM bridges b JOIN channels ch ON ch.id = b.channel_id JOIN communities c ON c.id = b.community_id'),
-          rows: d.all(`SELECT m.id, m.rev, m.content, m.deleted, m.poll, m.created_at, b.discord_channel, u.username, u.display_name, u.pw_unset, mem.nickname, r.content AS reply_text, ru.username AS reply_name, r.via AS reply_via FROM messages m JOIN bridges b ON b.channel_id = m.channel_id JOIN users u ON u.id = m.author_id
+          rows: d.all(`SELECT m.id, m.rev, m.content, m.deleted, m.poll, m.created_at, b.discord_channel, u.username, u.display_name, (u.pw_unset AND u.email IS NULL AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id)) AS guest, mem.nickname, r.content AS reply_text, ru.username AS reply_name, r.via AS reply_via FROM messages m JOIN bridges b ON b.channel_id = m.channel_id JOIN users u ON u.id = m.author_id
             LEFT JOIN members mem ON mem.community_id = b.community_id AND mem.user_id = m.author_id LEFT JOIN messages r ON r.id = m.reply_to LEFT JOIN users ru ON ru.id = r.author_id
             WHERE m.rev > ? AND m.author_id != b.bot_user_id AND m.created_at >= b.created_at ORDER BY m.rev LIMIT 50`, after) });
         const top = d.one("SELECT v FROM meta WHERE k = 'rev'")!.v, asked = url.searchParams.get('after'), after = asked === null ? top : Number(asked) || 0, known = url.searchParams.get('links');
@@ -77,7 +77,7 @@ export function createBridge(d: { one: any; all: any; run: any; tx: any; str: an
         return [200, { cursor: out.rows.at(-1)?.rev ?? Math.max(after, asked === null ? top : after), mark: mark(out), links: out.links, messages: out.rows.map((m: any) => ({
           id: m.id, discord: m.discord_channel, name: m.nickname || m.display_name || m.username, deleted: !!m.deleted, content: m.content,
           // Guests have no account to lose, so their links stay on this side.
-          held: !!m.pw_unset && /https?:\/\/|www\.|discord\.gg/i.test(m.content), reply: m.reply_text != null ? { name: m.reply_via ? JSON.parse(m.reply_via).name : m.reply_name, text: String(m.reply_text).slice(0, 80) } : null,
+          held: !!m.guest && /https?:\/\/|www\.|discord\.gg/i.test(m.content), reply: m.reply_text != null ? { name: m.reply_via ? JSON.parse(m.reply_via).name : m.reply_name, text: String(m.reply_text).slice(0, 80) } : null,
           files: m.deleted ? [] : d.all('SELECT id, name, mime, size FROM attachments WHERE message_id = ?', m.id) })) }] as const;
       }
       throw new HttpError(404, 'not found');

@@ -6,7 +6,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 ## Accounts and identity
 | Feature | Status | Notes |
 |---|---|---|
-| Register / log in / log out | Yes | Username + password (scrypt). No email required. |
+| Register / log in / log out | Yes | Username + password (scrypt), or just a name. Optional: email links, Google, Discord, passkeys. |
 | Guests | Yes | A name is enough. No password until they set one, two communities at a time besides the official one. The account is lost if they sign out without a password. |
 | Sign in on another device by code | Yes | A QR code or link, one use, two minutes. |
 | Two-factor authentication (TOTP) + recovery code | Yes | Recovery code rotation and single-use recovery. |
@@ -19,7 +19,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Avatar / banner images | Yes | PNG/JPEG/GIF/WebP, 512 KB avatar, 1 MB banner. Stored on the server (not E2EE), visible only to people who share a community or friendship with you. Profile card shows banner, bio and badges. |
 | Per-server nickname | Yes | Shown in member lists and message headers. |
 | Pronouns, connections, linked accounts | Partial | Pronouns supported. No external account connections. |
-| Phone / email verification | No | Deliberately absent (no email/phone collected). |
+| Phone / email verification | Partial | Email is optional and confirmed by a link; used for sign-in and password resets. No phone numbers. |
 | Account switching | Yes | Up to five accounts stay signed in on one device (their session tokens are kept in the browser's local storage, as the single session token already was). Switch from Settings or the sign-in screen; signing out removes only the current account. Encryption keys are stored per account. |
 
 ## Servers (communities)

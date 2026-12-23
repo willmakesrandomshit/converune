@@ -12,6 +12,11 @@ Base: `<origin><basePath>/api` (hosted alpha: `https://wilbot.link/converune/api
 | `GET /invites/:code` | no sign-in: community name, description, member count and whether it is encrypted |
 | `POST /login` `{username,password,totp?}` | `403 {totp:true}` if a 2FA code is needed |
 | `POST /recover` `{username,recoveryCode,newPassword}` | issues a new recovery code |
+| `POST /email/start` `{email,kind:"signin"\|"reset"}` | always `202`, whether or not the address has an account |
+| `POST /email/look`, `POST /email/use` `{token,newPassword?,totp?}` | what a mailed link is for, then using it (once, within 30 minutes) |
+| `POST /auth/{google,discord}/start` `{challenge,link?}` | `challenge` is the base64url SHA-256 of a secret the browser keeps; returns the `url` to visit |
+| `POST /auth/finish` `{ticket,secret,username?,keepEmail?,totp?}` | returns a token, `{linked}`, or `{fresh:true}` when a username must be chosen |
+| `PUT/DELETE /me/email`, `DELETE /me/linked/{google,discord}` | need the password when the account has one |
 | `POST /logout`, `GET /me`, `PUT /me/status` | |
 | `GET /sessions`, `DELETE /sessions/:id` | revoking closes that device's socket |
 | `POST /me/totp/setup`, `/enable`, `/disable`; `POST /me/password` | |

@@ -43,3 +43,4 @@ Forwarded cameras use two VP8 layers. If the media worker dies, participants dis
 
 ## Encrypted off-site backups
 `src/offsite.ts` runs as its own scheduled process, never inside the server. It snapshots the database, adds the uploads, encrypts the set with the password from the admin page (AES-256-GCM, scrypt), checks that the file opens, and attaches it to a release in a **private** repository with `gh`. It refuses a repository that is not private, keeps the newest 14, and reports to the admin page. Env: `DATA_DIR`, `BACKUP_REPO=owner/name`, `GH_PATH`. Restore with `node src/ops.ts unpack <file> <folder>`, then `restore`. The password sits in `$DATA_DIR/backup.pass` (owner-only) and is not part of any backup. PostgreSQL uploads are not covered.
+- Email, Google and Discord sign-in: set up in the admin page under *Ways to sign in*. Return addresses are `<origin><base>/api/auth/google/callback` and `.../discord/callback`. Any SMTP service with TLS works.

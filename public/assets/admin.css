@@ -20,3 +20,4 @@ table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:8px;bord
 #ask{text-transform:none;letter-spacing:0;color:var(--fg);font-size:18px}#consent ul{gap:4px}
 form#gifform{display:flex;gap:8px;align-items:end;flex-wrap:wrap}form#gifform[hidden]{display:none}form#gifform label{flex:1;min-width:200px}form#gifform input{width:100%;font-size:16px}
 form#bkform{display:grid;gap:10px;max-width:420px}form#bkform input:not([type=checkbox]){width:100%;font-size:16px}label.check{display:flex;gap:8px;align-items:center;color:var(--fg)}form#bkform button{justify-self:start}
+form.ways{display:grid;gap:10px;max-width:420px;margin:8px 0 22px}form.ways input{width:100%;font-size:16px}section code{display:block;overflow-wrap:anywhere;padding:8px 10px;border-radius:8px;background:#0002;user-select:all}

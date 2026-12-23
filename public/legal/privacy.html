@@ -1,11 +1,13 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Privacy Policy · Converune</title><link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/site.css"></head><body><div class="wrap">
 <nav class="top"><a class="brand" href="%BASE%/"><span class="mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>Converune</a><a href="%BASE%/legal/terms">Terms</a><a href="%BASE%/legal/privacy">Privacy</a><a href="%BASE%/legal/guidelines">Guidelines</a><a class="btn" href="%BASE%/app">Open Converune</a></nav>
 <article class="legal">
-<h1>Privacy Policy</h1><p class="updated">Public alpha. Last updated 18 December 2026.</p>
+<h1>Privacy Policy</h1><p class="updated">Public alpha. Last updated 23 December 2026.</p>
 <p>Short version: no ads, no tracking, no data sales, no analytics. We store what is needed to run a chat service, and you can export or delete it.</p>
 <h2>What is stored</h2>
 <ul>
 <li><b>Account:</b> username, a salted scrypt hash of your password (never the password), a hash of your recovery code, optional two-factor secret, registered passkey IDs, public keys, counters and registration times, optional status text, creation time. If you joined from an invite with only a name, there is no password or recovery code until you set one.</li>
+<li><b>Email (optional):</b> if you add an address, it is stored to sign you in, reset your password and tell you about changes to how your account is opened. Other people never see it. Messages go out through the mail provider this server&rsquo;s operator uses. Sign-in links are stored only as a hash and run out after 30 minutes.</li>
+<li><b>Google and Discord sign-in (optional):</b> if you use one, that company learns that you signed in to Converune, and we store your account ID there and the email address (Google) or username (Discord) it shows, so you can recognise it in Settings. We keep no access to your Google or Discord account. You can disconnect it at any time.</li>
 <li><b>Official community:</b> new accounts start in this server's official community. It is not end-to-end encrypted, its members can see you in the member list, and you can leave it.</li>
 <li><b>Discord connection:</b> a channel's managers can connect it to a Discord channel. What is written in it is then also sent to Discord, and what is written there is stored here with the writer's Discord display name.</li>
 <li><b>Disappearing messages:</b> when a channel or chat uses them, expired messages and files are deleted from the server and from open apps. Backups keep them until those are replaced, and people may have kept copies.</li>

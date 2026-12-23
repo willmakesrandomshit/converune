@@ -28,6 +28,7 @@ const SESSION_TTL = 30 * 24 * 3600_000;
 
 import {passkeys} from './passkeys.ts';
 import { createBridge } from './bridge.ts';
+import { createSignin, type Mail } from './signin.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   postgresUploads?: boolean;
@@ -35,7 +36,7 @@ export interface AppOptions {
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
   basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
-  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; // tests only: lets link previews and push endpoints target loopback
+  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; // tests only: lets link previews and push endpoints target loopback
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
@@ -267,7 +268,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, expireHours: cs?.expireHours ?? 0, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
-  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
+  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, ...signin.mine(u), username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
 
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
@@ -300,12 +301,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run("INSERT OR IGNORE INTO members (community_id, user_id, role, joined_at) VALUES (?,?,'member',?)", cid, uid, now());
     broadcast(cid, { type: 'member.join', communityId: cid, user: one('SELECT id, username FROM users WHERE id = ?', uid) });
   }
-  // Guests (no password yet) can be in two communities at a time, not counting the official one.
+  // Guests (no password, email, Google or Discord yet) can be in two communities at a time, not counting the official one.
   const GUEST_COMMUNITIES = 2;
   function checkGuest(uid: string) {
-    if (!one('SELECT 1 FROM users WHERE id = ? AND pw_unset = 1', uid)) return;
+    if (!one('SELECT 1 FROM users u WHERE id = ? AND pw_unset = 1 AND email IS NULL AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id)', uid)) return;
     const n = one<{ n: number }>("SELECT COUNT(*) AS n FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.kind = 'community' AND c.id != ?", uid, officialId() ?? '')!.n;
-    if (n >= GUEST_COMMUNITIES) throw new HttpError(403, `Guests can be in ${GUEST_COMMUNITIES} communities at a time. Set a password to join more, or leave one first`, { guest: true });
+    if (n >= GUEST_COMMUNITIES) throw new HttpError(403, `Guests can be in ${GUEST_COMMUNITIES} communities at a time. Keep your account to join more, or leave one first`, { guest: true });
   }
   /** True, or an error the app understands: `legacy` asks it to send the password itself one last time, after which only the derived half is stored. */
   async function checkPassword(u: any, given: unknown): Promise<boolean> {
@@ -371,10 +372,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?', uid, uid);
     run('DELETE FROM channel_reads WHERE user_id = ?', uid);
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
-    run('DELETE FROM passkeys WHERE user_id=?',uid);
+    run('DELETE FROM passkeys WHERE user_id=?',uid); run('DELETE FROM identities WHERE user_id = ?', uid); run('DELETE FROM mail_codes WHERE user_id = ?', uid);
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid);
-    run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
+    run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
   }
   function ownedWithOthers(uid: string) {
@@ -642,6 +643,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const oauth = createOauth({ one, all, run, lim, str, jbody, audit,
     profile: (id) => { const u = one<any>('SELECT * FROM users WHERE id = ?', id)!; return { id: u.id, username: u.username, displayName: u.display_name ?? null, badges: badgeList(u.badges) }; },
     communities: (id) => all("SELECT c.id, c.name, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.name", id) });
+  const freeName = (v: unknown) => {
+    const username = validName(v);
+    if (RESERVED.has(username.toLowerCase()) || /^(deleted_|wh_|demo_)/i.test(username)) throw new HttpError(400, 'that username is reserved');
+    if (one('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'username taken');
+    return username;
+  };
+  const signin = createSignin({ one, all, run, tx, lim, str, jbody, audit, authUser, checkPassword, newSession, freeName, joinOfficial, file: join(dataDir, 'signin.json'), base, send: opts.sendMail, fetchBase: opts.signinBase,
+    signOutEverywhere: (id) => { run('DELETE FROM sessions WHERE user_id = ?', id); dropUserSockets(id); },
+    canRegister: (ip) => { if (registration === 'closed') throw new HttpError(403, 'registration is closed'); lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 200, 3600_000); } });
   async function api(req: IncomingMessage, url: URL, ip: string): Promise<readonly [number, unknown] | Raw> {
     const method = req.method!; const path = url.pathname;
     let r = null as RegExpMatchArray | null;
@@ -649,7 +659,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const auth = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined;
     lim(`api:${ip}`, 600, 60_000);
 
-    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, passkeys:!!keys, sfu:!!media, gifs: !!gifKey, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
+    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, passkeys:!!keys, signin: signin.config(), sfu:!!media, gifs: !!gifKey, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
 
     if (method === 'POST' && path === '/register') {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
@@ -759,6 +769,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
 
     if (path.startsWith('/bridge/')) return bridge.bot(req, method, path, url, auth, ip);
+    { const out = await signin.open(req, method, path, url, auth, ip); if (out) return out; }
     { const out = await oauth.open(req, method, path, auth, ip); if (out) return out; }
     const user = authUser(auth);
     if (!user) throw new HttpError(401, 'authentication required');
@@ -766,6 +777,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
 
     // ---- account ----
+    if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
     if (keys && method === 'GET' && path === '/me/passkeys') return [200,{keys:keys.list(user.id)}];
     if (method === 'POST' && (path === '/me/recovery-code' || (keys && ['/me/passkeys/options','/me/passkeys/register','/me/passkeys/remove'].includes(path)))) {
       lim('manage-keys:'+user.id,12,600000);
@@ -2677,6 +2689,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         users: one<any>('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL AND is_bot = 0')!.n,
         communities: one<any>("SELECT COUNT(*) AS n FROM communities WHERE kind = 'community'")!.n,
         messages: one<any>('SELECT COUNT(*) AS n FROM messages')!.n, online: online.size, sockets: sockets.size }];
+      if (path.startsWith('/admin/signin')) { const out = await signin.admin(req, method, path, user); if (out) return out; }
       if (path === '/admin/gif-key') { // write-only: the key can be replaced or removed here, never read back
         if (method === 'GET') return [200, { set: !!gifKey, fixed: !!opts.gifKey }];
         if (opts.gifKey) throw new HttpError(409, 'the key is set in the server settings, so change it there');

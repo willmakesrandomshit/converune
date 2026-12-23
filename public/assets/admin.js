@@ -54,6 +54,19 @@ $('#bkform').addEventListener('submit', async (e) => {
   try { await api('PUT', '/admin/backup-password', { password: f.a.value }); e.target.reset(); $('#bkmsg').textContent = 'Saved. The first backup with it starts within a minute; reload this page to check.'; await loadBackup(); } catch (x) { $('#bkmsg').textContent = x.message; }
   button.disabled = false;
 });
+async function loadWays() {
+  const w = await api('GET', '/admin/signin'), off = (part, on) => { $(`[data-off=${part}]`).hidden = !on; };
+  $('#mailstate').textContent = w.mail ? `On. Sends from ${w.mail.from} through ${w.mail.host}.` : 'Off. Nobody can reset a password by email yet.'; off('mail', !!w.mail);
+  for (const p of ['google', 'discord']) { $(`#${p}state`).textContent = w[p] ? 'On.' : 'Off.'; $(`#${p}cb`).textContent = `${location.origin}${BASE}/api/auth/${p}/callback`; off(p, w[p]); }
+}
+for (const part of ['mail', 'google', 'discord']) {
+  $(`#${part}form`).addEventListener('submit', async (e) => {
+    e.preventDefault(); const f = e.target, button = f.querySelector('button'); button.disabled = true; $('#waysmsg').textContent = 'Checking…';
+    try { await api('PUT', '/admin/signin/' + part, { ...Object.fromEntries(new FormData(f)), origin: location.origin }); f.reset(); $('#waysmsg').textContent = part === 'mail' ? 'Saved. The test message is on its way.' : 'Saved. It is on the sign-in screen now.'; await loadWays(); } catch (x) { $('#waysmsg').textContent = x.message; }
+    button.disabled = false;
+  });
+  $(`[data-off=${part}]`).addEventListener('click', async () => { if (!confirm('Turn this off? People who only use it to sign in will not get in until it is back.')) return; try { await api('DELETE', '/admin/signin/' + part); $('#waysmsg').textContent = 'Turned off.'; await loadWays(); } catch (x) { $('#waysmsg').textContent = x.message; } });
+}
 async function loadGif() {
   const g = await api('GET', '/admin/gif-key');
   $('#gifstate').textContent = g.set ? 'GIFs are on.' + (g.fixed ? ' The key is set in the server settings.' : '') : 'GIFs are off. Paste a GIPHY key to turn them on.';
@@ -68,5 +81,5 @@ $('#gifoff').addEventListener('click', async () => { try { await api('DELETE', '
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); loadUsers(new FormData(e.target).get('q') || ''); });
 (async () => {
   try { await loadStats(); } catch { $('#denied').hidden = false; return; }
-  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup()]);
+  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup(), loadWays()]);
 })();

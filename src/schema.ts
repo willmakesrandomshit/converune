@@ -131,7 +131,7 @@ const COLUMNS: [string, string, string][] = [
   ['channels', 'category_id', 'TEXT'], ['channels', 'position', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'rules', 'TEXT'], ['communities', 'rules_required_at', 'INTEGER'], ['communities', 'welcome', 'TEXT'], ['communities', 'automod', 'TEXT'], ['members', 'rules_accepted_at', 'INTEGER'],
   ['messages', 'components', 'TEXT'], ['emojis', 'sticker', 'INTEGER NOT NULL DEFAULT 0'], ['channels', 'parent_channel_id', 'TEXT'], ['channels', 'parent_message_id', 'TEXT'],
-  ['users', 'pw_unset', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'screen_dms', 'INTEGER NOT NULL DEFAULT 0'], ['members', 'request_state', 'TEXT'],
+  ['users', 'pw_unset', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'email', 'TEXT'], ['users', 'screen_dms', 'INTEGER NOT NULL DEFAULT 0'], ['members', 'request_state', 'TEXT'],
   ['users', 'display_name', 'TEXT'], ['users', 'pronouns', 'TEXT'], ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
@@ -187,6 +187,8 @@ END;
 CREATE TABLE IF NOT EXISTS bridges (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, channel_id TEXT NOT NULL UNIQUE REFERENCES channels(id) ON DELETE CASCADE, discord_channel TEXT NOT NULL UNIQUE, guild_name TEXT NOT NULL, discord_name TEXT NOT NULL, bot_user_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS reminders (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, at INTEGER NOT NULL, told INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS reminders_due ON reminders(told, at);
+CREATE TABLE IF NOT EXISTS identities (provider TEXT NOT NULL, subject TEXT NOT NULL, user_id TEXT NOT NULL, name TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (provider, subject), UNIQUE (user_id, provider));
+CREATE TABLE IF NOT EXISTS mail_codes (hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, email TEXT NOT NULL, kind TEXT NOT NULL, expires INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS vaults (user_id TEXT PRIMARY KEY, id TEXT NOT NULL, wraps TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vault_items (user_id TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, data BLOB NOT NULL, PRIMARY KEY (user_id, message_id)) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS vault_items_message ON vault_items(message_id);
@@ -207,6 +209,7 @@ export function initDb(db: DatabaseSync) {
   }
   db.exec('CREATE TABLE IF NOT EXISTS channel_follows (source_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, target_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (source_id, target_id))');
   db.exec('CREATE TABLE IF NOT EXISTS saved_templates (code TEXT PRIMARY KEY, community_id TEXT NOT NULL UNIQUE REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL, data TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)');
+  db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS communities_vanity ON communities(vanity) WHERE vanity IS NOT NULL');
   db.exec(`CREATE TABLE IF NOT EXISTS attachment_cleanup(id TEXT PRIMARY KEY);
     CREATE TRIGGER IF NOT EXISTS queue_postgres_delete AFTER DELETE ON attachments WHEN OLD.backend='postgres'

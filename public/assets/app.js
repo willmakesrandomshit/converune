@@ -223,10 +223,15 @@ function switchAccount(a) { localStorage.setItem('cc_token', a.token); location.
 function addAccount() { localStorage.removeItem('cc_token'); location.reload(); } // keeps this account's session for switching back
 function signedOut() { try { sessionStorage.removeItem(DRAFT_KEY()); } catch {} drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); forgetAccount(S.token); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
 async function showRecovery(code) {
-  await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'Store this code securely to reset your password without email. There is no email recovery. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
+  await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'Keep this somewhere safe. It lets you choose a new password if you forget yours, and it opens your saved messages. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
 }
 const supportsKeys = !!globalThis.PublicKeyCredential?.parseCreationOptionsFromJSON && !!globalThis.PublicKeyCredential?.parseRequestOptionsFromJSON;
-if (supportsKeys && !S.token) api('GET','/config').then(c => { $('#keyLogin').hidden = !c.passkeys; }).catch(() => {});
+const optional = (c) => c?.signin ?? { email: false, providers: [] };
+if (!S.token) api('GET','/config').then(c => {
+  S.config = c; $('#keyLogin').hidden = !supportsKeys || !c.passkeys; const w = optional(c);
+  for (const b of document.querySelectorAll('#ways .way')) { b.hidden = !w.providers.includes(b.dataset.way); b.onclick = () => useProvider(b.dataset.way); }
+  $('#mailLogin').hidden = !w.email; $('#ways').hidden = !w.email && !w.providers.length; if (w.email) $('#nameLabel').textContent = 'Username or email';
+}).catch(() => {});
 $('#keyLogin').onclick = async () => {
   try {
     const options = await api('POST','/passkeys/options',{});
@@ -278,9 +283,10 @@ $('#authForm').addEventListener('submit', async (ev) => {
   try {
     const password = f.get('password'); if (mode === 'register' && password.length < 10) throw new Error('Use at least 10 characters for your password');
     $('#authErr').textContent = '';
+    if (mode === 'login' && f.get('username').includes('@') && optional(S.config).email) return void await mailMe('signin', f.get('username')); // the password check needs the username, so an address gets a link
     const { d, key } = await sendPassword('POST', '/' + mode, { username: f.get('username'), password, totp: f.get('totp') || undefined }, 'password', f.get('username'));
     S.vaultKeys = { password: key, recovery: d.recoveryCode }; S.token = d.token; localStorage.setItem('cc_token', d.token);
-    if (d.recoveryCode) await showRecovery(d.recoveryCode);
+    if (d.recoveryCode) { await showRecovery(d.recoveryCode); await offerEmail(f.get('username'), password); }
     boot();
   } catch (e) {
     if (e.data?.totp) { $('#totpRow').hidden = false; $('#totpRow input').focus(); }
@@ -336,19 +342,116 @@ async function takeDevice() {
 }
 async function keepAccount() {
   if ($('#dlg').open) closeDlg();
-  const v = await ask('Keep your account', [{ name: 'newPassword', label: 'Choose a password (10+ characters)', type: 'password' }], { ok: 'Save', content: el('p', {}, 'You sign in as ', el('b', { textContent: S.me.username }), '. Without a password you lose this account if you sign out, clear your browser or change phone.') });
+  const v = await ask('Keep your account', [{ name: 'newPassword', label: 'Choose a password (10+ characters)', type: 'password' }], { ok: 'Save', content: el('p', {}, 'You sign in as ', el('b', { textContent: S.me.username }), '. Without a password or another way in, you lose this account if you sign out, clear your browser or change phone.', S.me.guest ? otherWays() : null) });
   if (!v || tooShort(v.newPassword)) return;
-  try { const { d, key } = await sendPassword('POST', '/me/password', v, 'newPassword'); S.me.passwordSet = true; $('#keepbar').hidden = true; await S.vault?.relock({ password: key, recovery: d.recoveryCode }).catch(() => {}); await showRecovery(d.recoveryCode); toast('Your account is safe to keep'); } catch (e) { toast(e.message); }
+  try { const { d, key } = await sendPassword('POST', '/me/password', v, 'newPassword'); S.me.passwordSet = true; S.me.guest = false; $('#keepbar').hidden = true; await S.vault?.relock({ password: key, recovery: d.recoveryCode }).catch(() => {}); await showRecovery(d.recoveryCode); toast('Your account is safe to keep'); } catch (e) { toast(e.message); }
 }
-const drawKeep = () => { $('#keepbar').hidden = S.me?.passwordSet !== false || Date.now() < Number(localStorage.getItem('cc_keep_later') || 0); };
+const drawKeep = () => { $('#keepbar span').textContent = S.me?.guest === false ? 'Set a password to read your encrypted messages on other devices too.' : "Set a password so you don't lose this account."; $('#keepnow').textContent = S.me?.guest === false ? 'Set a password' : 'Keep my account'; $('#keepbar').hidden = S.me?.passwordSet !== false || Date.now() < Number(localStorage.getItem('cc_keep_later') || 0); };
 $('#keepnow').onclick = keepAccount;
 $('#keeplater').onclick = () => { localStorage.setItem('cc_keep_later', Date.now() + 86400_000); drawKeep(); };
 const needsPassword = () => { if (S.me.passwordSet !== false) return false; keepAccount(); toast('Set a password first'); return true; };
-$('#forgot').onclick = async () => {
+$('#forgot').onclick = () => optional(S.config).email ? mailMe('reset') : useRecoveryCode();
+async function useRecoveryCode() {
+  if ($('#dlg').open) closeDlg();
   const v = await ask('Recover your account', [{ name: 'username', label: 'Username', max: 32 }, { name: 'recoveryCode', label: 'Recovery code', max: 40 }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password', max: 200 }], { ok: 'Reset password' });
   if (!v || tooShort(v.newPassword)) return;
   try { const { d, key } = await sendPassword('POST', '/recover', v, 'newPassword', v.username); S.vaultKeys = { password: key, recovery: v.recoveryCode, newRecovery: d.recoveryCode }; S.token = d.token; localStorage.setItem('cc_token', d.token); await showRecovery(d.recoveryCode); boot(); } catch (e) { $('#authErr').textContent = e.message; }
+}
+
+// ---------- optional ways in: email, Google, Discord ----------
+const WAY = { google: 'Google', discord: 'Discord' };
+const say = (text) => { if (S.token) toast(text); else $('#authErr').textContent = text; };
+const secret43 = () => btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(32)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+const proofFields = () => S.me.passwordSet === false ? [] : [{ name: 'password', label: 'Your Converune password', type: 'password' }, ...(S.me.totpEnabled ? [{ name: 'totp', label: 'Two-factor code', max: 6 }] : [])];
+const withProof = (method, path, body) => body.password ? sendPassword(method, path, body).then((x) => x.d) : api(method, path, body);
+async function mailMe(kind, typed = '') {
+  const reset = kind === 'reset', v = await ask(reset ? 'Choose a new password' : 'Sign in with a link', [{ name: 'email', label: 'Your email address', type: 'email', max: 254, value: typed }], { ok: 'Email me',
+    content: el('div', {}, el('p', { className: 'fine', textContent: 'Works if you added this address to your account.' }), reset ? btn('Use a recovery code instead', useRecoveryCode) : null) });
+  if (!v) return;
+  try { await api('POST', '/email/start', { kind, email: v.email }); await ask('Check your email', [], { content: el('p', { textContent: `If ${v.email} belongs to an account, a link is on its way. It works once, for 30 minutes. Look in your spam folder too.` }) }); } catch (e) { say(e.message); }
+}
+$('#mailLogin').onclick = () => mailMe('signin');
+async function offerEmail(username, password) {
+  if (!optional(S.config).email) return;
+  const v = await ask('Add an email?', [{ name: 'email', label: 'Email address', type: 'email', max: 254 }], { ok: 'Add', cancel: 'Skip', content: el('p', { className: 'fine', textContent: 'Optional. It is only used to sign you in and to choose a new password if you forget yours. Other people never see it.' }) });
+  if (v) try { await sendPassword('PUT', '/me/email', { email: v.email, password }, 'password', username); toast('Check your email to confirm it'); } catch (e) { toast(e.message); }
+}
+async function changeEmail() {
+  if ($('#dlg').open) closeDlg();
+  const v = await ask(S.me.email ? 'Change your email' : 'Add an email', [{ name: 'email', label: 'Email address', type: 'email', max: 254 }, ...proofFields()], { ok: 'Send a link', content: el('p', { className: 'fine', textContent: 'Used to sign you in and to choose a new password if you forget yours. Other people never see it.' }) });
+  if (!v) return;
+  try { const d = await withProof('PUT', '/me/email', v); if (!d.already) S.me.emailPending = v.email.trim().toLowerCase(); toast(d.already ? 'That is already your email' : 'Check your email and open the link to confirm it'); } catch (e) { toast(e.message); }
+}
+/** Google or Discord: to sign in, or with `link` to connect it to the account that is signed in. */
+async function useProvider(p, link = false) {
+  let proof = {};
+  if (link) { if ($('#dlg').open) closeDlg(); const f = proofFields(); if (f.length) { proof = await ask('Connect ' + WAY[p], f, { ok: 'Continue' }); if (!proof) return; } }
+  try {
+    const secret = secret43(), hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(secret)));
+    const challenge = btoa(String.fromCharCode(...hash)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=/g, '');
+    const { url } = await withProof('POST', `/auth/${p}/start`, { challenge, link, ...proof });
+    localStorage.setItem('cc_way', JSON.stringify({ secret, then: hashInvite() ? location.hash : '', at: Date.now() })); location.assign(url);
+  } catch (e) { say(e.message); }
+}
+const otherWays = () => { const w = optional(S.config); return w.email || w.providers.length ? el('div', {}, el('p', { className: 'fine', textContent: 'Or keep it another way:' }), el('div', { className: 'row' }, ...w.providers.map((p) => btn('Connect ' + WAY[p], () => useProvider(p, true))), w.email ? btn('Add an email', changeEmail) : null)) : null; };
+async function dropWay(title, path, warn) {
+  closeDlg(); const v = await ask(title, proofFields(), { ok: 'Remove', needsOk: true, content: el('p', { textContent: warn }) }); if (!v) return;
+  try { await withProof('DELETE', path, v); Object.assign(S.me, (await api('GET', '/me')).user); drawKeep(); toast('Removed'); } catch (e) { toast(e.message); }
+}
+const waysSection = (user) => {
+  const w = optional(S.config), linked = new Map((user.linked ?? []).map((x) => [x.provider, x.name])), rows = [];
+  if (w.email || user.email) rows.push(item(el('span', { textContent: 'Email: ' + (user.email ?? (user.emailPending ? user.emailPending + ' (open the link we sent to confirm)' : 'not added')) }), w.email ? btn(user.email ? 'Change' : 'Add', changeEmail) : null, user.email ? btn('Remove', () => dropWay('Remove your email?', '/me/email', 'You can no longer use it to sign in or to choose a new password.')) : null));
+  for (const p of Object.keys(WAY)) if (linked.has(p)) rows.push(item(el('span', { textContent: `${WAY[p]}: ${linked.get(p)}` }), btn('Disconnect', () => dropWay(`Disconnect ${WAY[p]}?`, '/me/linked/' + p, `You can no longer sign in with ${WAY[p]}.`)))); else if (w.providers.includes(p)) rows.push(item(el('span', { textContent: WAY[p] + ': not connected' }), btn('Connect', () => useProvider(p, true))));
+  return rows.length ? [section('Ways to sign in'), ...rows] : [];
 };
+const comeIn = (d, keys = null) => { const again = !!S.token; S.vaultKeys = keys; S.token = d.token; localStorage.setItem('cc_token', d.token); if (again) location.reload(); else return boot(); };
+/** Asks again with a two-factor code when the account has one. */
+async function withCode(send) {
+  try { return await send(); } catch (e) { if (!e.data?.totp) throw e; }
+  const v = await ask('Two-factor code', [{ name: 'totp', label: '6-digit code from your authenticator app', max: 6 }], { ok: 'Continue' }); return v ? send(v.totp) : null;
+}
+/** Back from Google or Discord, or opened from an email. */
+async function takeArrival() {
+  const [, what, rest] = location.hash.match(/^#\/(auth|mail)\/([\w.-]+)$/) ?? []; if (!what) return false;
+  history.replaceState(null, '', location.pathname);
+  try { await (what === 'auth' ? fromProvider(rest) : fromMail(rest)); } catch (e) { say(e.message); }
+  return true;
+}
+async function fromProvider(rest) {
+  let mine = null; try { mine = JSON.parse(localStorage.getItem('cc_way')); } catch { /* nothing started here */ } localStorage.removeItem('cc_way');
+  if (!rest.startsWith('t.')) return say(rest === 'cancelled' ? 'Sign-in was cancelled' : rest === 'expired' ? 'That took too long. Try again' : 'That did not work. Try again');
+  if (!mine?.secret) return say('This was started in another browser. Try again here');
+  const base = { ticket: rest.slice(2), secret: mine.secret }, back = () => { if (mine.then) history.replaceState(null, '', location.pathname + mine.then); };
+  let d = await withCode((totp) => api('POST', '/auth/finish', { ...base, totp })); if (!d) return;
+  if (d.linked) { Object.assign(S.me, (await api('GET', '/me')).user); drawKeep(); return toast(WAY[d.linked] + ' is connected'); }
+  if (d.fresh) {
+    let name = d.suggest, wrong = '';
+    for (let made = false; !made;) {
+      const keep = el('input', { type: 'checkbox', name: 'keepEmail' });
+      const v = await ask('Pick a username', [{ name: 'username', label: 'Username', max: 32, value: name }], { ok: 'Create account', content: el('div', {}, wrong ? el('p', { role: 'alert', textContent: wrong }) : null, el('p', { className: 'fine', textContent: `Letters, numbers and _. ${WAY[d.provider]} is not told, and nobody here sees your ${WAY[d.provider]} name.` }), d.email ? el('label', { className: 'check' }, keep, ` Also use ${d.email} to get back in`) : null, el('p', { className: 'fine' }, 'By creating an account you agree to the ', el('a', { href: BASE + '/legal/terms', target: '_blank', textContent: 'Terms' }), ' and ', el('a', { href: BASE + '/legal/privacy', target: '_blank', textContent: 'Privacy Policy' }), '.')) });
+      if (!v) return; name = v.username.trim();
+      try { d = await api('POST', '/auth/finish', { ...base, username: name, keepEmail: v.keepEmail === 'on' }); made = true; } catch (e) { if (!/username/.test(e.message)) throw e; wrong = e.message; }
+    }
+  }
+  back(); await comeIn(d);
+}
+async function fromMail(token) {
+  const c = await api('POST', '/email/look', { token });
+  if (c.kind === 'verify') {
+    if (!await ask('Confirm your email', [], { needsOk: true, ok: 'Confirm', content: el('p', {}, 'Add ', el('b', { textContent: c.email }), ' to the account ', el('b', { textContent: c.username }), '? Only do this if that account is yours.') })) return;
+    await api('POST', '/email/use', { token }); if (S.me) { Object.assign(S.me, (await api('GET', '/me')).user); drawKeep(); } return S.token ? toast('Email confirmed') : void await ask('Email confirmed', [], { content: el('p', { textContent: 'You can use it to sign in or to choose a new password.' }) });
+  }
+  if (c.kind === 'signin') {
+    if (!await ask(`Sign in as ${c.username}?`, [], { needsOk: true, ok: 'Sign in', content: el('p', { textContent: 'This signs you in on this device.' }) })) return;
+    const d = await withCode((totp) => api('POST', '/email/use', { token, totp })); return d && comeIn(d);
+  }
+  const v = await ask('Choose a new password', [{ name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }, ...(c.totp ? [{ name: 'totp', label: 'Two-factor code', max: 6 }] : [])], { ok: 'Save and sign in', content: el('p', {}, 'For ', el('b', { textContent: c.username }), '. Every other device is signed out.') });
+  if (!v) return say('Your password was not changed'); if (tooShort(v.newPassword)) return say('Use at least 10 characters, then open the link again');
+  const { d, key } = await sendPassword('POST', '/email/use', { token, ...v }, 'newPassword', c.username);
+  if (S.me?.id === d.user.id && S.vault?.raw) { S.token = d.token; await S.vault.relock({ password: key, recovery: d.recoveryCode }).catch(() => {}); }
+  if (d.recoveryCode) await showRecovery(d.recoveryCode);
+  await comeIn(d, { password: key, newRecovery: d.recoveryCode });
+}
 
 // ---------- end-to-end encrypted DMs (MLS; see docs/adr/0003-e2ee.md) ----------
 function idbStore(name) {
@@ -442,20 +545,34 @@ async function openVault() {
   let ok = !!v.key || await v.resume();
   if (!ok && keys?.password) {
     ok = await v.open(keys);
-    // The password is right but the saved messages were locked with one nobody has any more: begin again rather than never saving.
-    if (!ok) { const { vault } = await api('GET', '/me/vault'); await v._create({ password: keys.password }, vault?.id); ok = true; }
+    // The password is right, but the saved messages are still locked with an older one (it was reset). Never thrown away without asking.
+    S.oldVault = ok ? null : { password: keys.password, recovery: keys.newRecovery };
   }
   if (!ok && S.me.passwordSet === false) ok = await v.open({});
   if (ok && keys) await v.relock({ password: keys.password, recovery: keys.newRecovery }).catch(() => {});
   drawUnlock();
   if (ok) v.store.history().then((rows) => v.fill(rows)).catch(() => {});
 }
-const drawUnlock = () => { $('#unlockbar').hidden = !S.vault || !!S.vault.key || S.me?.passwordSet === false || Date.now() < Number(localStorage.getItem('cc_unlock_later') || 0); };
+const drawUnlock = () => { $('#unlockbar span').textContent = S.oldVault ? 'Your saved messages are still locked with your old password.' : 'See your messages on every device.'; $('#unlocknow').textContent = S.oldVault ? 'Unlock' : 'Turn on'; $('#unlockbar').hidden = !S.vault || !!S.vault.key || S.me?.passwordSet === false || Date.now() < Number(localStorage.getItem('cc_unlock_later') || 0); };
 $('#unlocklater').onclick = () => { localStorage.setItem('cc_unlock_later', Date.now() + 3 * 86400_000); drawUnlock(); };
+async function unlockOld() {
+  const now = S.oldVault, again = async () => {
+    closeDlg(); if (!await ask('Start again?', [], { needsOk: true, ok: 'Delete and start again', content: el('p', { textContent: 'This deletes the locked copy of your older encrypted messages. It cannot be undone. Devices that can already read them keep their own copy.' }) })) return;
+    try { const { vault } = await api('GET', '/me/vault'); await S.vault._create({ password: now.password }, vault?.id); await opened(); } catch (e) { toast(e.message); }
+  }, opened = async () => { await S.vault.relock({ password: now.password, recovery: now.recovery }); S.oldVault = null; drawUnlock(); vaultTried.clear(); S.vault.store.history().then((rows) => S.vault.fill(rows)).catch(() => {}); if (S.chan?.e2ee) await rebuild(); toast('Done. Your messages follow you now'); };
+  const v = await ask('Unlock your saved messages', [{ name: 'old', label: 'Your old password, or your recovery code', type: 'password' }], { ok: 'Unlock', content: el('div', {}, el('p', { className: 'fine', textContent: 'They were locked with your old password, which this server does not have, so it cannot open them for you. Signing in on a device you used before also unlocks them.' }), btn('I have neither', again)) });
+  if (!v) return;
+  try {
+    const plain = v.old.trim().toLowerCase().replace(/-/g, ''), keys = [...(/^[0-9a-f]{20}$/.test(plain) ? [{ recovery: plain }] : []), { password: (await splitPassword(S.me.username, v.old)).key }];
+    for (const k of keys) if (await S.vault.open(k)) return void await opened();
+    toast('That does not open them');
+  } catch (e) { toast(e.message); }
+}
 $('#unlocknow').onclick = async () => {
+  if (S.oldVault) return unlockOld();
   const v = await ask('Your messages, on every device', [{ name: 'password', label: 'Your password', type: 'password' }], { ok: 'Unlock', content: el('p', { className: 'fine', textContent: 'Needed once on this device. Your messages are locked with your password here before they are saved, so this server cannot read them.' }) });
   if (!v) return;
-  try { const { key } = await sendPassword('POST', '/me/check-password', v); S.vaultKeys = { password: key }; await openVault(); vaultTried.clear(); if (S.chan?.e2ee) await rebuild(); toast('Done. Your messages follow you now'); } catch (e) { toast(e.message === 'invalid credentials' ? 'That is not your password' : e.message); }
+  try { const { key } = await sendPassword('POST', '/me/check-password', v); S.vaultKeys = { password: key }; await openVault(); if (S.oldVault) return void await unlockOld(); vaultTried.clear(); if (S.chan?.e2ee) await rebuild(); toast('Done. Your messages follow you now'); } catch (e) { toast(e.message === 'invalid credentials' ? 'That is not your password' : e.message); }
 };
 const vaultTried = new Set(), arrivedLive = new Set(); // a message that just came in is read normally, not looked up
 async function recall(rows) { // whatever this device cannot read yet may be saved to the account
@@ -567,7 +684,7 @@ async function sendEvent(payload) { const msg = await e2eeSend(S.chan, payload);
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out')), ms))]);
 async function boot() {
   if (!S.token) {
-    $('#auth').hidden = false; $('#night').hidden = false; if (!$('#night').classList.contains('on')) aurora($('#night')); window.__converuneReady = true; showInvite(); takeDevice();
+    $('#auth').hidden = false; $('#night').hidden = false; if (!$('#night').classList.contains('on')) aurora($('#night')); window.__converuneReady = true; takeArrival().then((took) => { if (!took) { showInvite(); takeDevice(); } });
     if (location.hash === '#/discord') $('#authTag').textContent = 'Create an account or sign in, then paste your Discord template link.';
     const saved = savedAccounts();
     if (saved.length && !$('#savedAccounts')) $('#auth').append(el('div', { id: 'savedAccounts' }, el('p', { className: 'fine', textContent: 'Signed in on this device' }),
@@ -579,7 +696,7 @@ async function boot() {
   S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
-  try { await refresh(); if (/^#\/(chat|invite|template|discord|device)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
+  try { await refresh(); if (/^#\/(chat|invite|template|discord|device|auth|mail)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
@@ -1024,7 +1141,7 @@ function clearChat(t) {
         dm ? null : btn('Copy my Discord server', () => copyDiscord(), 'ghost'),
         dm ? null : btn('Join with a code', joinCommunity, 'ghost'),
         dm ? null : btn('Browse public communities', discover, 'ghost')),
-      el('p', { className: 'fine', textContent: (APPLE_TOUCH || matchMedia('(pointer:coarse)').matches ? '' : 'Tip: press ? for keyboard shortcuts. ') + 'Your recovery code is the only way back in if you lose your password.' })));
+      el('p', { className: 'fine', textContent: (APPLE_TOUCH || matchMedia('(pointer:coarse)').matches ? '' : 'Tip: press ? for keyboard shortcuts. ') + 'Keep your recovery code: it opens your account and your saved messages if you lose your password.' })));
   }
 }
 
@@ -1704,6 +1821,7 @@ async function followLink() {
   const [, ,channel, message] = location.hash.split('/');
   if (location.hash.startsWith('#/chat/')) return navigate(channel,message);
   if (location.hash.startsWith('#/device/')) { await takeDevice(); return; }
+  if (await takeArrival()) return;
   if (location.hash === '#/discord' && S.me) { history.replaceState(null, '', location.pathname); await copyDiscord(); return; }
   if (location.hash.startsWith('#/template/') && S.me) {
     const code = decodeURIComponent(channel ?? ''); history.replaceState(null, '', location.pathname);
@@ -1719,7 +1837,7 @@ async function followLink() {
     if (await ask(`Join ${card.name}?`, [], { needsOk: true, ok: 'Join', content: el('p', { textContent: `${card.members} ${card.members === 1 ? 'member' : 'members'}. You opened an invite link. Joining shows you its channels and lets its members see you in the member list.` }) })) await joinByCode(code);
   }
 }
-window.addEventListener('hashchange',() => S.token ? followLink() : (showInvite(), takeDevice()));
+window.addEventListener('hashchange',() => S.token ? followLink() : takeArrival().then((took) => { if (!took) { showInvite(); takeDevice(); } }));
 async function copyLink(channel,message='') {
   try { await navigator.clipboard.writeText(location.origin + location.pathname + '#/chat/' + channel + '/' + message); toast('Link copied'); }
   catch { toast('Clipboard unavailable'); }
@@ -2705,6 +2823,7 @@ $('#settings').onclick = async () => {
           : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Erase encrypted data on this device', eraseLocalData, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('converune-export.json', await r.text()); else toast('Export failed'); }),
         btn('Delete account', async () => { closeDlg(); if (needsPassword()) return; const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) sendPassword('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
+      ...waysSection(user),
       section('Signed-in devices'),
       ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
       section('Blocked users'),
@@ -2746,7 +2865,7 @@ $('#settings').onclick = async () => {
       section('Switch accounts'),
       ...savedAccounts().filter((a) => a.id !== S.me.id).map((a) => item(el('span', { textContent: a.username }), btn('Switch', () => switchAccount(a)))),
       el('p', { className: 'fine', textContent: savedAccounts().length >= MAX_ACCOUNTS ? `Up to ${MAX_ACCOUNTS} accounts can stay signed in on this device.` : 'Accounts you add stay signed in on this device so you can switch without your password. Signing out removes only the current one.' }),
-      el('div', { className: 'row' }, savedAccounts().length < MAX_ACCOUNTS ? btn('Add another account', addAccount) : null, btn('Sign out', async () => { if (S.me.passwordSet === false) { closeDlg(); if (!await ask('Sign out and lose this account?', [], { needsOk: true, ok: 'Sign out anyway', content: el('p', { textContent: 'You have not set a password, so you could never sign in to it again.' }) })) return; } api('POST', '/logout').finally(signedOut); }, '')));
+      el('div', { className: 'row' }, savedAccounts().length < MAX_ACCOUNTS ? btn('Add another account', addAccount) : null, btn('Sign out', async () => { if (S.me.guest) { closeDlg(); if (!await ask('Sign out and lose this account?', [], { needsOk: true, ok: 'Sign out anyway', content: el('p', { textContent: 'You have not set a password, so you could never sign in to it again.' }) })) return; } api('POST', '/logout').finally(signedOut); }, '')));
     settingsLayout(box);
   }
   const d = $('#dlg'); d.classList.add('settingsDlg');

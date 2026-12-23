@@ -7,6 +7,7 @@
 |---|---|
 | Credential stuffing / brute force | scrypt hashes; per-IP and per-username lockout; constant-time verify incl. unknown users |
 | Stolen DB | sessions, invites, recovery codes, bot tokens, webhook tokens stored as SHA-256 hashes of 256-bit random values; TOTP secret is stored plain (needed to verify) so DB access exposes 2FA seeds |
+| Optional sign-in (email, Google, Discord) | links and tickets are random, hashed, short-lived and used once; links are built from an address an admin saved, never from the Host header; a provider answer needs a secret held by the browser that began it; accounts are never merged by address; two-factor still applies; provider and mail secrets sit in `signin.json` (mode 600), outside the database and its backups |
 | Session theft/lingering | 30-day expiry, device list, remote revoke closes live sockets (code 4401); password change revokes others |
 | 2FA replay | accepted TOTP step recorded; reuse rejected |
 | Broken access control | role + membership re-checked on every REST call and every WS delivery; DMs have no admin role; file download checks membership each time |
