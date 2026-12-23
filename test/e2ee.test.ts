@@ -147,7 +147,7 @@ test('e2ee: setup rules, idempotent sends, blocking, account deletion wipes ciph
   assert.equal((await call(base, 'POST', `/channels/${dm.channelId}/messages`, alice.token, { ciphertext: 'AAAA', nonce: 'z' })).status, 409);
   assert.equal((await call(base, 'POST', `/dms/${dm.id}/mls`, bob.token, { welcome: 'AAAA', devices: [B.c.deviceId] })).status, 403);
   await A.c.setupGroup(dm);
-  await assert.rejects(() => A.c.setupGroup(dm), /already set up|409|encryption/);
+  assert.equal((await call(base, 'POST', `/dms/${dm.id}/mls`, alice.token, { welcome: 'AAAA', devices: [B.c.deviceId] })).status, 409);
   await B.c.syncWelcomes();
   // the same nonce never duplicates a message
   const r1 = await call(base, 'POST', `/channels/${dm.channelId}/messages`, alice.token, { ciphertext: Buffer.from('opaque').toString('base64'), nonce: 'same' });
@@ -180,8 +180,8 @@ test('DM changes: verified device, private history, stale sends, group friend an
     await B.c.addToDm(dm.id,'bob',other.c.deviceId);
     assert.deepEqual(await other.c.syncWelcomes(),[dm.id]);
     assert.equal((await other.c.decrypt(dm.id,old)).t,'lost');
-    await assert.rejects(A.c.send(dm.id,dm.channelId,{t:'m',text:'stale'}),/membership/);
-    await A.c.syncDm(dm.id);
+    const late = await A.c.send(dm.id,dm.channelId,{t:'m',text:'stale'}); // encrypted again for the new device
+    assert.equal((await other.c.decrypt(dm.id,late)).text,'stale');
     assert.equal((await A.c.decrypt(dm.id,old)).text,'before');
     const mid = await other.c.send(dm.id,dm.channelId,{t:'m',text:'linked'});
     assert.equal((await B.c.decrypt(dm.id,mid)).text,'linked');
@@ -221,12 +221,89 @@ test('DM replacement requires an active request, expires on cancellation and exc
     const m = await A.c.send(dm.id,dm.channelId,{t:'m',text:'recovered'});
     assert.equal((await other.c.decrypt(dm.id,m)).text,'recovered');
     assert.equal((await B.c.decrypt(dm.id,m)).t,'lost');
-    await assert.rejects(B.c.send(dm.id,dm.channelId,{t:'m',text:'obsolete'}),/membership/);
+    await assert.rejects(B.c.send(dm.id,dm.channelId,{t:'m',text:'obsolete'}),/membership|Invalid DM commit/);
     const third = await e2eeClient(base,b);
     await other.c.changeDevice(dm.id,false,'link',third.c.deviceId,b.name);
     await third.c.syncWelcomes();
     await other.c.changeDevice(dm.id,false,'remove',third.c.deviceId);
     await A.c.syncDm(dm.id);
     assert.equal(await A.c.fingerprint(dm.id),await other.c.fingerprint(dm.id));
+  } finally {await app.close();}
+});
+
+test('a new device opens direct messages by itself, gets the older ones, and cannot be tricked',async () => {
+  const {app,base} = await setup();
+  try {
+    const alice = await reg(base,'alice'), bob = await reg(base,'bob'), eve = await reg(base,'eve');
+    const A = await e2eeClient(base,alice), B = await e2eeClient(base,bob), E = await e2eeClient(base,eve);
+    const dm = await newDm(base,alice,A,['bob']); await B.c.syncWelcomes();
+    const one = await A.c.send(dm.id,dm.channelId,{t:'m',text:'from alice'}); await B.c.decrypt(dm.id,one);
+    const two = await B.c.send(dm.id,dm.channelId,{t:'m',text:'from bob'}); await A.c.decrypt(dm.id,two);
+    await assert.rejects(E.c.joinSelf(dm.id).then((ok:boolean) => { if (!ok) throw Error('refused'); }),/refused/);
+
+    const phone = await e2eeClient(base,bob); // nobody else does anything
+    assert.equal(await phone.c.joinSelf(dm.id),true);
+    const hi = await phone.c.send(dm.id,dm.channelId,{t:'m',text:'hi from my phone'});
+    let seen = ''; A.c.onDevice = (u:string) => { seen = u; };
+    for (const c of [A,B]) { await c.c.syncDm(dm.id); assert.equal((await c.c.decrypt(dm.id,hi)).text,'hi from my phone'); assert.equal(await c.c.fingerprint(dm.id),await phone.c.fingerprint(dm.id)); }
+    assert.equal(seen,bob.id,'the other person is told');
+    // a third device while the first two are behind, and everyone can still talk
+    const tablet = await e2eeClient(base,alice); assert.equal(await tablet.c.joinSelf(dm.id),true);
+    const yo = await B.c.send(dm.id,dm.channelId,{t:'m',text:'still here'});
+    for (const c of [A,phone,tablet]) { await c.c.syncDm(dm.id); assert.equal((await c.c.decrypt(dm.id,yo)).text,'still here'); }
+
+    // history
+    const files = async (u:any) => ({ up: async (blob:Uint8Array) => (await (await fetch(`${base}/api/channels/${dm.channelId}/attachments`,{method:'POST',headers:{authorization:'Bearer '+u.token},body:blob as any})).json() as any).id,
+      down: async (id:string) => new Uint8Array(await (await fetch(`${base}/api/files/${id}`,{headers:{authorization:'Bearer '+u.token}})).arrayBuffer()) });
+    const unread = async () => (await call(base,'GET','/dms',alice.token)).data.dms[0].unread, before = await unread();
+    await phone.c.askHistory(dm.id,dm.channelId);
+    const rows = async (u:any) => await msgs(base,u,dm.channelId);
+    const ask = (await rows(alice)).find((m:any) => m.quiet === 2);
+    assert.equal((await A.c.decrypt(dm.id,ask)).t,'need'); assert.equal(await unread(),before,'device messages are not unread messages');
+    await A.c.giveHistory(dm.id,dm.channelId,{device:phone.c.deviceId,from:bob.id},await rows(alice),(await files(alice)).up);
+    let got = (await rows(bob)).filter((m:any) => m.quiet === 2).at(-1), p = await phone.c.decrypt(dm.id,got); assert.equal(p.t,'hist');
+    await phone.c.takeHistory(got.authorId,p,await rows(bob),(await files(bob)).down);
+    assert.equal((await phone.store.get('pt:'+one.id)).text,'from alice'); assert.notEqual((await phone.store.get('pt:'+two.id))?.t,'m','alice can only hand over her own words');
+    // the other person cannot invent something bob said
+    const { encryptFile } = await import('../client/e2ee.js' as string), fake = await encryptFile(new TextEncoder().encode(JSON.stringify([[two.id,{t:'m',text:'forged'}]])));
+    const forged = await A.c.send(dm.id,dm.channelId,{t:'hist',device:phone.c.deviceId,file:await (await files(alice)).up(fake.blob),key:fake.key});
+    await phone.c.takeHistory(alice.id,await phone.c.decrypt(dm.id,forged),await rows(bob),(await files(bob)).down);
+    assert.notEqual((await phone.store.get('pt:'+two.id))?.text,'forged');
+    await B.c.syncDm(dm.id); await B.c.decrypt(dm.id,ask);
+    assert.equal(await B.c.giveHistory(dm.id,dm.channelId,{device:phone.c.deviceId,from:bob.id},await rows(bob),(await files(bob)).up),true);
+    got = (await rows(bob)).filter((m:any) => m.quiet === 2).at(-1); await phone.c.takeHistory(got.authorId,await phone.c.decrypt(dm.id,got),await rows(bob),(await files(bob)).down);
+    const shown = (await phone.c.view(dm.id,await rows(bob))).map((m:any) => m.content);
+    assert.deepEqual(shown.filter((x:string) => x.startsWith('from')),['from alice','from bob']);
+  } finally {await app.close();}
+});
+
+test('joining an encrypted community needs nobody online, and a removed person cannot come back in',async () => {
+  const {app,base} = await setup();
+  try {
+    const a = await reg(base,'alice'), b = await reg(base,'bob'), A = await e2eeClient(base,a);
+    const c = (await call(base,'POST','/communities',a.token,{name:'Den'})).data; await A.c.createCommunityGroup(c.id);
+    const code = (await call(base,'POST',`/communities/${c.id}/invites`,a.token,{})).data.code; await call(base,'POST',`/invites/${code}/join`,b.token);
+    const B = await e2eeClient(base,b); assert.equal(await B.c.joinSelf(c.id),true);
+    const m = await B.c.sendCommunity(c.id,c.channels[0].id,{t:'m',text:'in'}); await A.c.syncCommunity(c.id);
+    assert.equal((await A.store.get('pt:'+m.id)).text,'in');
+    await call(base,'DELETE',`/communities/${c.id}/members/${b.id}`,a.token);
+    const B2 = await e2eeClient(base,b); assert.equal(await B2.c.joinSelf(c.id),false);
+    assert.equal(await A.c.maintainCommunity(c.id),true);
+    await call(base,'POST',`/invites/${code}/join`,b.token); assert.equal(await B2.c.joinSelf(c.id),true);
+    const n = await A.c.sendCommunity(c.id,c.channels[0].id,{t:'m',text:'welcome back'}); await B2.c.syncCommunity(c.id); assert.equal((await B2.store.get('pt:'+n.id)).text,'welcome back');
+  } finally {await app.close();}
+});
+
+test('setting a conversation up twice keeps it working, and a device that lost its keys repairs itself',async () => {
+  const {app,base} = await setup();
+  try {
+    const a = await reg(base,'alice'), b = await reg(base,'bob'), A = await e2eeClient(base,a), B = await e2eeClient(base,b);
+    const dm = await newDm(base,a,A,['bob']); await B.c.syncWelcomes();
+    await A.c.setupGroup({id:dm.id,members:[{id:a.id,username:'alice'},{id:b.id,username:'bob'}]}); // a second tab, a moment late
+    const m = await A.c.send(dm.id,dm.channelId,{t:'m',text:'fine'}); assert.equal((await B.c.decrypt(dm.id,m)).text,'fine');
+    await A.store.del('grp:'+dm.id); // same browser, keys gone
+    assert.equal(await A.c.joinSelf(dm.id),true);
+    const n = await A.c.send(dm.id,dm.channelId,{t:'m',text:'repaired'}); await B.c.syncDm(dm.id); assert.equal((await B.c.decrypt(dm.id,n)).text,'repaired');
+    assert.equal(await A.c.fingerprint(dm.id),await B.c.fingerprint(dm.id));
   } finally {await app.close();}
 });

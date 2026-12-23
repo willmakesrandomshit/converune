@@ -404,10 +404,39 @@ async function initE2ee() {
     localIndex = createIndex(idbStore('converune-index:'+BASE+':'+S.me.id));
   } catch (e) { S.e2ee = null; S.e2eeError = e.message; console.warn('end-to-end encryption unavailable', e); }
 }
+// Older messages for a device that joined a direct message later: it asks, your other devices and the other person's answer.
+const heard = new Map(); // conversation -> newest device message seen live; a list fetched a moment earlier does not know about it
+async function passHistory(d) {
+  const key = 'hist:' + d.id, upTo = Math.max(d.history ?? 0, heard.get(d.channelId) ?? 0);
+  if (d.kind !== 'dm' || !(upTo > ((await S.e2ee.store.get(key)) ?? 0))) return;
+  await S.e2ee.syncDm(d.id); // the new device joined just before it asked
+  const rows = [];
+  for (let before = ''; rows.length < 4000;) {
+    const { messages } = await api('GET', `/channels/${d.channelId}/messages?limit=200${before && '&before=' + before}`);
+    rows.unshift(...messages); if (messages.length < 200) break; before = messages[0].seq;
+  }
+  await S.e2ee.view(d.id, rows); // reads everything in order first
+  const upload = async (blob) => (await api('POST', `/channels/${d.channelId}/attachments`, new Blob([blob]))).id;
+  const download = async (id) => { const r = await api('GET', '/files/' + id, undefined, true); if (!r.ok) throw new Error('Older messages could not be fetched'); return new Uint8Array(await r.arrayBuffer()); };
+  let got = false;
+  for (const m of rows.filter((m) => m.quiet === 2 && !m.deleted)) {
+    const p = await S.e2ee.store.get('pt:' + m.id);
+    if (p?.t === 'need') await S.e2ee.giveHistory(d.id, d.channelId, { device: p.device, from: m.authorId }, rows, upload);
+    else if (p?.t === 'hist') got = await S.e2ee.takeHistory(m.authorId, p, rows, download) || got;
+  }
+  await S.e2ee.store.set(key, upTo);
+  if (got && S.chan?.dmId === d.id) rebuild();
+}
 async function syncE2ee() {
   if (!S.e2ee) return;
+  S.e2ee.onDevice = (account) => toast(account === S.me.id ? 'You are now signed in here on another device too' : `${S.names.get(account) ?? 'Someone'} is using a new device`);
   try { await S.e2ee.syncWelcomes(); } catch (e) { toast(e.message); }
   for (const d of S.dms) {
+    if (d.e2ee && d.ready) try {
+      if (!await S.e2ee.hasGroup(d.id)) { if (await S.e2ee.joinSelf(d.id) && d.kind === 'dm') await S.e2ee.askHistory(d.id, d.channelId); }
+      else if (!d.hasInfo) { await S.e2ee.syncDm(d.id); d.hasInfo = await S.e2ee.publishInfo(d.id); }
+      if (await S.e2ee.hasGroup(d.id)) await passHistory(d);
+    } catch (e) { console.warn('conversation keys', e); }
     if (d.e2ee && d.epoch > 1 && await S.e2ee.hasGroup(d.id)) {
       try { await S.e2ee.syncDm(d.id); } catch (e) { toast(e.message); }
     }
@@ -418,7 +447,9 @@ async function syncE2ee() {
   for (const c of S.communities) {
     if (!c.e2ee) continue;
     try {
-      const have = await S.e2ee.hasGroup(c.id);
+      let have = await S.e2ee.hasGroup(c.id);
+      if (!have && c.ready) have = await S.e2ee.joinSelf(c.id);
+      else if (have && c.ready && !c.hasInfo) { await S.e2ee.syncCommunity(c.id); c.hasInfo = await S.e2ee.publishInfo(c.id); }
       if (!have && c.role === 'owner' && !c.ready && !S.settingUp.has(c.id)) { S.settingUp.add(c.id); try { await S.e2ee.createCommunityGroup(c.id); c.ready = true; } finally { S.settingUp.delete(c.id); } }
       else if (have && c.ready) { await sleep(Math.random() * 900); await S.e2ee.maintainCommunity(c.id); }
     } catch (e) { console.warn('community encryption', c.name, e); if (S.chan?.cid === c.id) toast(e.message); }
@@ -433,7 +464,7 @@ async function composerState(ch) {
   if (enc) {
     if (!S.e2ee) { ok = false; why = 'Encryption is unavailable in this browser: ' + (S.e2eeError ?? 'unknown error'); }
     else if (!ch.ready) { ok = false; why = ch.owner ? 'Setting up encryption…' : 'Waiting for the other person to finish setting up encryption…'; }
-    else if (!(await S.e2ee.hasGroup(gidOf(ch)))) { ok = false; why = ch.cid ? 'Waiting for a member who is online to let you in…' : "This conversation can't be read on this device."; }
+    else if (!(await S.e2ee.hasGroup(gidOf(ch)))) { ok = false; why = !ch.hasInfo ? (ch.cid ? 'Waiting for a member who is online to let you in…' : 'Open Converune once on the device you used before to unlock this chat here') : 'Unlocking this chat on this device…'; }
   }
   if (S.chan?.id !== ch.id) return;
   if (ok && ch.kind === 'announce' && !hasPerm('post_announcements')) { ok = false; why = 'Only admins and authorized roles can publish announcements'; }
@@ -2594,7 +2625,8 @@ function connect() {
         if (e.message.channelId === S.chan?.id && (!historical || S.msgs.has(e.message.id))) {
           ingest(e.message); trimLiveHistory(); render();
         }
-        if (e.type === 'message.create') onIncoming(e.message);
+        if (e.type === 'message.create' && !e.message.quiet) onIncoming(e.message);
+        if (e.type === 'message.create' && e.message.quiet === 2) { heard.set(e.message.channelId, e.message.seq); runE2ee(); }
         break;
       case 'channel.update': {
         const c = S.communities.find((x) => x.id === e.communityId), ch = c?.channels.find((x) => x.id === e.channel.id);
@@ -2610,7 +2642,6 @@ function connect() {
         if (gidOf(S.chan ?? {}) === e.communityId) toast('Device requests updated. Open People to review.');
         break;
       case 'device.changed':
-        toast('Encryption devices changed. Compare safety codes in People.');
         await refresh(); break;
       case 'dm.changed':
         toast('Encrypted chat membership changed. Compare safety codes in People.');

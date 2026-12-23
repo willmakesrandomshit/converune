@@ -115,6 +115,7 @@ const COLUMNS: [string, string, string][] = [
   ['communities', 'vanity', 'TEXT'],
   ['roles', 'self_assign', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'questions', "TEXT NOT NULL DEFAULT '[]'"], ['communities', 'verification', 'INTEGER NOT NULL DEFAULT 0'],
+  ['messages', 'quiet', 'INTEGER NOT NULL DEFAULT 0'], ['devices', 'last_seen', 'INTEGER NOT NULL DEFAULT 0'],
   ['messages', 'forward', 'TEXT'], ['channels', 'auto_archive_days', 'INTEGER NOT NULL DEFAULT 0'], ['channels', 'reopened_at', 'INTEGER'],
   ['messages', 'crosspost', 'TEXT'],
   ['channels', 'kind', "TEXT NOT NULL DEFAULT 'text'"],
@@ -183,6 +184,7 @@ CREATE TABLE IF NOT EXISTS device_requests (
 CREATE TRIGGER IF NOT EXISTS clear_device_request AFTER DELETE ON members BEGIN
   DELETE FROM device_requests WHERE community_id=OLD.community_id AND user_id=OLD.user_id;
 END;
+CREATE TABLE IF NOT EXISTS mls_info (community_id TEXT PRIMARY KEY REFERENCES communities(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS mls_commits (id INTEGER PRIMARY KEY AUTOINCREMENT, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, author_id TEXT NOT NULL, data BLOB NOT NULL, created_at INTEGER NOT NULL, UNIQUE(community_id, epoch));
 CREATE TABLE IF NOT EXISTS mls_roster (community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL, PRIMARY KEY (community_id, user_id));
 CREATE TABLE IF NOT EXISTS mls_pending (community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL, PRIMARY KEY (community_id, user_id));

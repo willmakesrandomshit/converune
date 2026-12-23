@@ -6,6 +6,7 @@ import {
   createCommit, createGroup, defaultCredentialTypes, joinGroup, processMessage, processKeyPackage, getCiphersuiteImpl,
   generateKeyPackage, encode, decode, mlsMessageEncoder, mlsMessageDecoder, protocolVersions, unsafeTestingAuthenticationService,
   wireformats, createApplicationMessage, clientStateEncoder, clientStateDecoder, keyPackageEncoder, keyPackageDecoder,
+  createGroupInfoWithExternalPubAndRatchetTree, joinGroupExternal,
   privateKeyPackageEncoder, privateKeyPackageDecoder, bytesToBase64, base64ToBytes, zeroOutUint8Array, defaultProposalTypes,
 } from 'ts-mls';
 
@@ -15,6 +16,8 @@ const MAX_TEXT = 4000;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const MEDIA_TYPES = [...IMAGE_TYPES, 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/mp4', 'video/webm', 'video/mp4'];
 const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
+// Edits, reactions (1) and devices passing older messages (2) should not count as unread or send a notification.
+const quietly = (p) => p.t === 'm' ? 0 : p.t === 'need' || p.t === 'hist' ? 2 : 1;
 const uidOf = (leaf) => td.decode(leaf.credential.identity).split('.')[0];
 const concat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
@@ -37,7 +40,7 @@ export function memoryStore() {
 
 export class E2EE {
   /** @param {{ api: (method: string, path: string, body?: unknown) => Promise<any>, store: ReturnType<typeof memoryStore>, userId: string }} o */
-  constructor({ api, store, userId }) { this.api = api; this.store = store; this.userId = userId; this.locks = new Map(); this.gone = new Set(); /* communities we were removed from */ }
+  constructor({ api, store, userId }) { this.api = api; this.store = store; this.userId = userId; this.locks = new Map(); this.gone = new Set(); /* communities we were removed from */ this.onDevice = null; /* called when somebody opens a conversation on a new device */ }
 
   async init() {
     this.impl = await getCiphersuiteImpl(SUITE);
@@ -106,8 +109,12 @@ export class E2EE {
     }
     const r = await createCommit({ context: this.ctx, state, extraProposals: proposals, ratchetTreeExtension: true });
     state = r.newState; r.consumed?.forEach(zeroOutUint8Array);
-    await this._save(dm.id, state); // persist before telling the server
-    await this.api('POST', `/dms/${dm.id}/mls`, { welcome: bytesToBase64(encode(mlsMessageEncoder, r.welcome)), devices });
+    // Kept aside until the server accepts it: another tab or device may have finished first, and its keys must not be overwritten.
+    const info = await this._info(state), kept = encode(clientStateEncoder, state);
+    await this.store.set('setup:' + dm.id, { info, state: kept });
+    try { await this.api('POST', `/dms/${dm.id}/mls`, { welcome: bytesToBase64(encode(mlsMessageEncoder, r.welcome)), devices, info }); }
+    catch (e) { if (e.status !== 409) throw e; await this.syncWelcomes(); if (!await this.joinSelf(dm.id)) throw e; return; }
+    await this.store.set('grp:' + dm.id, kept); await this.store.del('setup:' + dm.id);
   }
 
   /** Recipients: fetch pending Welcomes for this device and join the groups they invite us to. Returns joined conversation ids. */
@@ -139,6 +146,94 @@ export class E2EE {
     }
     if (joined.length) await this.replenish().catch(() => {});
     return joined;
+  }
+
+  // ---------- a new device lets itself in (MLS external commit) ----------
+  // Members keep the group's public half on the server for the current epoch. It holds public keys only, never anything that reads a message.
+  // With it a signed-in device adds itself at once, without a second device or another person being online. Everyone else checks that the
+  // newcomer belongs to an account that is a member, and the app says that somebody is using a new device.
+  async _info(state) {
+    const groupInfo = await createGroupInfoWithExternalPubAndRatchetTree(state, [], this.impl);
+    return bytesToBase64(encode(mlsMessageEncoder, { groupInfo, wireformat: wireformats.mls_group_info, version: protocolVersions.mls10 }));
+  }
+  async publishInfo(id) {
+    try { const st = await this._load(id); await this.api('PUT', `/e2ee/${id}/info`, { epoch: Number(st.groupContext.epoch), info: await this._info(st) }); return true; }
+    catch { return false; } // the next device to open the conversation tries again
+  }
+  /** Returns true when this device is in the group afterwards. */
+  joinSelf(id) {
+    return this._lock(id, async () => {
+      if (await this.hasGroup(id) && !(await this.store.get('broken:' + id))) return true;
+      const adopt = async (state) => { await this.store.set('grp:' + id, state); await this.store.del('joining:' + id); await this.store.del('broken:' + id); return true; };
+      for (let attempt = 0; attempt < 4; attempt++) {
+        const mine = await this.store.get('joining:' + id); // the answer to an earlier attempt may have been lost on the way
+        let got; try { got = await this.api('GET', `/e2ee/${id}/info` + (mine ? '?epoch=' + mine.epoch : '')); } catch (e) { if (e.status === 404 || e.status === 403 || e.status === 409) return false; throw e; }
+        if (mine) { if (got.commit === mine.commit) return adopt(mine.state); await this.store.del('joining:' + id); }
+        if (!got.info) return false;
+        const setup = await this.store.get('setup:' + id); if (setup) { await this.store.del('setup:' + id); if (setup.info === got.info) return adopt(setup.state); }
+        const msg = decode(mlsMessageDecoder, base64ToBytes(got.info));
+        if (msg?.wireformat !== wireformats.mls_group_info || td.decode(msg.groupInfo.groupContext.groupId) !== id || Number(msg.groupInfo.groupContext.epoch) !== got.epoch) throw new Error('The keys for this conversation do not match it');
+        const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl });
+        const enter = (resync) => joinGroupExternal({ context: this.ctx, groupInfo: msg.groupInfo, keyPackage: me.publicPackage, privateKeys: me.privatePackage, resync });
+        const mineIn = (st) => E2EE.leaves(st).filter((l) => td.decode(l.credential.identity) === this.identity).length;
+        let { commit, newState } = await enter(false);
+        if (mineIn(newState) > 1) ({ commit, newState } = await enter(true)); // this browser was in the group but lost its keys: replace its old entry
+        const bad = this._checkRoster(newState, new Set(got.members));
+        if (bad) throw new Error('rejected group: ' + bad);
+        if (mineIn(newState) !== 1) throw new Error('This device could not join the conversation');
+        const wire = bytesToBase64(encode(mlsMessageEncoder, commit)), state = encode(clientStateEncoder, newState);
+        await this.store.set('joining:' + id, { epoch: got.epoch, commit: wire, state });
+        try { await this.api('POST', `/e2ee/${id}/join`, { epoch: got.epoch, commit: wire, device: this.deviceId, info: await this._info(newState) }); }
+        catch (e) { if (e.status === 409) { await new Promise((r) => setTimeout(r, 150 * 2 ** attempt)); continue; } throw e; }
+        return adopt(state);
+      }
+      return false;
+    });
+  }
+  _validateJoin(before, after, { account, device }, author) {
+    const ids = (st) => E2EE.leaves(st).map((l) => td.decode(l.credential.identity)), expected = [...new Set([...ids(before), account + '.' + device])].sort(), next = ids(after).sort();
+    if (account !== author || new Set(next).size !== next.length || next.join() !== expected.join()) throw new Error('Unexpected device joined');
+    if (account !== this.userId || device !== this.deviceId) this.onDevice?.(account);
+  }
+
+  // ---------- older messages for a new device ----------
+  // The new device asks inside the encrypted conversation. Your own other devices answer with everything they can read; other people's
+  // devices answer only with what they wrote themselves, so nobody can put words in somebody else's mouth.
+  async askHistory(id, channelId) {
+    if (await this.store.get('asked:' + id)) return;
+    await this.send(id, channelId, { t: 'need', device: this.deviceId }, []);
+    await this.store.set('asked:' + id, true);
+  }
+  /** `messages` are this conversation's server rows (id, authorId). Returns true if something was sent. */
+  async giveHistory(id, channelId, request, messages, upload) {
+    const done = `gave:${id}:${request.device}`; if (request.device === this.deviceId || await this.store.get(done)) return false;
+    const entries = [];
+    for (const m of messages) {
+      if (request.from !== this.userId && m.authorId !== this.userId) continue;
+      const p = await this.store.get('pt:' + m.id); if (!p || !['m', 'edit', 'react'].includes(p.t)) continue;
+      const { _mine, ...clean } = p; entries.push([m.id, clean]);
+    }
+    await this.store.set(done, true);
+    if (!entries.length) return false;
+    const { blob, key } = await encryptFile(te.encode(JSON.stringify(entries)));
+    const file = await upload(blob);
+    await this.send(id, channelId, { t: 'hist', device: request.device, file, key }, [file]);
+    return true;
+  }
+  async takeHistory(sender, payload, messages, download) {
+    if (payload.device !== this.deviceId) return false;
+    const done = 'took:' + payload.file; if (await this.store.get(done)) return false;
+    const authors = new Map(messages.map((m) => [m.id, m.authorId]));
+    const entries = JSON.parse(td.decode(await decryptFile(await download(payload.file), payload.key)));
+    let n = 0;
+    for (const [mid, value] of Array.isArray(entries) ? entries : []) {
+      if (!authors.has(mid) || (sender !== this.userId && authors.get(mid) !== sender)) continue;
+      const have = await this.store.get('pt:' + mid), clean = sanitizePayload(value);
+      if (!clean || !['m', 'edit', 'react'].includes(clean.t) || (have && have.t !== 'lost')) continue;
+      await this.store.set('pt:' + mid, clean); n++;
+    }
+    await this.store.set(done, true);
+    return n > 0;
   }
 
   // The group must contain exactly the accounts the server says are members (device credentials are `${userId}.${deviceId}`).
@@ -181,6 +276,7 @@ export class E2EE {
     const state = await createGroup({ context: this.ctx, groupId: te.encode(cid), keyPackage: me.publicPackage, privateKeyPackage: me.privatePackage });
     await this._save(cid, state);
     await this.api('POST', `/communities/${cid}/mls/init`, {});
+    await this.publishInfo(cid);
   }
 
   syncCommunity(cid) { return this._lock(cid, () => this._sync(cid)); }
@@ -223,8 +319,10 @@ export class E2EE {
         await this.store.set('grp:' + cid, pend.state); await this.store.del('pend:' + cid);
       } else {
         const x = await processMessage({ context: this.ctx, state: st, message: decode(mlsMessageDecoder, base64ToBytes(log.commit.data)) });
-        if (x.kind !== 'newState' || uidOf(st.ratchetTree[x.senderLeafIndex*2].leaf) !== log.commit.authorId) throw Error('Unexpected author of community change');
-        if (log.commit.deviceChange) this._validateDevices(st,x.newState,log.commit.deviceChange,log.commit.authorId);
+        const self = log.commit.deviceChange?.action === 'join';
+        if (x.kind !== 'newState' || (self ? x.senderLeafIndex !== undefined : uidOf(st.ratchetTree[x.senderLeafIndex*2].leaf) !== log.commit.authorId)) throw Error('Unexpected author of community change');
+        if (self) this._validateJoin(st,x.newState,log.commit.deviceChange,log.commit.authorId);
+        else if (log.commit.deviceChange) this._validateDevices(st,x.newState,log.commit.deviceChange,log.commit.authorId);
         const bad = this._checkRoster(x.newState, allowed);
         if (bad) { await this.store.set('broken:' + cid, bad); throw new Error('rejected a membership change: ' + bad); }
         await this._save(cid, x.newState); x.consumed?.forEach(zeroOutUint8Array);
@@ -270,6 +368,7 @@ export class E2EE {
           });
         } catch (e) { await this.store.del('pend:' + cid); if (e.status === 409 || e.status === 400) continue; throw e; }
         await this._sync(cid); // processes our own commit and adopts the new state
+        await this.publishInfo(cid);
         return true;
       }
       return false;
@@ -290,7 +389,7 @@ export class E2EE {
         return { bytes: bytesToBase64(encode(mlsMessageEncoder, x.message)), epoch: Number(st.groupContext.epoch) };
       });
       try {
-        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, epoch, nonce, attachmentIds });
+        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, epoch, nonce, attachmentIds, quiet: quietly(clean) });
         await this.store.set('pt:' + m.id, { ...clean, _mine: true });
         return m;
       } catch (e) { last = e; if (e.status === 409) continue; if (e.status && e.status < 500 && e.status !== 429) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i)); }
@@ -331,13 +430,14 @@ export class E2EE {
         await this.store.set('grp:'+id,pending.state);
       } else {
         const x = await processMessage({context:this.ctx,state,message:decode(mlsMessageDecoder,base64ToBytes(log.change.data))});
-        const sender = state.ratchetTree[x.senderLeafIndex*2]?.leaf;
-        if (!sender || uidOf(sender) !== log.change.author || x.kind !== 'newState' || Number(x.newState.groupContext.epoch) !== epoch+1) throw Error('Invalid DM commit');
+        const self = log.change.deviceChange?.action === 'join', sender = self ? null : state.ratchetTree[x.senderLeafIndex*2]?.leaf;
+        if ((self ? x.senderLeafIndex !== undefined || !log.members.some(m => m.id === log.change.author) : !sender || uidOf(sender) !== log.change.author) || x.kind !== 'newState' || Number(x.newState.groupContext.epoch) !== epoch+1) throw Error('Invalid DM commit');
         const identities = st => E2EE.leaves(st).map(l => td.decode(l.credential.identity));
         const old = identities(state), next = identities(x.newState);
         const added = next.filter(i => !old.includes(i));
         const account = added[0]?.split('.')[0];
-        if (log.change.deviceChange) this._validateDevices(state,x.newState,log.change.deviceChange,log.change.author);
+        if (self) this._validateJoin(state,x.newState,log.change.deviceChange,log.change.author);
+        else if (log.change.deviceChange) this._validateDevices(state,x.newState,log.change.deviceChange,log.change.author);
         else if (added.length !== 1 || next.length !== old.length+1 || old.some(i => !next.includes(i)) ||
           !log.members.some(m => m.id === account) ||
           (account !== log.change.author && (log.kind !== 'group' || log.owner !== log.change.author || old.some(i => i.startsWith(account+'.')))))
@@ -393,7 +493,7 @@ export class E2EE {
       await this.store.set((community?'pend:':'dm-pending:')+id,{epoch,commit,state:encode(clientStateEncoder,r.newState)});
       await this.api('POST',`/e2ee/${id}/devices`,{epoch,commit,action,device,
         welcome:r.welcome ? bytesToBase64(encode(mlsMessageEncoder,r.welcome)) : undefined});
-      await sync();
+      await sync(); await this.publishInfo(id);
     });
   }
 
@@ -412,7 +512,7 @@ export class E2EE {
       const commit = bytesToBase64(encode(mlsMessageEncoder,r.commit));
       await this.store.set('dm-pending:'+id,{commit,state:encode(clientStateEncoder,r.newState)});
       await this.api('POST',`/dms/${id}/changes`,{epoch,device:p.deviceId,commit,welcome:bytesToBase64(encode(mlsMessageEncoder,r.welcome))});
-      await this._syncDm(id);
+      await this._syncDm(id); await this.publishInfo(id);
     });
   }
 
@@ -425,23 +525,28 @@ export class E2EE {
     return hex.match(/.{5}/g).join(' ');
   }
 
-  /** Encrypt and send. The ciphertext is created once; only the POST is retried (the server dedupes on nonce). */
+  /** Encrypt and send. Retries repeat the same POST (the server dedupes on nonce) unless the group moved on, which means encrypting again. */
   async send(dmId, channelId, payload, attachmentIds = []) {
     const clean = sanitizePayload(payload);
     if (!clean) throw new Error('invalid message');
-    const { bytes, nonce, epoch } = await this._lock(dmId, async () => {
+    const nonce = crypto.randomUUID();
+    const seal = () => this._lock(dmId, async () => {
       const st = await this._load(dmId);
       const x = await createApplicationMessage({ context: this.ctx, state: st, message: te.encode(JSON.stringify(clean)) });
       await this._save(dmId, x.newState); x.consumed?.forEach(zeroOutUint8Array);
-      return { bytes: bytesToBase64(encode(mlsMessageEncoder, x.message)), nonce: crypto.randomUUID(), epoch:Number(st.groupContext.epoch) };
+      return { bytes: bytesToBase64(encode(mlsMessageEncoder, x.message)), epoch: Number(st.groupContext.epoch) };
     });
-    let last;
-    for (let i = 0; i < 5; i++) {
+    let last, sealed = await seal();
+    for (let i = 0; i < 6; i++) {
       try {
-        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, nonce, attachmentIds, epoch });
+        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: sealed.bytes, nonce, attachmentIds, epoch: sealed.epoch, quiet: quietly(clean) });
         await this.store.set('pt:' + m.id, { ...clean, _mine: true });
         return m;
-      } catch (e) { last = e; if (e.status && e.status < 500 && e.status !== 429) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i)); }
+      } catch (e) {
+        last = e;
+        if (e.status === 409) { await this.syncDm(dmId); sealed = await seal(); continue; } // somebody's new device joined in between: encrypt for it too
+        if (e.status && e.status < 500 && e.status !== 429) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i));
+      }
     }
     throw last;
   }
@@ -481,7 +586,7 @@ export class E2EE {
       // our own just-sent message is cached a moment after the server broadcasts it; do not flash an error meanwhile
       if (!p || (p.t === 'lost' && m.authorId === this.userId && fresh)) p = m.authorId === this.userId && fresh ? { t: 'pending' } : { t: 'lost', reason: m.authorId === this.userId ? 'it was sent from another device' : 'it was sent before you joined' };
       if (m.deleted) { out.set(m.id, { ...m, content: '', ciphertext: undefined, reactions: [], attachments: [], replyTo: null }); continue; }
-      if (p.t === 'pending') continue;
+      if (m.quiet === 2 || ['pending', 'need', 'hist'].includes(p.t)) continue;
       if (p.t === 'm') out.set(m.id, { ...m, ciphertext: undefined, content: p.text, replyTo: p.reply ?? null, reactions: [], attachments: (p.files ?? []).map((f) => ({ id: f.id, name: f.name, mime: f.type, size: f.size, key: f.key })), editedAt: null });
       else if (p.t === 'lost' || p.t === 'bad') out.set(m.id, { ...m, ciphertext: undefined, content: p.t === 'lost' ? `🔒 This message can't be read on this device (${p.reason}).` : '🔒 Unreadable message.', replyTo: null, reactions: [], attachments: [], lost: true });
       else if (p.t === 'edit') { const t = out.get(p.target); if (t && t.authorId === m.authorId && !t.lost && !t.deleted) { t.content = p.text; t.editedAt = m.createdAt; } }
@@ -493,13 +598,13 @@ export class E2EE {
       }
     }
     const list = [...out.values()];
-    if (!community) return list;
-    // collapse runs of unreadable messages (history from before this person joined) into one line
+    // collapse runs of unreadable messages (from before this person or device joined) into one line
     const res = []; let run = 0;
     for (const m of list) {
       if (m.lost) { if (!run++) res.push(m); else res[res.length - 1].more = run; continue; }
       run = 0; res.push(m);
     }
+    if (!community) { for (const m of res) if (m.lost) { m.more ??= 1; m.content = `🔒 ${m.more === 1 ? 'An earlier message is' : `${m.more} earlier messages are`} on another device. They appear here once one of your other devices opens Converune.`; } return res; }
     for (const m of res) if (m.more) m.content = `🔒 ${m.more} earlier messages can't be read on this device (${m.content.includes('before you joined') ? 'sent before you joined' : 'not decryptable here'}).`;
     return res;
   }
@@ -522,6 +627,8 @@ export function sanitizePayload(p) {
     return out;
   }
   if (p.t === 'edit') { const text = str(p.text, MAX_TEXT), target = str(p.target, 64); return text && target ? { t: 'edit', target, text, ...(ch ? { ch } : {}) } : null; }
+  if (p.t === 'need') { const device = str(p.device, 64); return device ? { t: 'need', device, ...(ch ? { ch } : {}) } : null; }
+  if (p.t === 'hist') { const device = str(p.device, 64), file = str(p.file, 64), key = str(p.key, 64); return device && file && key ? { t: 'hist', device, file, key, ...(ch ? { ch } : {}) } : null; }
   if (p.t === 'react') { const target = str(p.target, 64), emoji = str(p.emoji, 16); return target && emoji && typeof p.on === 'boolean' ? { t: 'react', target, emoji, on: p.on, ...(ch ? { ch } : {}) } : null; }
   return null;
 }

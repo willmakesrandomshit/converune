@@ -92,6 +92,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Feature | Status | Notes |
 |---|---|---|
 | 1:1 DMs, group DMs (E2EE) | Yes | Link a device or add a friend to a group as creator. New participants only decrypt future traffic. |
+| Direct messages on several devices | Yes | Sign in anywhere and the conversation opens; nobody else has to be online. Older 1:1 messages follow from your other devices, or the other person's for what they wrote. Group chats show messages from then on. |
 | Block users | Yes | |
 | Friends list / friend requests | Yes | Request, accept, decline, cancel, remove. Blocked users look like missing users. Friends are not required to message anyone. |
 | Private notes about people | Yes | On the profile card, up to 500 characters. Only you can read them in the app; stored on the server without end-to-end encryption. |
