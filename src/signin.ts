@@ -260,7 +260,9 @@ export function createSignin(d: Deps) {
         if (!/^[a-z0-9.-]{3,253}$/.test(s.host) || ![465, 587, 2525].includes(s.port) || !s.user || s.user.length > 254 || !s.pass || s.pass.length > 500) throw new HttpError(400, 'fill in the mail server, port, username and password');
         const m: Mail = { to, subject: 'Converune can send email', text: 'This is the test message. Email sign-in and password resets are on.', html: '<p>This is the test message. Email sign-in and password resets are on.</p>' };
         try { await (d.send ? d.send(m) : smtp(s, m)); } catch (e: any) {
-          throw new HttpError(422, e?.code === 'EAUTH' ? 'The mail server did not accept that username and password' : e?.code === 'EENVELOPE' ? `The mail server does not let you send from ${s.from}, or refused ${to}` : `Could not send the test message (${String(e?.code ?? 'no answer').slice(0, 30)})`);
+          // Codes only: the server's own words can contain the username.
+          console.error(`email set-up failed: ${String(e?.code ?? 'no code').slice(0, 30)} ${Number(e?.responseCode) || ''}`.trim());
+          throw new HttpError(422, e?.code === 'EAUTH' ? `The mail server did not accept that username and password.${/\.(me|icloud)\.com$/.test(s.host) ? ' iCloud needs an app-specific password from account.apple.com, not your normal Apple password' : ''}` : e?.code === 'EENVELOPE' ? `The mail server does not let you send from ${s.from}, or refused ${to}` : `Could not send the test message (${String(e?.code ?? 'no answer').slice(0, 30)})`);
         }
         save({ ...conf, origin: origin.origin, mail: s });
       } else {

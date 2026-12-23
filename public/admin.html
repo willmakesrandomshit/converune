@@ -30,22 +30,21 @@
     <section aria-labelledby="h-ways"><h2 id="h-ways">Ways to sign in</h2>
       <p class="meta">All optional. People can always use a username and password, or just a name. What you enter goes only to this server, is stored in a private file and is never shown again.</p>
       <h3>Email</h3><p id="mailstate"></p>
-      <form id="mailform" class="ways" autocomplete="off">
+      <form id="mailform" class="ways" autocomplete="off" novalidate>
         <label>Mail server <input name="host" value="smtp.mail.me.com" autocapitalize="off" spellcheck="false" maxlength="253" required></label>
         <label>Port <input name="port" value="587" inputmode="numeric" maxlength="4" required></label>
         <label>Username (for iCloud, your full iCloud address) <input name="user" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="254" required></label>
         <label>Password (for iCloud, an app-specific password) <input name="pass" type="password" autocomplete="off" maxlength="500" required></label>
         <label>Send from <input name="from" type="email" autocapitalize="off" maxlength="254" required></label>
         <label>Send a test message to <input name="test" type="email" autocapitalize="off" maxlength="254" required></label>
-        <div class="row"><button>Test and save</button><button type="button" class="danger" data-off="mail" hidden>Turn off</button></div>
+        <div class="row"><button>Test and save</button><button type="button" class="danger" data-off="mail" hidden>Turn off</button></div><p id="mailmsg" class="result" role="status" tabindex="-1"></p>
       </form>
       <h3>Google</h3><p id="googlestate"></p>
       <p class="meta">In the <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Google Cloud console</a> make a web application client with this redirect address:</p><code id="googlecb"></code>
-      <form id="googleform" class="ways" autocomplete="off"><label>Client ID <input name="id" autocapitalize="off" spellcheck="false" maxlength="200" required></label><label>Client secret <input name="secret" type="password" autocomplete="off" maxlength="200" required></label><div class="row"><button>Check and save</button><button type="button" class="danger" data-off="google" hidden>Turn off</button></div></form>
+      <form id="googleform" class="ways" autocomplete="off" novalidate><label>Client ID <input name="id" autocapitalize="off" spellcheck="false" maxlength="200" required></label><label>Client secret <input name="secret" type="password" autocomplete="off" maxlength="200" required></label><div class="row"><button>Check and save</button><button type="button" class="danger" data-off="google" hidden>Turn off</button></div><p id="googlemsg" class="result" role="status" tabindex="-1"></p></form>
       <h3>Discord</h3><p id="discordstate"></p>
       <p class="meta">In the <a href="https://discord.com/developers/applications" target="_blank" rel="noopener noreferrer">Discord developer portal</a> open an application, then OAuth2, and add this redirect:</p><code id="discordcb"></code>
-      <form id="discordform" class="ways" autocomplete="off"><label>Client ID <input name="id" inputmode="numeric" maxlength="25" required></label><label>Client secret <input name="secret" type="password" autocomplete="off" maxlength="200" required></label><div class="row"><button>Check and save</button><button type="button" class="danger" data-off="discord" hidden>Turn off</button></div></form>
-      <p id="waysmsg" role="status"></p>
+      <form id="discordform" class="ways" autocomplete="off" novalidate><label>Client ID <input name="id" inputmode="numeric" maxlength="25" required></label><label>Client secret <input name="secret" type="password" autocomplete="off" maxlength="200" required></label><div class="row"><button>Check and save</button><button type="button" class="danger" data-off="discord" hidden>Turn off</button></div><p id="discordmsg" class="result" role="status" tabindex="-1"></p></form>
     </section>
     <section aria-labelledby="h-bk"><h2 id="h-bk">Off-site backups</h2>
       <p id="bkstate"></p>

@@ -60,12 +60,17 @@ async function loadWays() {
   for (const p of ['google', 'discord']) { $(`#${p}state`).textContent = w[p] ? 'On.' : 'Off.'; $(`#${p}cb`).textContent = `${location.origin}${BASE}/api/auth/${p}/callback`; off(p, w[p]); }
 }
 for (const part of ['mail', 'google', 'discord']) {
+  // The answer goes right under the button that was pressed: on a phone the end of the section is off the screen.
+  const tell = (text, bad = false) => { const m = $(`#${part}msg`); m.textContent = text; m.classList.toggle('bad', bad); m.scrollIntoView({ block: 'nearest' }); };
   $(`#${part}form`).addEventListener('submit', async (e) => {
-    e.preventDefault(); const f = e.target, button = f.querySelector('button'); button.disabled = true; $('#waysmsg').textContent = 'Checking…';
-    try { await api('PUT', '/admin/signin/' + part, { ...Object.fromEntries(new FormData(f)), origin: location.origin }); f.reset(); $('#waysmsg').textContent = part === 'mail' ? 'Saved. The test message is on its way.' : 'Saved. It is on the sign-in screen now.'; await loadWays(); } catch (x) { $('#waysmsg').textContent = x.message; }
+    e.preventDefault(); const f = e.target, button = f.querySelector('button');
+    const wrong = [...f.elements].find((x) => x.name && !x.checkValidity());
+    if (wrong) { wrong.focus(); return tell(`${wrong.value ? 'Check' : 'Fill in'} "${wrong.labels[0].textContent.trim()}" first.`, true); }
+    button.disabled = true; tell(part === 'mail' ? 'Sending a test message. This can take up to 30 seconds…' : 'Checking…');
+    try { await api('PUT', '/admin/signin/' + part, { ...Object.fromEntries(new FormData(f)), origin: location.origin }); f.reset(); await loadWays(); tell(part === 'mail' ? 'Saved. The test message is on its way.' : 'Saved. It is on the sign-in screen now.'); } catch (x) { tell(x.message, true); }
     button.disabled = false;
   });
-  $(`[data-off=${part}]`).addEventListener('click', async () => { if (!confirm('Turn this off? People who only use it to sign in will not get in until it is back.')) return; try { await api('DELETE', '/admin/signin/' + part); $('#waysmsg').textContent = 'Turned off.'; await loadWays(); } catch (x) { $('#waysmsg').textContent = x.message; } });
+  $(`[data-off=${part}]`).addEventListener('click', async () => { if (!confirm('Turn this off? People who only use it to sign in will not get in until it is back.')) return; try { await api('DELETE', '/admin/signin/' + part); await loadWays(); tell('Turned off.'); } catch (x) { tell(x.message, true); } });
 }
 async function loadGif() {
   const g = await api('GET', '/admin/gif-key');

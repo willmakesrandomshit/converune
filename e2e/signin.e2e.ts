@@ -23,9 +23,13 @@ try {
   const admin = await phone('admin'); await admin.goto(base + '/app'); await admin.waitForSelector('#auth:visible'); assert.equal(await admin.isVisible('#ways'), false, 'nothing extra until it is set up');
   await admin.evaluate((t) => localStorage.setItem('cc_token', t), boss.token); await admin.goto(base + '/admin'); await admin.waitForSelector('#mailstate:has-text("Off")');
   assert.equal(await admin.textContent('#googlecb'), base + '/api/auth/google/callback');
+  // on a phone, the answer has to be on the screen next to the button that was pressed
+  const answer = async (k: string, text: string) => { await admin.waitForSelector(`#${k}msg:has-text("${text}")`); assert.ok(await admin.evaluate((id) => { const r = document.getElementById(id)!.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; }, k + 'msg'), `${k}: the answer is on the screen`); };
+  await admin.click('#mailform button'); await answer('mail', 'Username (for iCloud'); if (process.env.SHOTS) await admin.screenshot({ path: process.env.SHOTS + '/answer.png' });
+  await admin.fill('#discordform [name=id]', '123'); await admin.fill('#discordform [name=secret]', 'nope'); await admin.click('#discordform button'); await answer('discord', 'long number');
   for (const [k, a] of [['google', GOOGLE], ['discord', DISCORD]] as const) { await admin.fill(`#${k}form [name=id]`, a.id); await admin.fill(`#${k}form [name=secret]`, a.secret); await admin.click(`#${k}form button`); await admin.waitForSelector(`#${k}state:text-is("On.")`); }
   for (const [n, v] of [['user', 'me'], ['pass', 'fake-mail-pass'], ['from', 'hello@example.com'], ['test', 'boss@example.com']]) await admin.fill(`#mailform [name=${n}]`, v);
-  await admin.click('#mailform button'); await admin.waitForSelector('#mailstate:has-text("Sends from hello@example.com")'); await shot(admin, 'admin-ways');
+  await admin.click('#mailform button'); await admin.waitForSelector('#mailstate:has-text("Sends from hello@example.com")'); await answer('mail', 'Saved.'); await shot(admin, 'admin-ways');
 
   // Google: a new account
   const G = await phone('google'); await G.goto(base + '/app'); await G.waitForSelector('[data-way=google]:visible'); await shot(G, 'signin');
