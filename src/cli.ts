@@ -46,22 +46,22 @@ if (cmd === 'ban') { // shut out for good, and out of sight: the name goes too, 
 if (cmd === 'official') {
   const owner = db.prepare('SELECT id FROM users WHERE username=? COLLATE NOCASE AND is_bot=0 AND deleted_at IS NULL').get(username) as { id: string } | undefined;
   if (!owner) { console.error(`no such user: ${username}`); process.exit(1); }
-  if (db.prepare("SELECT 1 FROM kv WHERE k='official' AND v IN (SELECT id FROM communities)").get()) { console.error('there already is an official community'); process.exit(1); }
+  if (db.prepare("SELECT 1 FROM kv WHERE k='official' AND v IN (SELECT id FROM communities)").get()) { console.error('there already is an official rune'); process.exit(1); }
   const cid = randomUUID(), t = Date.now(), cats = { Start: randomUUID(), Chat: randomUUID(), Voice: randomUUID() };
   const channels: [string, string, keyof typeof cats, string, number][] = [
     ['lobby', 'text', 'Start', 'Everyone lands here. Say hi.', 3], ['news', 'announce', 'Start', 'What changed in Converune. Only the team posts here.', 0], ['help', 'text', 'Start', 'Stuck? Ask here.', 0],
-    ['show-and-tell', 'text', 'Chat', 'Things you made, found or beat.', 3], ['find-a-server', 'text', 'Chat', 'Looking for people, or have a community to share? Invites are welcome here.', 30], ['ideas', 'forum', 'Chat', 'One post per idea. React to the ones you want.', 0],
+    ['show-and-tell', 'text', 'Chat', 'Things you made, found or beat.', 3], ['find-a-rune', 'text', 'Chat', 'Looking for people, or have a rune to share? Invites are welcome here.', 30], ['ideas', 'forum', 'Chat', 'One post per idea. React to the ones you want.', 0],
     ['Hangout', 'voice', 'Voice', 'Drop in.', 0]];
   db.exec('BEGIN');
   const taken = db.prepare("SELECT 1 FROM communities WHERE vanity='converune'").get();
-  db.prepare('INSERT INTO communities (id, name, owner_id, created_at, e2ee, public, description, vanity, automod) VALUES (?,?,?,?,0,1,?,?,?)').run(cid, 'Converune', owner.id, t, 'The official community. Everyone starts here.', taken ? null : 'converune', JSON.stringify({ maxMentions: 5, spam: true }));
+  db.prepare('INSERT INTO communities (id, name, owner_id, created_at, e2ee, public, description, vanity, automod) VALUES (?,?,?,?,0,1,?,?,?)').run(cid, 'Converune', owner.id, t, 'The official rune. Everyone starts here.', taken ? null : 'converune', JSON.stringify({ maxMentions: 5, spam: true }));
   Object.entries(cats).forEach(([name, id], i) => db.prepare('INSERT INTO categories (id, community_id, name, position) VALUES (?,?,?,?)').run(id, cid, name, i));
   channels.forEach(([name, kind, cat, topic, slow], i) => db.prepare('INSERT INTO channels (id, community_id, name, created_at, kind, category_id, position, topic, slowmode) VALUES (?,?,?,?,?,?,?,?,?)').run(randomUUID(), cid, name, t, kind, cats[cat], i, topic, slow));
   db.prepare("INSERT INTO members (community_id, user_id, role, joined_at) SELECT ?, id, CASE WHEN id=? THEN 'owner' ELSE 'member' END, ? FROM users WHERE is_bot=0 AND deleted_at IS NULL AND suspended=0 AND ephemeral=0").run(cid, owner.id, t);
   db.prepare("INSERT OR REPLACE INTO kv (k, v) VALUES ('official', ?)").run(cid);
   db.exec('COMMIT');
   const n = (db.prepare('SELECT COUNT(*) AS n FROM members WHERE community_id=?').get(cid) as { n: number }).n;
-  console.log(`official community created with ${n} member(s), owned by ${username}`); process.exit(0);
+  console.log(`official rune created with ${n} member(s), owned by ${username}`); process.exit(0);
 }
 if (cmd.endsWith('badge')) {
   if (!(GRANTABLE as readonly string[]).includes(badge ?? '')) { console.error('badge must be one of: ' + GRANTABLE.join(', ')); process.exit(2); }

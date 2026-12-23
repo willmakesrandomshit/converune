@@ -51,15 +51,15 @@ try {
   await signUp(A, 'alice'); await signUp(B, 'bob');
 
   // alice creates a community + invite via the UI; bob joins with the code
-  await A.click('button[title="Create community"]');
-  await dialog(A, 'Create a community', { name: 'Dev Den', privacy: 'open' }, 'Create');
+  await A.click('button[title="Create rune"]');
+  await dialog(A, 'Create a rune', { name: 'Dev Den', privacy: 'open' }, 'Create');
   await A.waitForSelector('#cname:has-text("Dev Den")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
   await A.waitForSelector('dialog[open] code.blk');
   const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, '');
   await A.keyboard.press('Escape');
   await B.click('button[title="Join with invite code"]');
-  await dialog(B, 'Join a community', { code }, 'Join');
+  await dialog(B, 'Join a rune', { code }, 'Join');
   await B.waitForSelector('#cname:has-text("Dev Den")');
 
   // live chat both ways, XSS-safe markdown
@@ -110,7 +110,7 @@ try {
   await msg(A, 'psst').locator('.more').click(); await A.click('dialog[open] button:has-text("Pin")');
   await msg(B, 'psst').locator('.pinmark').waitFor({ timeout: 8000 });
   await B.click('#pinsbtn'); await B.waitForSelector('dialog[open] .pinned:has-text("psst")'); await B.keyboard.press('Escape');
-  console.log('typing indicator and pinned messages verified in the encrypted community');
+  console.log('typing indicator and pinned messages verified in the encrypted rune');
   await msg(B, 'psst').locator('.more').click(); assert.equal(await B.locator('dialog[open] button:has-text("Pin")').count(), 0, 'members cannot pin'); await B.keyboard.press('Escape');
   writeFileSync(join(tmpdir(), 'cv-emoji.png'), PNG);
   await A.click('#manage'); await A.waitForSelector('dialog[open] h3:has-text("Custom emoji")');
@@ -336,8 +336,8 @@ try {
   await msg(A, 'encrypted reply').waitFor({ timeout: 8000 });
 
   // an END-TO-END ENCRYPTED community with a second person joining, text and an image
-  await A.click('button[title="Create community"]');
-  await dialog(A, 'Create a community', { name: 'Vault' }, 'Create');
+  await A.click('button[title="Create rune"]');
+  await dialog(A, 'Create a rune', { name: 'Vault' }, 'Create');
   await A.waitForSelector('#cname:has-text("Vault")'); assert.equal(await A.locator('#cname .lock[aria-label="End-to-end encrypted"]').count(), 1);
   await A.waitForSelector('#text:not([disabled])', { timeout: 15000 });
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
@@ -345,7 +345,7 @@ try {
   const vcode = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
   await A.fill('#text', 'founding message'); await A.press('#text', 'Enter');
   await msg(A, 'founding message').waitFor({ timeout: 8000 });
-  await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a community', { code: vcode }, 'Join');
+  await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a rune', { code: vcode }, 'Join');
   await B.waitForSelector('#cname:has-text("Vault")');
   await B.waitForSelector('#text:not([disabled])', { timeout: 20000 }); // A's browser adds B to the encrypted group
   await A.fill('#text', 'secret channel hello'); await A.press('#text', 'Enter');
@@ -408,7 +408,7 @@ try {
     const file = new Uint8Array(await (await fetch(base + '/api/files/' + att.id, { headers: h })).arrayBuffer());
     return { text, pngSig: file[1] === 0x50 && file[2] === 0x4e && file[3] === 0x47 };
   });
-  assert.ok(rawVault.text.includes('ciphertext') && !rawVault.text.includes('secret channel hello') && !rawVault.text.includes('encrypted picture'), 'server returns ciphertext only for the encrypted community');
+  assert.ok(rawVault.text.includes('ciphertext') && !rawVault.text.includes('secret channel hello') && !rawVault.text.includes('encrypted picture'), 'server returns ciphertext only for the encrypted rune');
   assert.ok(!rawVault.pngSig, 'stored image bytes are not a PNG');
   // a member who is removed stops receiving; the others carry on
   await A.click('#people'); await A.waitForSelector('dialog[open] button:has-text("Kick")'); await A.click('dialog[open] button:has-text("Kick")');
@@ -441,7 +441,7 @@ try {
   await B.waitForSelector('dialog[open] h3:has-text("Friends (1)")'); await B.keyboard.press('Escape');
   await A.click('.friendsbtn'); await A.waitForSelector('dialog[open] h3:has-text("Friends (1)")'); await A.keyboard.press('Escape');
   console.log('friends: request sent, accepted, both see each other');
-  console.log('E2E OK: landing, signup+recovery code, invite/join, live chat, XSS-safe, mentions, reply, reaction, image, search, unread, VOICE audio flow, offline resync, report, encrypted DM, ENCRYPTED COMMUNITY (join, text, image, kick; ciphertext-only on the server), theme');
+  console.log('E2E OK: landing, signup+recovery code, invite/join, live chat, XSS-safe, mentions, reply, reaction, image, search, unread, VOICE audio flow, offline resync, report, encrypted DM, ENCRYPTED RUNE (join, text, image, kick; ciphertext-only on the server), theme');
 } catch (e) { failed = true; console.error('E2E FAILED:', e); }
 await browser.close(); await app.close();
 process.exit(failed ? 1 : 0);

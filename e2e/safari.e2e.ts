@@ -28,7 +28,7 @@ try {
   };
   await press('#msgs li[data-id] .body', 'Reply');
   await press('#clist li button', 'Mark as read');
-  await press('#communities button[aria-current=true]', 'Mute community');
+  await press('#communities button[aria-current=true]', 'Mute rune');
   await w.run(() => { const f = (window as any).finger; f('touchstart', '#msgs li[data-id] .body'); f('touchmove', '#msgs li[data-id] .body', 40); });
   await sleep(700); assert.equal(await w.run(() => (document.querySelector('#dlg') as HTMLDialogElement).open), false, 'scrolling is not a long press');
 

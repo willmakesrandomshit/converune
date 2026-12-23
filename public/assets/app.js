@@ -314,7 +314,7 @@ $('#authForm').addEventListener('submit', async (ev) => {
 });
 // Opened from an invite without an account: the place you are joining comes first, and a name is enough to go in.
 const hashInvite = () => location.hash.match(/^#\/invite\/([\w-]+)/)?.[1];
-$('#guestBtn').onclick = () => { $('#joinTag').textContent = 'Come on in'; $('#joinName').textContent = 'What is your name?'; $('#joinAbout').textContent = 'You start in the official Converune community.'; $('#joinGo').textContent = 'Go in'; $('#joinForm').hidden = false; $('#authForm').hidden = $('#authTag').hidden = true; $('#joinForm input').focus(); };
+$('#guestBtn').onclick = () => { $('#joinTag').textContent = 'Come on in'; $('#joinName').textContent = 'What is your name?'; $('#joinAbout').textContent = 'You start in the official Converune rune.'; $('#joinGo').textContent = 'Go in'; $('#joinForm').hidden = false; $('#authForm').hidden = $('#authTag').hidden = true; $('#joinForm input').focus(); };
 async function showInvite() {
   const code = hashInvite(); if (!code || S.token) return;
   let card; try { card = await api('GET', '/invites/' + code); } catch (e) { $('#authErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message; return; }
@@ -660,7 +660,7 @@ async function syncE2ee() {
       else if (have && c.ready && !c.hasInfo) { await S.e2ee.syncCommunity(c.id); c.hasInfo = await S.e2ee.publishInfo(c.id); }
       if (!have && c.role === 'owner' && !c.ready && !S.settingUp.has(c.id)) { S.settingUp.add(c.id); try { await S.e2ee.createCommunityGroup(c.id); c.ready = true; } finally { S.settingUp.delete(c.id); } }
       else if (have && c.ready) { await sleep(Math.random() * 900); await S.e2ee.maintainCommunity(c.id); }
-    } catch (e) { console.warn('community encryption', c.name, e); if (S.chan?.cid === c.id) toast(e.message); }
+    } catch (e) { console.warn('rune encryption', c.name, e); if (S.chan?.cid === c.id) toast(e.message); }
   }
 }
 
@@ -779,7 +779,7 @@ async function channelPermissions(ch) {
   const opts = (name, val) => el('select', { name }, ...[['0', 'Inherit'], ['1', 'Allow'], ['-1', 'Deny']].map(([v, t]) => el('option', { value: v, textContent: t, selected: String(val) === v })));
   const grid = el('div', { className: 'permgrid' }, el('b', { textContent: 'Role / member' }), el('b', { textContent: 'View' }), el('b', { textContent: 'Send' }),
     ...rows.flatMap((r) => [el('span', { textContent: r.name }), opts('v_' + r.id, cur(r.id).view), opts('s_' + r.id, cur(r.id).send)]));
-  const v = await ask('Permissions: ' + ch.name, [], { ok: 'Save', needsOk: true, content: el('div', {}, el('p', { className: 'fine', textContent: 'Deny View for @everyone and allow it for a role to make a private channel. Admins and the owner always have access. Hidden channels are withheld by the server; messages in encrypted communities are still encrypted with the community key shared by every member.' }), grid), });
+  const v = await ask('Permissions: ' + ch.name, [], { ok: 'Save', needsOk: true, content: el('div', {}, el('p', { className: 'fine', textContent: 'Deny View for @everyone and allow it for a role to make a private channel. Admins and the owner always have access. Hidden channels are withheld by the server; messages in encrypted runes are still encrypted with the rune key shared by every member.' }), grid), });
   if (!v) return;
   const list = rows.map((r) => ({ roleId: r.id, view: Number(v['v_' + r.id] ?? 0), send: Number(v['s_' + r.id] ?? 0) }));
   try { await api('PUT', `/channels/${ch.id}/overrides`, { overrides: list.filter(o => o.view || o.send) }); toast('Permissions saved'); } catch (e) { toast(e.message); }
@@ -966,10 +966,10 @@ function communityMenu(c) {
     btn('Move up',() => {closeDlg(); moveCommunity(c.id,index-1);}),
     btn('Move down',() => {closeDlg(); moveCommunity(c.id,index+1);}),
     btn('Folder…',async () => {
-      closeDlg(); const v = await ask('Community folder',[{name:'folder',label:'Name • leave blank to ungroup',value:recalled('folder',c.id) ?? '',max:24,required:false}],{ok:'Save'});
+      closeDlg(); const v = await ask('Rune folder',[{name:'folder',label:'Name • leave blank to ungroup',value:recalled('folder',c.id) ?? '',max:24,required:false}],{ok:'Save'});
       if (v) {remember('folder',c.id,v.folder.trim());drawNav();}
     }),
-    btn(muted ? 'Unmute community' : 'Mute community',() => {
+    btn(muted ? 'Unmute rune' : 'Mute rune',() => {
       closeDlg();remember('muted',c.id,muted ? null : '1'); drawNav();drawSidebar();updateTitle();
     }),
     btn('Pick your roles', () => { closeDlg(); pickRoles(c.id); }),
@@ -1010,10 +1010,10 @@ function drawNav() {
     nav.append(cb);
     }
   }
-  nav.append(el('button', { title: 'Create community', 'aria-label': 'Create community', textContent: '+', onclick: () => createCommunity() }),
+  nav.append(el('button', { title: 'Create rune', 'aria-label': 'Create rune', textContent: '+', onclick: () => createCommunity() }),
     el('button', { title: 'Join with invite code', 'aria-label': 'Join with invite code', textContent: '→', onclick: joinCommunity }),
-    el('button', { title: 'Discover communities', 'aria-label': 'Discover communities', textContent: '✦', onclick: discover }));
-  for (const [label, name] of [['Direct messages', 'mail'], ['Create community', 'plus'], ['Join with invite code', 'login'], ['Discover communities', 'compass']]) {
+    el('button', { title: 'Discover runes', 'aria-label': 'Discover runes', textContent: '✦', onclick: discover }));
+  for (const [label, name] of [['Direct messages', 'mail'], ['Create rune', 'plus'], ['Join with invite code', 'login'], ['Discover runes', 'compass']]) {
     const b = nav.querySelector(`[aria-label="${label}"]`); if (!b) continue;
     [...b.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove()); b.prepend(name === 'mail' ? el('img',{className:'homeMark',alt:'',src:BASE+'/assets/brand/icon-48.png'}) : icon(name));
   }
@@ -1158,10 +1158,10 @@ async function quickSwitch(opts = {}) {
   if ($('#dlg').open || !S.me) return;
   const targets = [
     ...S.communities.flatMap((c) => c.channels.filter((ch) => ch.kind !== 'voice' && (!opts.onPick || (ch.kind !== 'forum' && ch.canSend !== false))).map((ch) => ({ id:ch.id, encrypted:c.e2ee, label: `# ${ch.name}`, sub: c.name, go: () => S.cur?.id !== c.id || S.mode !== 'community' ? pick(c.id,ch.id) : open(ch) }))),
-    ...(opts.onPick ? [] : S.communities).map((c) => ({ label: c.name, sub: 'Community', go: () => pick(c.id) })),
+    ...(opts.onPick ? [] : S.communities).map((c) => ({ label: c.name, sub: 'Rune', go: () => pick(c.id) })),
     ...S.dms.map((d) => ({ id:d.channelId, encrypted:d.e2ee, label: (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), sub: 'Direct message', go: () => openDm(d) }))];
   const list = el('div', { className: 'qs' }); let sel = 0, shown = [];
-  const input = el('input', { type: 'search', placeholder: 'Jump to a channel, community or person', 'aria-label': 'Jump to', maxlength: 60, autocomplete: 'off' });
+  const input = el('input', { type: 'search', placeholder: 'Jump to a channel, rune or person', 'aria-label': 'Jump to', maxlength: 60, autocomplete: 'off' });
   const draw = () => {
     const q = input.value.trim().toLowerCase();
     shown = targets.filter((t) => !q || (t.label + ' ' + t.sub).toLowerCase().includes(q)).slice(0, 12); sel = Math.min(sel, Math.max(0, shown.length - 1));
@@ -1190,12 +1190,12 @@ function clearChat(t) {
     $('#msgs').append(el('li', { className: 'welcome' },
       el('img', { className: 'wmark', src: BASE + '/assets/brand/mark.svg', alt: '', width: 56, height: 56 }),
       el('h2', { textContent: dm ? 'Start a private conversation' : `Welcome, ${S.me.username}` }),
-      el('p', { textContent: dm ? 'Direct messages and group chats are end-to-end encrypted. The server only ever stores ciphertext.' : 'Converune is made of communities. Start one for your friends, bring your Discord server over, or join one with an invite. New communities are end-to-end encrypted by default.' }),
+      el('p', { textContent: dm ? 'Direct messages and group chats are end-to-end encrypted. The server only ever stores ciphertext.' : 'Converune is made of runes: places of your own with channels, voice and people you choose. Start one for your friends, bring your Discord server over, or join one with an invite. New runes are end-to-end encrypted by default.' }),
       el('div', { className: 'row' },
-        dm ? btn('New message', () => $('#newChannel').click(), 'btn') : btn('Create a community', () => createCommunity(), 'btn'),
+        dm ? btn('New message', () => $('#newChannel').click(), 'btn') : btn('Create a rune', () => createCommunity(), 'btn'),
         dm ? null : btn('Copy my Discord server', () => copyDiscord(), 'ghost'),
         dm ? null : btn('Join with a code', joinCommunity, 'ghost'),
-        dm ? null : btn('Browse public communities', discover, 'ghost')),
+        dm ? null : btn('Browse public runes', discover, 'ghost')),
       el('p', { className: 'fine', textContent: (APPLE_TOUCH || matchMedia('(pointer:coarse)').matches ? '' : 'Tip: press ? for keyboard shortcuts. ') + 'Keep your recovery code: it opens your account and your saved messages if you lose your password.' })));
   }
 }
@@ -1590,7 +1590,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     draw = () => {
       const q = search.value.trim().toLowerCase().replace(/\s+/g, '_'), own = [...S.emoji.keys()].filter((n) => !S.stickerNames.has(n)), at = list.scrollTop; rail.hidden = !!q;
       if (q) { const hits = [...own.filter((n) => n.includes(q)).map((n) => ':' + n + ':'), ...allEmoji().filter(([n, g]) => n.includes(q) || EMOJI_LONG.get(g)?.includes(q)).map(([n, g], i) => [n === q || n === 'flag_' + q ? 0 : n.startsWith(q) || n.startsWith('flag_' + q) ? 1 : 2, i, g]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map(([, , g]) => toned(g))]; list.replaceChildren(hits.length ? el('div', { className: 'egrid' }, ...[...new Set(hits)].map((v) => cell(v))) : el('p', { className: 'enone', textContent: 'No emoji match that name.' })); return; }
-      const parts = [['fav', 'Favourites', 'bookmark', (prefs.emojiFav ?? []).filter(emojiThere)], ['often', 'Frequently used', 'history', oftenUsed(27)], ['own', S.cur?.name ?? 'This community', null, own.map((n) => ':' + n + ':')], ...GROUPS.map(([id, name, sign]) => [id, name, sign, allEmoji().filter((e) => e[2] === id).map((e) => toned(e[1]))])].filter((x) => x[3].length);
+      const parts = [['fav', 'Favourites', 'bookmark', (prefs.emojiFav ?? []).filter(emojiThere)], ['often', 'Frequently used', 'history', oftenUsed(27)], ['own', S.cur?.name ?? 'This rune', null, own.map((n) => ':' + n + ':')], ...GROUPS.map(([id, name, sign]) => [id, name, sign, allEmoji().filter((e) => e[2] === id).map((e) => toned(e[1]))])].filter((x) => x[3].length);
       list.replaceChildren(...parts.map(([id, name, , values]) => part(id, name, values))); list.scrollTop = at;
       rail.replaceChildren(...parts.map(([id, name, sign]) => el('button', { type: 'button', title: name, 'aria-label': name, onclick: () => { const t = list.querySelector('#eg-' + id); list.scrollTop = t.offsetTop - list.offsetTop; } }, sign === null ? el('span', { className: 'eini', textContent: initials(name) }) : ICONS[sign] ? icon(sign) : sign)));
       mark();
@@ -1601,7 +1601,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     list.onkeydown = (e) => { const g = document.activeElement?.closest('.egrid'); if (!g) return; const all = [...list.querySelectorAll('.egrid button')], i = all.indexOf(document.activeElement), wide = Math.max(1, Math.round(g.clientWidth / document.activeElement.offsetWidth)), step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: wide, ArrowUp: -wide }[e.key]; if (!step) return; e.preventDefault(); if (i + step < 0) return search.focus(); all[Math.min(all.length - 1, i + step)]?.focus(); };
     pane.replaceChildren(el('div', { className: 'esearch' }, search, toneBtn, canAdd && stickers ? el('button', { type: 'button', className: 'ghost', textContent: 'Add emoji', onclick: () => { closeDlg(); $('#manage').click(); } }) : null), tones, el('div', { className: 'ebody' }, rail, list), foot); draw(); show(''); return search;
   };
-  const stickerPane = () => { draw = () => {}; const all = [...S.emoji.keys()].filter((n) => S.stickerNames.has(n)); pane.replaceChildren(all.length ? el('div', { className: 'stickergrid' }, ...all.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => { closeDlg(); onPick(':' + n + ':'); } }, emojiImg(n, S.emoji.get(n))))) : el('div', { className: 'enone' }, el('p', { textContent: S.mode === 'community' ? 'No stickers in this community yet.' : 'Stickers belong to communities. Open one to use its stickers.' }), canAdd ? btn('Add a sticker', () => { closeDlg(); $('#manage').click(); }) : null)); return null; };
+  const stickerPane = () => { draw = () => {}; const all = [...S.emoji.keys()].filter((n) => S.stickerNames.has(n)); pane.replaceChildren(all.length ? el('div', { className: 'stickergrid' }, ...all.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => { closeDlg(); onPick(':' + n + ':'); } }, emojiImg(n, S.emoji.get(n))))) : el('div', { className: 'enone' }, el('p', { textContent: S.mode === 'community' ? 'No stickers in this rune yet.' : 'Stickers belong to runes. Open one to use its stickers.' }), canAdd ? btn('Add a sticker', () => { closeDlg(); $('#manage').click(); }) : null)); return null; };
   const gifsPane = () => { draw = () => {}; gifs = gifPane(); pane.replaceChildren(gifs.node); gifs.start(); return gifs.search; };
   const panes = { gifs: gifsPane, stickers: stickerPane, emoji: emojiPane }, tabs = el('div', { className: 'etabs', role: 'tablist' });
   const go = (id) => { gifs?.end(); gifs = null; for (const b of tabs.children) if (b.dataset.tab) b.setAttribute('aria-selected', String(b.dataset.tab === id)); const f = panes[id](); if (innerWidth > 700) f?.focus({ preventScroll: true }); return f; };
@@ -1814,7 +1814,7 @@ function drawForum() {
 async function checkOnboarding(id) {
   try {
     const o = await api('GET', `/communities/${id}/onboarding`); if (!o.mustAccept || S.cur?.id !== id) return;
-    const v = await ask('Welcome to ' + S.cur.name, [], { ok: 'I agree', needsOk: true, cancel: 'Read only for now', content: el('div', {}, o.welcome ? el('p', { textContent: o.welcome }) : null, el('h3', { textContent: 'Community rules' }), el('p', { className: 'rules', textContent: o.rules }), el('p', { className: 'fine', textContent: 'You need to agree before you can post.' })) });
+    const v = await ask('Welcome to ' + S.cur.name, [], { ok: 'I agree', needsOk: true, cancel: 'Read only for now', content: el('div', {}, o.welcome ? el('p', { textContent: o.welcome }) : null, el('h3', { textContent: 'Rune rules' }), el('p', { className: 'rules', textContent: o.rules }), el('p', { className: 'fine', textContent: 'You need to agree before you can post.' })) });
     if (v) { await api('POST', `/communities/${id}/accept-rules`); toast('Thanks. You can post now.'); } else toast('You can read, but you cannot post until you agree to the rules.');
   } catch { /* not a member yet or no rules */ }
 }
@@ -1838,9 +1838,9 @@ async function askQuestions(id, o) {
 }
 async function pickRoles(id, list, first = false) {
   if (!list) { try { list = (await api('GET', `/communities/${id}/onboarding`)).pickRoles ?? []; } catch (e) { toast(e.message); return; } }
-  if (!list.length) { toast('This community has no roles to pick'); return; }
+  if (!list.length) { toast('This rune has no roles to pick'); return; }
   const chips = list.map((r) => { const i = el('input', { type: 'checkbox', name: 'pick_' + r.id, checked: r.mine }); const l = el('label', { className: 'pickrole' }, i, el('span', { textContent: r.name })); if (r.color) l.style.setProperty('--role', r.color); return l; });
-  const v = await ask(first ? 'Pick your roles' : 'Your roles', [], { ok: 'Save', needsOk: true, cancel: first ? 'Skip' : 'Cancel', content: el('div', {}, el('p', { className: 'fine', textContent: 'Roles show next to your name and can open channels made for them. Change them any time from the community menu.' }), el('div', { className: 'pickroles' }, ...chips)) });
+  const v = await ask(first ? 'Pick your roles' : 'Your roles', [], { ok: 'Save', needsOk: true, cancel: first ? 'Skip' : 'Cancel', content: el('div', {}, el('p', { className: 'fine', textContent: 'Roles show next to your name and can open channels made for them. Change them any time from the rune menu.' }), el('div', { className: 'pickroles' }, ...chips)) });
   if (!v) return;
   try { await api('PUT', `/communities/${id}/my-roles`, { roles: list.filter((r) => v['pick_' + r.id] === 'on').map((r) => r.id) }); toast('Roles saved'); await refresh(); } catch (e) { toast(e.message); }
 }
@@ -1886,9 +1886,9 @@ async function playSound(id) {
   try { const a = new Audio(await soundUrls.get(id)); a.volume = 0.8; await a.play(); } catch { /* autoplay or decode failure */ }
 }
 $('#vsounds').onclick = async () => {
-  const cid = S.cur?.id; if (!S.voice || !cid) return toast('Join a voice channel in a community first');
+  const cid = S.cur?.id; if (!S.voice || !cid) return toast('Join a voice channel in a rune first');
   let sounds; try { ({ sounds } = await api('GET', `/communities/${cid}/sounds`)); } catch (e) { return toast(e.message); }
-  await ask('Soundboard', [], { content: el('div', { className: 'sbgrid' }, ...(sounds.length ? sounds.map((x) => el('button', { type: 'button', className: 'ghost', textContent: x.name, onclick: () => wsSend({ type: 'voice.sound', soundId: x.id }) })) : [el('p', { textContent: 'No sounds yet. Admins can add them in Manage community.' })])) });
+  await ask('Soundboard', [], { content: el('div', { className: 'sbgrid' }, ...(sounds.length ? sounds.map((x) => el('button', { type: 'button', className: 'ghost', textContent: x.name, onclick: () => wsSend({ type: 'voice.sound', soundId: x.id }) })) : [el('p', { textContent: 'No sounds yet. Admins can add them in Manage rune.' })])) });
 };
 // stage
 function drawStageBar() {
@@ -1968,21 +1968,21 @@ function channelMenu(ch) {
     btn(prefs.muted.includes(ch.id) ? 'Unmute' : 'Mute', toggle),
     btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })),
     el('div', { className: 'row' },
-      ch.kind === 'announce' && !S.cur?.e2ee ? btn('Follow in another community', () => { closeDlg(); followAnnouncements(ch); }) : null,
+      ch.kind === 'announce' && !S.cur?.e2ee ? btn('Follow in another rune', () => { closeDlg(); followAnnouncements(ch); }) : null,
       ch.kind === 'text' && hasPerm('manage_channels') && !S.cur?.e2ee ? btn('Followed announcements', () => { closeDlg(); followedList(ch); }) : null)));
 }
 async function followAnnouncements(src) {
   // Targets: text channels in unencrypted communities where you can manage channels.
   const canManage = (c) => c.role === 'owner' || c.role === 'admin' || c.myPerms?.includes('manage_channels');
   const opts = S.communities.filter((c) => !c.e2ee && canManage(c)).flatMap((c) => c.channels.filter((x) => x.kind === 'text' && x.id !== src.id && !x.parentChannelId).map((x) => [x.id, `${c.name} #${x.name}`]));
-  if (!opts.length) { toast('You need a text channel in an unencrypted community you manage'); return; }
-  const v = await ask('Follow #' + src.name, [{ name: 'target', label: 'Copy new posts into', type: 'select', options: opts }], { ok: 'Follow', content: el('p', { className: 'fine', textContent: 'New posts here are copied as text into the channel you pick. Edits, deletions and attachments are not copied. Encrypted communities cannot follow or be followed.' }) });
+  if (!opts.length) { toast('You need a text channel in an unencrypted rune you manage'); return; }
+  const v = await ask('Follow #' + src.name, [{ name: 'target', label: 'Copy new posts into', type: 'select', options: opts }], { ok: 'Follow', content: el('p', { className: 'fine', textContent: 'New posts here are copied as text into the channel you pick. Edits, deletions and attachments are not copied. Encrypted runes cannot follow or be followed.' }) });
   if (!v) return;
   try { await api('POST', `/channels/${src.id}/follow`, { targetChannelId: v.target }); toast('Following: new posts will appear in ' + opts.find(([id]) => id === v.target)[1]); } catch (e) { toast(e.message); }
 }
 async function followedList(ch) {
   const box = el('div');
-  const fill = async () => { const { following } = await api('GET', `/channels/${ch.id}/following`); box.replaceChildren(...(following.length ? following.map((f) => item(el('span', { textContent: `${f.community} #${f.channel}` }), btn('Unfollow', async () => { try { await api('DELETE', `/channels/${f.id}/follow/${ch.id}`); toast('Unfollowed'); fill(); } catch (e) { toast(e.message); } }))) : [el('p', { className: 'fine', textContent: 'This channel follows no announcement channels. Open an announcement channel\'s menu and choose Follow in another community.' })])); };
+  const fill = async () => { const { following } = await api('GET', `/channels/${ch.id}/following`); box.replaceChildren(...(following.length ? following.map((f) => item(el('span', { textContent: `${f.community} #${f.channel}` }), btn('Unfollow', async () => { try { await api('DELETE', `/channels/${f.id}/follow/${ch.id}`); toast('Unfollowed'); fill(); } catch (e) { toast(e.message); } }))) : [el('p', { className: 'fine', textContent: 'This channel follows no announcement channels. Open an announcement channel\'s menu and choose Follow in another rune.' })])); };
   await ask('Followed in #' + ch.name, [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
 }
 setIcon($('#inbox'),'mail','Inbox');
@@ -2296,7 +2296,7 @@ $('#composer').addEventListener('submit', async (ev) => {
     if (cmd) {
       ev.preventDefault(); ev.stopImmediatePropagation();
       const channel = S.chan, options = {};
-      if (cmd.channelId && !await ask('Send to '+cmd.bot+'?',[],{needsOk:true,ok:'Continue',content:el('p',{textContent:'This app receives the command, arguments, your username and account ID, and the community and channel IDs.'})})) return;
+      if (cmd.channelId && !await ask('Send to '+cmd.bot+'?',[],{needsOk:true,ok:'Continue',content:el('p',{textContent:'This app receives the command, arguments, your username and account ID, and the rune and channel IDs.'})})) return;
       if (cmd.options?.length) {
         const values = await ask('/'+cmd.name+' · '+cmd.bot,cmd.options.map(o => ({
           name:o.name,label:o.name,type:o.type === 'boolean' || o.choices?.length ? 'select' : o.type === 'integer' ? 'number' : 'text',
@@ -2472,7 +2472,7 @@ $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist b
 async function createCommunity(saved = null) {
   const templates = (await api('GET', '/community-templates').catch(() => ({ templates: [] }))).templates;
   const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [['', 'Blank: one #general channel'], ['discord', 'Copy my Discord server'], ...templates.map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
-  const v = await ask('Create a community', [{ name: 'name', label: 'Community name', max: 64, value: saved ? saved.name : '' }, { name: 'template', label: 'Start from', type: 'select', options: opts }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' });
+  const v = await ask('Create a rune', [{ name: 'name', label: 'Rune name', max: 64, value: saved ? saved.name : '' }, { name: 'template', label: 'Start from', type: 'select', options: opts }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' });
   if (!v) return;
   if (v.template === 'discord') return copyDiscord();
   let templateCode = saved?.code;
@@ -2493,7 +2493,7 @@ async function copyDiscord(link = '', problem = '') {
   const marks = { voice: 'speaker', stage: 'speaker', announce: 'horn' }, hidden = t.sections.flatMap((x) => x.channels).filter((c) => c.private).length;
   const list = el('div', { className: 'layout' }, ...t.sections.map((x) => el('div', {}, x.category ? el('b', { textContent: x.category }) : null, ...x.channels.map((c) => el('span', {}, icon(c.private ? 'lock' : marks[c.kind] ?? 'hash'), c.name)))));
   const n = (count, one) => `${count} ${one}${count === 1 ? '' : 's'}`;
-  const w = await ask('Ready to copy', [{ name: 'name', label: 'Community name', max: 64, value: t.name }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted'], ['open', 'Not encrypted, like Discord']] }], { ok: 'Create it', content: el('div', {},
+  const w = await ask('Ready to copy', [{ name: 'name', label: 'Rune name', max: 64, value: t.name }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted'], ['open', 'Not encrypted, like Discord']] }], { ok: 'Create it', content: el('div', {},
     el('p', { className: 'fine', textContent: 'Encrypted: new people only see messages sent after they join, and someone has to be online to let them in. Not encrypted: new people see the history straight away, and bots and full search work, but the server can read messages.' }),
     el('p', { textContent: `${n(t.channels, 'channel')} and ${n(t.roles.length, 'role')}${hidden ? `. ${n(hidden, 'private channel')} will stay private` : ''}${t.skipped ? `. ${n(t.skipped, 'channel')} over the limit will be left out` : ''}.` }), list,
     t.roles.length ? el('p', { className: 'fine', textContent: 'Check the roles afterwards: nobody is given one until you do it.' }) : null) });
@@ -2519,21 +2519,21 @@ async function joinByCode(code) { try { const c = await api('POST', `/invites/${
 async function appealDialog(communityId) {
   let mine = []; try { mine = (await api('GET', '/appeals')).appeals.filter((a) => a.communityId === communityId); } catch {}
   const last = mine[0];
-  if (last?.status === 'pending') return toast('You are banned from this community. Your appeal is waiting for review.');
+  if (last?.status === 'pending') return toast('You are banned from this rune. Your appeal is waiting for review.');
   const content = last?.status === 'denied' ? el('p', { className: 'fine', textContent: 'Your last appeal was declined' + (last.note ? ': ' + last.note : '.') + ' You can appeal again after 7 days.' }) : undefined;
-  const v = await ask('You are banned from this community', [{ name: 'content', label: 'Why should the ban be lifted? Admins will read this.', max: 1000 }], { ok: 'Send appeal', cancel: 'Close', content });
+  const v = await ask('You are banned from this rune', [{ name: 'content', label: 'Why should the ban be lifted? Admins will read this.', max: 1000 }], { ok: 'Send appeal', cancel: 'Close', content });
   if (!v) return;
   try { await api('POST', `/communities/${communityId}/appeals`, { message: v.content }); toast('Appeal sent. Check back by trying the invite again.'); } catch (e) { toast(e.message); }
 }
-async function joinCommunity() { const v = await ask('Join a community', [{ name: 'code', label: 'Invite link or code', max: 300, placeholder: 'https://… or a code' }], { ok: 'Join' }); if (v) await joinByCode(inviteCode(v.code)); }
+async function joinCommunity() { const v = await ask('Join a rune', [{ name: 'code', label: 'Invite link or code', max: 300, placeholder: 'https://… or a code' }], { ok: 'Join' }); if (v) await joinByCode(inviteCode(v.code)); }
 async function copyText(text, done = 'Copied') { try { await navigator.clipboard.writeText(text); toast(done); } catch { toast('Copy failed: select the text instead'); } }
 async function discover() {
   try {
     const d = await api('GET', '/discover');
-    const box = el('div', {}, el('p', { className: 'fine', textContent: d.ranking }), d.communities.length ? null : el('p', { textContent: 'No public communities yet. Owners can opt in from Manage.' }),
+    const box = el('div', {}, el('p', { className: 'fine', textContent: d.ranking }), d.communities.length ? null : el('p', { textContent: 'No public runes yet. Owners can opt in from Manage.' }),
       ...d.communities.map((c) => item(el('span', {}, el('b', { textContent: c.name }), ...commBadge(c), ` · ${c.members} members · ${c.active} active this week`, c.description ? el('div', { className: 'fine', textContent: c.description }) : null),
         c.joined ? el('span', { textContent: 'Joined' }) : btn('Join', async () => { try { await api('POST', `/communities/${c.id}/join`); closeDlg(); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }, ''))));
-    await ask('Discover communities', [], { content: box });
+    await ask('Discover runes', [], { content: box });
   } catch (e) { toast(e.message); }
 }
 $('#newChannel').onclick = async () => {
@@ -2603,7 +2603,7 @@ async function allBadges() {
   const how = (id) => mine.has(id) ? 'You have this.' : id === 'og' && !st.og ? 'All 1,000 have been given.' : ['early-alpha', 'alpha', 'beta'].includes(id) && st.phase !== id ? (['early-alpha', 'alpha', 'beta'].indexOf(id) < ['early-alpha', 'alpha', 'beta'].indexOf(st.phase) ? 'This time is over.' : 'Comes later.') : BADGES[id][2];
   await ask('Badges', [], { content: el('div', {}, el('ul', { className: 'badgelist' }, ...Object.keys(BADGES).map((id) => el('li', { className: mine.has(id) ? 'got' : '' }, pin(id), el('span', {}, el('b', { textContent: BADGES[id][0] }), el('span', { textContent: BADGES[id][1] }), el('small', { textContent: how(id) }))))), mine.has('verified') ? null : btn('Get verified', () => { closeDlg(); getVerified(); }, 'btn')) });
 }
-const VERIFY_KINDS = [['', 'Choose one'], ['creator', 'I make videos, streams, music or art'], ['community', 'I run a community'], ['project', 'I represent a project, team or business'], ['known', 'People often pretend to be me']];
+const VERIFY_KINDS = [['', 'Choose one'], ['creator', 'I make videos, streams, music or art'], ['community', 'I run a rune'], ['project', 'I represent a project, team or business'], ['known', 'People often pretend to be me']];
 async function getVerified(kept = {}) {
   let v; try { v = await api('GET', '/me/verification'); } catch (e) { return toast(e.message); }
   if (v.verified) return void await ask('You are verified', [], { content: el('div', { className: 'bigpin' }, pin('verified'), el('p', { textContent: 'The badge shows next to your name.' })) });
@@ -2621,12 +2621,12 @@ async function communityBadge(c, kept = {}) {
   const row = (id) => { const has = v.badge === id, needs = v.needs[id]; return el('li', { className: 'got' }, communityPin(id), el('span', {}, el('b', { textContent: COMMUNITY_BADGES[id][0] }), el('span', { textContent: COMMUNITY_BADGES[id][1] }),
     has ? el('small', { textContent: `${c.name} has this badge.` }) : needs.length ? el('small', {}, 'Before you can apply:', el('ul', {}, ...needs.map((t) => el('li', { textContent: t })))) : el('span', {}, btn(id === 'partner' ? 'Become a partner' : 'Get verified', () => { closeDlg(); apply(id); }, 'btn')))); };
   const apply = async (kind) => {
-    const f = await ask(kind === 'partner' ? 'Become a partner' : 'Verify ' + c.name, [{ name: 'links', label: kind === 'partner' ? 'Links about you or the community (optional, up to three)' : 'Your own page (one to three links, with a space between)', placeholder: 'https://', max: 920, required: kind !== 'partner', value: kept.links }, { name: 'body', label: kind === 'partner' ? 'What is your community about, and how do you keep it friendly?' : 'Who or what is this the home of?', max: 600, value: kept.body }], { ok: 'Apply', content: el('div', {}, kind === 'partner' ? null : el('p', {}, el('b', { textContent: 'Prove it is yours: ' }), `put an invite to ${c.name} on one of those pages. You can remove it afterwards.`), el('p', { className: 'fine', textContent: 'Never send a photo of an ID, your address, your school or a password. Nobody at Converune will ask for them, or for money.' })) });
+    const f = await ask(kind === 'partner' ? 'Become a partner' : 'Verify ' + c.name, [{ name: 'links', label: kind === 'partner' ? 'Links about you or the rune (optional, up to three)' : 'Your own page (one to three links, with a space between)', placeholder: 'https://', max: 920, required: kind !== 'partner', value: kept.links }, { name: 'body', label: kind === 'partner' ? 'What is your rune about, and how do you keep it friendly?' : 'Who or what is this the home of?', max: 600, value: kept.body }], { ok: 'Apply', content: el('div', {}, kind === 'partner' ? null : el('p', {}, el('b', { textContent: 'Prove it is yours: ' }), `put an invite to ${c.name} on one of those pages. You can remove it afterwards.`), el('p', { className: 'fine', textContent: 'Never send a photo of an ID, your address, your school or a password. Nobody at Converune will ask for them, or for money.' })) });
     if (!f) return; try { await api('POST', `/communities/${c.id}/badge`, { kind, about: f.body, links: (f.links ?? '').split(/\s+/).filter(Boolean) }); toast('Sent. Somebody will read it in the next few days.'); } catch (e) { toast(e.message); kept = f; return apply(kind); }
   };
   if (kept.kind) return apply(kept.kind);
-  await ask('Community badges', [], { content: el('div', {}, v.request?.status === 'declined' && v.request.note ? el('p', { className: 'fine', textContent: 'Last time: ' + v.request.note }) : null, el('ul', { className: 'badgelist' }, row('verified'), row('partner')),
-    el('p', { className: 'fine', textContent: 'A community has one badge at a time. While it has one its name cannot change, and the badge goes when somebody else takes over.' }), v.badge && !c.official ? btn('Give up the badge', async () => { closeDlg(); if (await ask('Give up the badge?', [], { needsOk: true, ok: 'Give it up', content: el('p', { textContent: `${c.name} would have to apply again to get it back.` }) })) { try { await api('DELETE', `/communities/${c.id}/badge`); toast('The badge is gone'); await refresh(); } catch (e) { toast(e.message); } } }, 'danger') : null) });
+  await ask('Rune badges', [], { content: el('div', {}, v.request?.status === 'declined' && v.request.note ? el('p', { className: 'fine', textContent: 'Last time: ' + v.request.note }) : null, el('ul', { className: 'badgelist' }, row('verified'), row('partner')),
+    el('p', { className: 'fine', textContent: 'A rune has one badge at a time. While it has one its name cannot change, and the badge goes when somebody else takes over.' }), v.badge && !c.official ? btn('Give up the badge', async () => { closeDlg(); if (await ask('Give up the badge?', [], { needsOk: true, ok: 'Give it up', content: el('p', { textContent: `${c.name} would have to apply again to get it back.` }) })) { try { await api('DELETE', `/communities/${c.id}/badge`); toast('The badge is gone'); await refresh(); } catch (e) { toast(e.message); } } }, 'danger') : null) });
 }
 /** Says so once when a badge has arrived since last time on this device. */
 function newBadges() {
@@ -2641,7 +2641,7 @@ async function showProfile(username, anchor = null) {
   const banner = el('div', { className: 'pbanner' }); if (u.banner) api('GET', `/users/${u.id}/image?kind=banner`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('x')))).then((b) => banner.prepend(el('img', { src: URL.createObjectURL(b), alt: '' })), () => {});
   const round = (ic, label, onclick) => { const b = el('button', { type: 'button', title: label, 'aria-label': label, onclick }); b.append(icon(ic)); return b; };
   const setRoles = async () => {
-    const { roles } = await api('GET', `/communities/${S.cur.id}/roles`), mem = roster.list.find((x) => x.id === u.id); if (!roles.length) return toast('Create a role first in Manage community');
+    const { roles } = await api('GET', `/communities/${S.cur.id}/roles`), mem = roster.list.find((x) => x.id === u.id); if (!roles.length) return toast('Create a role first in Manage rune');
     const v = await ask('Roles: ' + u.username, [], { ok: 'Save', needsOk: true, content: el('fieldset', {}, ...roles.map((ro) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'r_' + ro.id, checked: !!mem?.roleIds?.includes(ro.id) }), ' ' + ro.name))) });
     if (v) try { await api('PUT', `/communities/${S.cur.id}/members/${u.id}/roles`, { roles: roles.filter((ro) => v['r_' + ro.id] === 'on').map((ro) => ro.id) }); refreshMembersSoon(true); toast('Roles updated'); } catch (e) { toast(e.message); }
   };
@@ -2662,7 +2662,7 @@ async function showProfile(username, anchor = null) {
   const card = el('div', { className: 'pcard' }, banner, tools, el('div', { className: 'phead' }, head, u.status ? el('p', { className: 'pstatus', textContent: u.status }) : null),
     el('div', { className: 'pname' }, el('b', {}, name, ...badgeEls(u.badges), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', {}, '@' + u.username, u.pronouns ? el('span', { textContent: u.pronouns }) : null)), badgeRow(u.badges, u.og), acts.length ? el('div', { className: 'pacts' }, ...acts) : null,
     el('div', { className: 'pbody' }, u.bio ? part('About me', el('p', { className: 'pbio', textContent: u.bio })) : mine ? part('About me', el('p', { className: 'pbio fine', textContent: 'Nothing here yet. Tell people what you are into.' })) : null,
-      part('Member since', el('dl', { className: 'psince' }, date('Converune', u.createdAt, el('img', { src: BASE + '/assets/brand/icon-48.png', alt: '', width: 22, height: 22 })), u.joined ? date(u.joined.name === 'Converune' ? 'This community' : u.joined.name, u.joined.at, el('span', { className: 'cini', textContent: initials(u.joined.name) })) : null)),
+      part('Member since', el('dl', { className: 'psince' }, date('Converune', u.createdAt, el('img', { src: BASE + '/assets/brand/icon-48.png', alt: '', width: 22, height: 22 })), u.joined ? date(u.joined.name === 'Converune' ? 'This rune' : u.joined.name, u.joined.at, el('span', { className: 'cini', textContent: initials(u.joined.name) })) : null)),
       u.roles.length || canRole ? part('Roles', el('div', { className: 'proles' }, ...u.roles.map((r) => { const s = el('span', {}, el('i'), r.name); if (r.color) s.style.setProperty('--role', r.color); return s; }), canRole ? el('button', { type: 'button', textContent: '+', title: 'Manage roles', 'aria-label': 'Manage roles', onclick: then(setRoles) }) : null)) : null,
       u.both.filter((n) => n !== u.joined?.name).length ? part('You are both in', el('p', { className: 'pbio', textContent: u.both.filter((n) => n !== u.joined?.name).join(', ') })) : null, noteBox));
   card.style.setProperty('--vc', voiceOf(u.username)); const place = anchor ? popFrom(anchor, true) : null;
@@ -2743,7 +2743,7 @@ $('#people').onclick = async () => {
       }
     } else {
       verBox.append(section('Lost access to this conversation?'),
-        el('p',{textContent:'If you still have another trusted device, link this device from People there. Otherwise request a replacement. Give this ID privately to your chat partner, group owner or community administrator. Requests expire in ten minutes.'}),
+        el('p',{textContent:'If you still have another trusted device, link this device from People there. Otherwise request a replacement. Give this ID privately to your chat partner, group owner or rune administrator. Requests expire in ten minutes.'}),
         el('code',{className:'blk',textContent:S.e2ee.deviceId}),
         btn('Request device replacement',async () => {
           const fields = isOwner || (dm?.owner && dm.kind === 'group') ? [{name:'reviewer',label:'Trusted member username to review this request',max:32}] : [];
@@ -2786,7 +2786,7 @@ $('#manage').onclick = async () => {
   async function fill() {
     box.replaceChildren();
     { const { emojis } = await api('GET', `/communities/${c.id}/emojis`).catch(() => ({ emojis: [] }));
-      box.append(section(`Custom emoji (${emojis.length}/50)`), el('p', { className: 'fine', textContent: 'Type :name: in a message to use one. Emoji are PNG, GIF or WebP up to 256 KB and are stored on the server, so everyone in the community can see them even if messages are encrypted.' }),
+      box.append(section(`Custom emoji (${emojis.length}/50)`), el('p', { className: 'fine', textContent: 'Type :name: in a message to use one. Emoji are PNG, GIF or WebP up to 256 KB and are stored on the server, so everyone in the rune can see them even if messages are encrypted.' }),
         ...emojis.map((e) => item(el('span', { className: 'emorow' }, emojiImg(e.name, e.id), ' :' + e.name + ':'), admin ? btn('Remove', async () => { try { await api('DELETE', `/emojis/${e.id}`); } catch (x) { toast(x.message); } fill(); }, 'danger') : null)),
         admin ? btn('Add emoji', () => { const f = el('input', { type: 'file', accept: 'image/png,image/gif,image/webp' }); f.onchange = async () => { const file = f.files[0]; if (!file) return; closeDlg(); const name = file.name.replace(/\.[^.]+$/, '').replace(/[^A-Za-z0-9_]/g, '_').slice(0, 32); const v = await ask('Emoji name', [{ name: 'name', label: 'Name (letters, numbers, underscores)', value: name, max: 32 }], { ok: 'Add' }); if (!v) return; const r = await api('POST', `/communities/${c.id}/emojis?name=${encodeURIComponent(v.name)}`, file).catch((x) => (toast(x.message), null)); if (r) { toast('Emoji added'); } $('#manage').click(); }; f.click(); }) : null); }
     if (!admin && hasPerm('manage_sounds')) {
@@ -2809,7 +2809,7 @@ $('#manage').onclick = async () => {
       const roleForm = async (ro) => {
         closeDlg();
         const boxes = perms.map((p) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'perm_' + p, checked: !!ro?.perms.includes(p) }), ' ' + p.replace('_', ' ')));
-        const pick = el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'selfAssign', checked: !!ro?.selfAssign }), ' Members can pick this role themselves (when they join, or later from the community menu). A pickable role cannot grant permissions.');
+        const pick = el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'selfAssign', checked: !!ro?.selfAssign }), ' Members can pick this role themselves (when they join, or later from the rune menu). A pickable role cannot grant permissions.');
         const v = await ask(ro ? 'Edit role' : 'New role', [{ name: 'name', label: 'Name', value: ro?.name ?? '', max: 32 }, { name: 'color', label: 'Colour', type: 'color', value: ro?.color || '#5b86ff' }], { ok: 'Save', content: el('div', {}, pick, el('fieldset', {}, el('legend', { textContent: 'Permissions (owners and admins always have all of them)' }), ...boxes)) });
         if (!v) return;
         const body = { name: v.name, color: v.color, perms: perms.filter((p) => v['perm_' + p] === 'on'), selfAssign: v.selfAssign === 'on' };
@@ -2848,7 +2848,7 @@ $('#manage').onclick = async () => {
           btn('Verification level', async () => { closeDlg(); const levels = [['0', 'None'], ['1', 'Account at least 5 minutes old'], ['2', 'Also a member here for 10 minutes']], cur = String(ob.verification ?? 0);
             const v = await ask('Who can post', [{ name: 'level', label: 'New people must wait. Admins, bots and anyone you gave a role are exempt.', type: 'select', options: [...levels].sort((a, b) => (b[0] === cur) - (a[0] === cur)) }], { ok: 'Save' }); if (!v) return;
             try { await api('PUT', `/communities/${c.id}/onboarding`, { welcome: ob.welcome, rules: ob.rules, required: ob.required, verification: Number(v.level) }); toast('Saved'); } catch (e) { toast(e.message); } }),
-          section('Auto-moderation'), el('p', { className: 'fine', textContent: am.encrypted ? 'This community is end-to-end encrypted, so the server cannot read messages and auto-moderation cannot run. It works in unencrypted communities only.' : 'Blocks messages from members (not admins) before they are stored. Each block is recorded in the audit log without the message text.' }),
+          section('Auto-moderation'), el('p', { className: 'fine', textContent: am.encrypted ? 'This rune is end-to-end encrypted, so the server cannot read messages and auto-moderation cannot run. It works in unencrypted runes only.' : 'Blocks messages from members (not admins) before they are stored. Each block is recorded in the audit log without the message text.' }),
           am.encrypted ? null : btn('Edit rules for blocking', async () => { closeDlg();
             const yes = (on) => (on ? [['yes', 'Yes'], ['no', 'No']] : [['no', 'No'], ['yes', 'Yes']]), mins = [['0', 'Only block the message'], ['5', 'Also time out for 5 minutes'], ['60', 'Also time out for 1 hour'], ['1440', 'Also time out for 1 day']], cur = String(am.timeoutMinutes ?? 0);
             const given = roles.filter((x) => !x.selfAssign);
@@ -2878,7 +2878,7 @@ $('#manage').onclick = async () => {
           btn('Authorize command app',async () => {
             closeDlg();
             const v = await ask('Authorize commands in #'+channel.name,[{name:'username',label:'Bot username',max:32}],
-              {ok:'Authorize',content:el('p',{textContent:'When invoked the bot gets arguments, the calling username and ID, and channel and community IDs. It can respond privately once.'})});
+              {ok:'Authorize',content:el('p',{textContent:'When invoked the bot gets arguments, the calling username and ID, and channel and rune IDs. It can respond privately once.'})});
             if (v) try { await api('POST',path,v); await loadCommands(); toast('App authorized'); } catch(e) { toast(e.message); }
           }));
       }
@@ -2893,7 +2893,7 @@ $('#manage').onclick = async () => {
         } catch(e) {toast(e.message);}
       }));
       box.append(section('Invite people'), btn('Create invite code', invitePeople, ''),
-        section('Template'), el('p', { className: 'fine', textContent: 'Share this community\'s layout: channel names, categories and roles. Messages, members and channel permissions are never included. Anyone with the link can see the layout.' }),
+        section('Template'), el('p', { className: 'fine', textContent: 'Share this rune\'s layout: channel names, categories and roles. Messages, members and channel permissions are never included. Anyone with the link can see the layout.' }),
         (() => { const out = el('div'); const show = (code) => out.replaceChildren(...(code ? [el('code', { className: 'vlink', textContent: location.origin + BASE + '/app#/template/' + code }), el('div', { className: 'row' }, btn('Copy link', () => copyText(location.origin + BASE + '/app#/template/' + code, 'Template link copied'), ''), btn('Update from current layout', save), btn('Delete template', async () => { try { await api('DELETE', `/communities/${c.id}/template`); show(null); toast('Template deleted'); } catch (e) { toast(e.message); } }, 'danger'))] : [btn('Save as template', save, '')]));
           async function save() { try { const d = await api('POST', `/communities/${c.id}/template`); show(d.code); toast('Template saved'); } catch (e) { toast(e.message); } }
           api('GET', `/communities/${c.id}/template`).then((d) => show(d.code)).catch(() => out.replaceChildren()); return out; })(),
@@ -2905,7 +2905,7 @@ $('#manage').onclick = async () => {
       const { reports } = await api('GET', `/communities/${c.id}/reports`);
       box.append(section(`Reports (${reports.length})`), ...(reports.length ? reports.map((r) => item(el('span', {}, el('b', { textContent: 'Reason: ' }), r.reason, el('div', { className: 'fine', textContent: 'Message: ' + r.snapshot.slice(0, 200) })),
         btn('Delete message', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'delete' }); fill(); }, 'danger'), btn('Dismiss', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'dismiss' }); fill(); }))) : [el('p', { className: 'fine', textContent: 'No open reports.' })]));
-      if (c.e2ee) { box.append(section('Encryption'), el('p', { className: 'fine', textContent: 'This community is end-to-end encrypted. Webhooks, bots, public listing and server search are off because the server cannot read messages. Names, channels and who is a member stay visible to the server.' })); }
+      if (c.e2ee) { box.append(section('Encryption'), el('p', { className: 'fine', textContent: 'This rune is end-to-end encrypted. Webhooks, bots, public listing and server search are off because the server cannot read messages. Names, channels and who is a member stay visible to the server.' })); }
       const { webhooks } = c.e2ee ? { webhooks: [] } : await api('GET', `/communities/${c.id}/webhooks`);
       if (!c.e2ee) box.append(section('Webhooks'), ...webhooks.map((w) => item(el('span', { textContent: `${w.name} → #${c.channels.find((x) => x.id === w.channel_id)?.name ?? '?'}` }), btn('Delete', async () => { await api('DELETE', `/webhooks/${w.id}`); fill(); }, 'danger'))),
         btn('Create webhook', async () => {
@@ -2914,16 +2914,16 @@ $('#manage').onclick = async () => {
         }));
       const { entries } = await api('GET', `/communities/${c.id}/audit`);
       box.append(auditList(entries));
-      box.append(section('Community artwork'),el('p',{className:'fine',textContent:'Members can see these images. Stored on this server without end-to-end encryption.'}),
+      box.append(section('Rune artwork'),el('p',{className:'fine',textContent:'Members can see these images. Stored on this server without end-to-end encryption.'}),
         el('div',{className:'row'},...['icon','banner'].flatMap(kind => [btn('Upload '+kind,() => changeArt(c,kind)),c.art?.[kind] ? btn('Remove '+kind,() => changeArt(c,kind,true)) : null])));
-      box.append(section('Community'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit community', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
+      box.append(section('Rune'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit rune', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
         btn('Export structure (JSON)', async () => { const r = await api('GET', `/communities/${c.id}/export`, undefined, true); download('converune-community.json', await r.text()); }),
         owner ? btn('Verified and partner badges', () => { closeDlg(); communityBadge(c); }) : null,
         owner && !c.e2ee ? btn(c.public ? 'Make private' : 'List in Discover', async () => { await api('PATCH', `/communities/${c.id}`, { public: !c.public }).catch((e) => toast(e.message)); await refresh(); closeDlg(); }) : null));
     }
-    box.append(section('Leave'), el('div', { className: 'row' }, !owner ? btn('Leave community', async () => { await api('POST', `/communities/${c.id}/leave`).catch((e) => toast(e.message)); closeDlg(); S.cur = null; S.chan = null; refresh(); }, 'danger') : null,
+    box.append(section('Leave'), el('div', { className: 'row' }, !owner ? btn('Leave rune', async () => { await api('POST', `/communities/${c.id}/leave`).catch((e) => toast(e.message)); closeDlg(); S.cur = null; S.chan = null; refresh(); }, 'danger') : null,
       owner ? btn('Transfer ownership', async () => { closeDlg(); const ms = (await fetchMembers(c.id)).filter((m) => m.id !== S.me.id && !m.bot); const v = await ask('Transfer ownership', [{ name: 'userId', label: 'New owner', type: 'select', options: ms.map((m) => [m.id, m.username]) }], { ok: 'Transfer' }); if (v) { await api('POST', `/communities/${c.id}/transfer`, v).catch((e) => toast(e.message)); refresh(); } }) : null,
-      owner ? btn('Delete community', async () => { closeDlg(); const v = await ask('Delete community', [{ name: 'confirm', label: `Type "${c.name}" to confirm. This deletes every message and file permanently.`, max: 64 }], { ok: 'Delete forever' }); if (v?.confirm === c.name) { await api('DELETE', `/communities/${c.id}`).catch((e) => toast(e.message)); S.cur = null; S.chan = null; refresh(); } }, 'danger') : null));
+      owner ? btn('Delete rune', async () => { closeDlg(); const v = await ask('Delete rune', [{ name: 'confirm', label: `Type "${c.name}" to confirm. This deletes every message and file permanently.`, max: 64 }], { ok: 'Delete forever' }); if (v?.confirm === c.name) { await api('DELETE', `/communities/${c.id}`).catch((e) => toast(e.message)); S.cur = null; S.chan = null; refresh(); } }, 'danger') : null));
   }
   await ask('Manage · ' + c.name, [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
 };
@@ -3062,7 +3062,7 @@ $('#settings').onclick = async () => {
         }),
         btn('Suspend / unsuspend user', async () => { closeDlg(); const v = await ask('Suspend or unsuspend', [{ name: 'u', label: 'Username', max: 32 }, { name: 'act', label: 'Action', type: 'select', options: [['suspend', 'Suspend (signs them out everywhere)'], ['unsuspend', 'Unsuspend']] }], { ok: 'Apply' }); if (v) api('POST', `/admin/users/${encodeURIComponent(v.u)}/suspend`, { suspended: v.act === 'suspend' }).then(() => toast('Done'), (e) => toast(e.message)); }))] : []),
       section('About'),
-      el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Direct messages and encrypted communities use end-to-end encryption (unaudited library). Open communities are server-readable.'),
+      el('p', { className: 'fine' }, el('a', { href: BASE + '/legal/terms', textContent: 'Terms', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/privacy', textContent: 'Privacy', target: '_blank' }), ' · ', el('a', { href: BASE + '/legal/guidelines', textContent: 'Guidelines', target: '_blank' }), ' · Public alpha. Direct messages and encrypted runes use end-to-end encryption (unaudited library). Open runes are server-readable.'),
       section('Switch accounts'),
       ...savedAccounts().filter((a) => a.id !== S.me.id).map((a) => item(el('span', { textContent: a.username }), btn('Switch', () => switchAccount(a)))),
       el('p', { className: 'fine', textContent: savedAccounts().length >= MAX_ACCOUNTS ? `Up to ${MAX_ACCOUNTS} accounts can stay signed in on this device.` : 'Accounts you add stay signed in on this device so you can switch without your password. Signing out removes only the current one.' }),
@@ -3620,7 +3620,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ---------- chrome set-up ----------
-for (const [id, name, label] of [['#eventsbtn', 'cal', 'Events'], ['#callbtn', 'phone', 'Start a call'], ['#chanset', 'gear', 'Channel settings'], ['#pinsbtn', 'pin', 'Pinned messages'], ['#schedbtn', 'clock', 'Scheduled messages'], ['#send', 'send', 'Send'], ['#emobtn', 'smile', 'Emoji'], ['#attach', 'plus', 'Attach media'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage community'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
+for (const [id, name, label] of [['#eventsbtn', 'cal', 'Events'], ['#callbtn', 'phone', 'Start a call'], ['#chanset', 'gear', 'Channel settings'], ['#pinsbtn', 'pin', 'Pinned messages'], ['#schedbtn', 'clock', 'Scheduled messages'], ['#send', 'send', 'Send'], ['#emobtn', 'smile', 'Emoji'], ['#attach', 'plus', 'Attach media'], ['#people', 'users', 'People and encryption codes'], ['#manage', 'sliders', 'Manage rune'], ['#settings', 'gear', 'Settings'], ['#vleave', 'leave', 'Leave voice'], ['#togglemembers', 'users', 'Show or hide member list']]) setIcon($(id), name, label);
 setIcon($('#newChannel'), 'plus', 'New channel'); updateMicUI(); syncMediaButtons();
 const syncMembersToggle = () => { $('#app').classList.toggle('withmembers', prefs.members); $('#togglemembers').setAttribute('aria-pressed', String(prefs.members)); };
 $('#togglemembers').onclick = () => { prefs.members = !prefs.members; savePrefs(); syncMembersToggle(); };

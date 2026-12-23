@@ -23,5 +23,5 @@ try {
   await A.goto(base + '/'); await A.waitForSelector('#enterNote:has-text("signed in here as Otis")');
   await B.evaluate(() => (document.querySelector('#settings') as HTMLElement).click()); await B.click('dialog button:has-text("Open on my phone")'); await B.waitForSelector('dialog svg.qr path');
   if (process.env.SHOTS) { await B.waitForTimeout(400); await B.screenshot({ path: process.env.SHOTS + '/qr.png' }); }
-  console.log('front page: name, rune, straight into the official community, second device by code OK');
+  console.log('front page: name, rune, straight into the official rune, second device by code OK');
 } finally { await browser.close(); await app.close(); rmSync(dir, { recursive: true, force: true }); }

@@ -8,7 +8,7 @@ const open = async (o: any) => { const p = await (await b.newContext({ ...o, per
 const over = (p: any, a: string, c: string) => p.evaluate(([a, c]: string[]) => { const x = document.querySelector(a)!.getBoundingClientRect(), y = document.querySelector(c)!.getBoundingClientRect(); return x.left < y.right && y.left < x.right && x.top < y.bottom && y.top < x.bottom; }, [a, c]);
 try {
   const host = await reg(base, 'maya'), H = await open(devices['Desktop Chrome']); await H.addInitScript((t: string) => localStorage.setItem('cc_token', t), host.token); await H.goto(base + '/app'); await H.waitForSelector('#conn.on');
-  await H.click('button[title="Create community"]'); await H.fill('dialog[open] input[name=name]', 'Film Club'); await H.click('dialog[open] button:has-text("Create")'); await H.waitForSelector('#cname:has-text("Film Club")');
+  await H.click('button[title="Create rune"]'); await H.fill('dialog[open] input[name=name]', 'Film Club'); await H.click('dialog[open] button:has-text("Create")'); await H.waitForSelector('#cname:has-text("Film Club")');
   const hSay = async (t: string) => { await H.waitForSelector('#text:not([disabled])'); await H.fill('#text', t); await H.press('#text', 'Enter'); await H.waitForSelector(`#msgs li:has-text("${t}")`); }; await hSay('only for early people');
   const c = (await call(base, 'GET', '/communities', host.token)).data.communities.find((x: any) => x.name === 'Film Club'), code = (await call(base, 'POST', `/communities/${c.id}/invites`, host.token, {})).data.code; await call(base, 'POST', `/communities/${c.id}/channels`, host.token, { name: 'Lounge', kind: 'voice' });
 

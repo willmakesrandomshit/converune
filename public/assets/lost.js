@@ -6,7 +6,7 @@ aurora($('#aurora'));
 let path = location.pathname; try { path = decodeURIComponent(path); } catch { /* shown as it is */ }
 path = path.slice(BASE.length) || '/'; const short = path.length > 40 ? path.slice(0, 39) + '…' : path;
 $('#stone').replaceChildren(runeSvg(path));
-$('#carved').prepend(document.createTextNode('That rune is carved from '), Object.assign(document.createElement('b'), { textContent: short }), document.createTextNode(', the address you opened. '));
+$('#carved').prepend(document.createTextNode('That mark is carved from '), Object.assign(document.createElement('b'), { textContent: short }), document.createTextNode(', the address you opened. '));
 
 const PAGES = { app: 'the app', admin: 'the admin page', compare: 'the comparison with Discord', docs: 'the documentation', security: 'privacy and security', roadmap: 'the roadmap', changelog: 'the changelog', contribute: 'how to contribute', download: 'the download page', brand: 'the brand page', safety: 'staying safe', badges: 'badges and verification', 'legal/terms': 'the terms', 'legal/privacy': 'the privacy policy', 'legal/guidelines': 'the community guidelines', 'legal/copyright': 'copyright' };
 /** How many letters have to change to get from one word to the other. */

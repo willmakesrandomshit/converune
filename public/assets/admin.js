@@ -18,7 +18,7 @@ const when = (t) => t ? new Date(t).toLocaleDateString() : '';
 
 async function loadStats() {
   const s = await api('GET', '/admin/stats'); const dl = $('#stats'); dl.replaceChildren();
-  for (const [k, v] of [['Users', s.users], ['Communities', s.communities], ['Messages', s.messages], ['Online', s.online], ['Sockets', s.sockets]])
+  for (const [k, v] of [['Users', s.users], ['Runes', s.communities], ['Messages', s.messages], ['Online', s.online], ['Sockets', s.sockets]])
     dl.append(el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: String(v) })));
 }
 async function loadReports() {
@@ -97,7 +97,7 @@ async function loadRunes() {
   $('#badged').replaceChildren(...badged.map((b) => el('li', {}, el('b', { textContent: b.name }), ` · ${b.badge === 'partner' ? 'Partner' : 'Verified'} · ${b.members} members · owner ${b.owner} `, el('button', { className: 'ghost', textContent: 'Take away', ariaLabel: 'Take the badge from ' + b.name, onclick: async () => { if (!confirm(`Take the badge from ${b.name}?`)) return; try { await api('POST', '/admin/community-badges', { communityId: b.id, badge: null }); say(`${b.name}: badge taken away.`); loadRunes(); } catch (e) { say(e.message); } } }))));
 }
 $('#runeform').addEventListener('submit', async (e) => { e.preventDefault(); const f = e.target; try { const d = await api('POST', '/admin/community-badges', Object.fromEntries(new FormData(f))); f.reset(); $('#runemsg').textContent = `${d.name} has its badge.`; loadRunes(); } catch (x) { $('#runemsg').textContent = x.message; } });
-const KINDS = { creator: 'Makes videos, streams, music or art', community: 'Runs a community', project: 'Project, team or business', known: 'People pretend to be them' };
+const KINDS = { creator: 'Makes videos, streams, music or art', community: 'Runs a rune', project: 'Project, team or business', known: 'People pretend to be them' };
 async function loadVerify() {
   const { requests } = await api('GET', '/admin/verification'), ul = $('#verify'); ul.replaceChildren(); $('#noverify').hidden = requests.length > 0;
   for (const r of requests) {

@@ -68,7 +68,7 @@ export function layoutFrom(guild: any, allPerms: string[]): Layout {
   });
   const sections = [{ category: null as string | null, channels: inside(null) }, ...cats.map((k) => ({ category: text(k.name, 64) || 'category', channels: inside(k.id) }))].filter((s) => s.category || s.channels.length);
   if (left === MAX_CHANNELS) sections.unshift({ category: null, channels: [['general', 'text']] });
-  return { name: text(guild?.name, 64) || 'My community', sections, roles, skipped: usable.length - (MAX_CHANNELS - left) };
+  return { name: text(guild?.name, 64) || 'My rune', sections, roles, skipped: usable.length - (MAX_CHANNELS - left) };
 }
 
 /** Only ever talks to Discord's public template address, without cookies or a login. */

@@ -30,7 +30,7 @@ export function createBridge(d: { one: any; all: any; run: any; tx: any; str: an
       if (method === 'GET') return [200, { available: available(), bridge: shape(bridgeOf(channel.id)) ?? null }] as const;
       if (method === 'DELETE') { const b = bridgeOf(channel.id); if (b) { this.remove(b); d.audit(channel.community_id, uid, 'bridge.remove', channel.id, b.discord_name); } return [200, { ok: true }] as const; }
       if (!available()) throw new HttpError(400, 'this server has no Discord bridge');
-      if (channel.e2ee) throw new HttpError(400, 'encrypted communities cannot be bridged: the server cannot read them');
+      if (channel.e2ee) throw new HttpError(400, 'encrypted runes cannot be bridged: the server cannot read them');
       if (channel.kind !== 'text') throw new HttpError(400, 'only text channels can be bridged');
       if (bridgeOf(channel.id)) throw new HttpError(409, 'this channel is already connected');
       d.lim(`bridge:${uid}`, 10, 3600_000);

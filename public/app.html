@@ -28,10 +28,10 @@
     <label>What should people call you? <input name="name" autocomplete="nickname" required maxlength="40" enterkeyhint="go"></label>
     <button id="joinGo">Join</button>
     <p id="joinErr" role="alert"></p>
-    <p class="fine">No email, phone number or password needed. Guests can be in 2 communities; set a password any time to keep the account and join more. By joining you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>. <a href="%BASE%/safety">Staying safe</a></p>
+    <p class="fine">No email, phone number or password needed. Guests can be in 2 runes; set a password any time to keep the account and join more. By joining you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>. <a href="%BASE%/safety">Staying safe</a></p>
     <button type="button" id="joinSignIn" class="link">I already have an account</button>
   </form>
-  <p class="tag" id="authTag">Public alpha. Your community, your rules. No ads, no tracking.</p>
+  <p class="tag" id="authTag">Public alpha. Your rune, your rules. No ads, no tracking.</p>
   <form id="authForm">
     <label><span id="nameLabel">Username</span> <input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
     <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="10" maxlength="200"></label>
@@ -50,9 +50,9 @@
   </form>
 </main>
 <div id="app" hidden>
-  <nav id="communities" aria-label="Communities and direct messages"></nav>
+  <nav id="communities" aria-label="Runes and direct messages"></nav>
   <aside id="channels" aria-label="Channels">
-    <header class="chead"><span id="cname"></span><span class="hacts"><button id="newChannel" class="ghost icon" aria-label="New channel"></button><button id="people" class="ghost icon" aria-label="People and encryption codes"></button><button id="manage" class="ghost icon" aria-label="Manage community"></button></span></header>
+    <header class="chead"><span id="cname"></span><span class="hacts"><button id="newChannel" class="ghost icon" aria-label="New channel"></button><button id="people" class="ghost icon" aria-label="People and encryption codes"></button><button id="manage" class="ghost icon" aria-label="Manage rune"></button></span></header>
     <button id="invitebtn" class="ghost" hidden>Invite people</button>
     <ul id="clist"></ul>
     <div id="voicebar" hidden>
@@ -66,7 +66,7 @@
     <header>
       <button id="menu" class="ghost" aria-label="Open channel list" aria-expanded="false">&#9776;</button>
       <span id="chtitle"></span><span id="chtopic" class="chtopic"></span>
-      <form id="searchForm" role="search"><input id="search" type="search" placeholder="Search (Ctrl+Shift+F)" aria-label="Search this community" maxlength="100"></form>
+      <form id="searchForm" role="search"><input id="search" type="search" placeholder="Search (Ctrl+Shift+F)" aria-label="Search this rune" maxlength="100"></form>
       <span id="conn" role="status">offline</span>
       <button id="searchbtn" class="ghost icon" aria-label="Search" aria-expanded="false" aria-controls="searchForm"></button>
       <button id="inbox" class="ghost icon" aria-label="Inbox"></button>

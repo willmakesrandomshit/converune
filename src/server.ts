@@ -130,7 +130,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const rules = one<any>('SELECT join_limit,paused_until FROM communities WHERE id=?',cid);
     if (rules.paused_until > now()) throw new HttpError(403,'new members temporarily paused');
     if (rules.join_limit && one<any>('SELECT COUNT(*) AS n FROM members WHERE community_id=? AND joined_at>? AND role=?',cid,now()-60000,'member').n >= rules.join_limit)
-      throw new HttpError(429,'community join limit reached, try again later');
+      throw new HttpError(429,'rune join limit reached, try again later');
   }
   // Verification level: 1 = the account must be 5 minutes old, 2 = also 10 minutes in this community. Admins, bots and anyone given a role by an admin are exempt; roles people pick themselves do not count.
   function checkVerified(cid: string, uid: string) {
@@ -139,7 +139,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const x = one<any>('SELECT u.created_at, u.is_bot, m.joined_at FROM users u JOIN members m ON m.user_id = u.id AND m.community_id = ? WHERE u.id = ?', cid, uid);
     if (!x || x.is_bot) return;
     const wait = Math.max(x.created_at + 5 * 60_000, level > 1 ? x.joined_at + 10 * 60_000 : 0) - now();
-    if (wait > 0) throw new HttpError(403, `this community asks new people to wait before posting: ${Math.ceil(wait / 60_000)} min left`);
+    if (wait > 0) throw new HttpError(403, `this rune asks new people to wait before posting: ${Math.ceil(wait / 60_000)} min left`);
   }
   // like requireRole(…, 'admin') but also satisfied by a custom role holding the permission; returns an effective role for rank checks
   function requirePerm(cid: string, uid: string, perm: string) {
@@ -352,7 +352,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function checkGuest(uid: string) {
     if (!isGuest(uid)) return;
     const n = one<{ n: number }>("SELECT COUNT(*) AS n FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.kind = 'community' AND c.id != ?", uid, officialId() ?? '')!.n;
-    if (n >= GUEST_COMMUNITIES) throw new HttpError(403, `Guests can be in ${GUEST_COMMUNITIES} communities at a time. Keep your account to join more, or leave one first`, { guest: true });
+    if (n >= GUEST_COMMUNITIES) throw new HttpError(403, `Guests can be in ${GUEST_COMMUNITIES} runes at a time. Keep your account to join more, or leave one first`, { guest: true });
   }
   /** True, or an error the app understands: `legacy` asks it to send the password itself one last time, after which only the derived half is stored. */
   async function checkPassword(u: any, given: unknown): Promise<boolean> {
@@ -584,13 +584,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!b.quiet && one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND author_id = ? AND quiet = 0', ch.id, user.id).n >= 3) throw new HttpError(403, NOT_YET);
     }
     const mem = one<{ timeout_until: number | null }>('SELECT timeout_until FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
-    if (mem?.timeout_until && mem.timeout_until > now()) throw new HttpError(403, 'you are timed out in this community');
+    if (mem?.timeout_until && mem.timeout_until > now()) throw new HttpError(403, 'you are timed out in this rune');
     if (role(ch.community_id, user.id) && !chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot send messages in this channel');
     if (ch.kind === 'announce' && !can(ch.community_id, user.id, 'post_announcements')) throw new HttpError(403, 'only admins and authorized roles can post in an announcement channel');
     const cm = one<any>('SELECT kind, rules_required_at FROM communities WHERE id = ?', ch.community_id);
     if (cm?.kind === 'community' && cm.rules_required_at) {
       const mm = one<any>('SELECT joined_at, rules_accepted_at, role FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
-      if (mm && mm.role === 'member' && !one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', user.id) && mm.joined_at >= cm.rules_required_at && !mm.rules_accepted_at) throw new HttpError(403, 'accept the community rules to post');
+      if (mm && mm.role === 'member' && !one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', user.id) && mm.joined_at >= cm.rules_required_at && !mm.rules_accepted_at) throw new HttpError(403, 'accept the rune rules to post');
     }
     checkVerified(ch.community_id, user.id);
     const slow = one<{ slowmode: number }>('SELECT slowmode FROM channels WHERE id = ?', ch.id)?.slowmode ?? 0;
@@ -840,7 +840,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const given = Buffer.from(sha(r![2])), real = Buffer.from(wh?.token_hash ?? '0'.repeat(64));
       if (!wh || !timingSafeEqual(given, real)) throw new HttpError(404, 'not found');
       lim(`wh:${wh.id}`, 60, 60_000);
-      if (!role(wh.community_id, wh.bot_user_id)) throw new HttpError(410, 'webhook bot was removed from the community');
+      if (!role(wh.community_id, wh.bot_user_id)) throw new HttpError(410, 'webhook bot was removed from the rune');
       const b = await jbody(req);
       return postMessage({ id: wh.bot_user_id }, { id: wh.channel_id, community_id: wh.community_id, kind: 'text' }, { content: b.content });
     }
@@ -1147,7 +1147,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!/^[A-Za-z0-9_]{2,32}$/.test(name)) throw new HttpError(400, 'sound names are 2 to 32 letters, numbers or underscores');
       const buf = await readBody(req, 200 * 1024), mime = sniffAudio(buf);
       if (!mime) throw new HttpError(415, 'sounds must be MP3, OGG, WAV or WebM audio up to 200 KB');
-      if (one<any>('SELECT COUNT(*) AS n FROM sounds WHERE community_id = ?', r![1]).n >= 20) throw new HttpError(400, 'a community can have at most 20 sounds');
+      if (one<any>('SELECT COUNT(*) AS n FROM sounds WHERE community_id = ?', r![1]).n >= 20) throw new HttpError(400, 'a rune can have at most 20 sounds');
       if (one('SELECT 1 FROM sounds WHERE community_id = ? AND name = ?', r![1], name)) throw new HttpError(409, 'a sound with that name already exists');
       const id = randomUUID();
       run('INSERT INTO sounds (id, community_id, name, mime, data, created_by, created_at) VALUES (?,?,?,?,?,?,?)', id, r![1], name, mime, buf, user.id, now());
@@ -1174,7 +1174,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const bot = one('SELECT id,username FROM users WHERE username=? AND is_bot=1 AND owner_user_id IS NOT NULL AND deleted_at IS NULL AND suspended=0',String(b.username));
       if (!bot) throw new HttpError(404,'App unavailable');
       if (method === 'POST') {
-        if (role(ch.community_id,bot.id)) throw new HttpError(409,'This bot already has community membership');
+        if (role(ch.community_id,bot.id)) throw new HttpError(409,'This bot already has rune membership');
         run('INSERT OR IGNORE INTO command_grants VALUES(?,?)',ch.id,bot.id);
       } else {
         run('DELETE FROM command_grants WHERE channel_id=? AND bot_id=?',ch.id,bot.id);
@@ -1290,7 +1290,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200,{commands:[...commands,...scoped].map(c => ({...c,options:JSON.parse(c.options)}))}];
     }
     if (method === 'POST' && m(`/channels/${ID}/commands`)) {
-      const ch = channelFor(r![1], user.id); if (commKind(ch.community_id) !== 'community') throw new HttpError(400, 'commands work in communities'); lim(`cmd:${user.id}`, 30, 60_000);
+      const ch = channelFor(r![1], user.id); if (commKind(ch.community_id) !== 'community') throw new HttpError(400, 'commands work in runes'); lim(`cmd:${user.id}`, 30, 60_000);
       if (!chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot send messages in this channel');
       const b = await jbody(req), name = String(b.name ?? '').toLowerCase(), args = typeof b.args === 'string' ? b.args.slice(0, 1000) : '';
       channelFor(ch.id,user.id);
@@ -1641,7 +1641,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!(await checkPassword(u, b.password))) throw new HttpError(401, 'invalid password');
       if (u.totp_enabled && totpVerify(u.totp_secret, String(b.totp ?? '')) === null) throw new HttpError(401, 'two-factor code required', { totp: true });
       const owned = ownedWithOthers(user.id);
-      if (owned.length) throw new HttpError(409, `transfer or delete these communities first: ${owned.map((c) => c.name).join(', ')}`);
+      if (owned.length) throw new HttpError(409, `transfer or delete these runes first: ${owned.map((c) => c.name).join(', ')}`);
       tx(() => {
         for (const c of all<{ id: string }>("SELECT id FROM communities WHERE owner_id = ? AND kind = 'community'", user.id)) deleteCommunity(c.id);
         for (const bot of all<{ id: string }>('SELECT id FROM users WHERE owner_user_id = ?', user.id)) removeUserData(bot.id);
@@ -1843,7 +1843,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         AND (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) >= 3
         AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.community_id = c.id AND b.user_id = ?)
         ORDER BY c.badge IS 'partner' DESC, active DESC, members DESC, c.name LIMIT 50`, now() - 7 * 86400_000, user.id);
-      return [200, { ranking: 'Listed if public with at least 3 members. Partners come first, then the communities where the most different people wrote in the last 7 days, then the larger ones. Nobody can pay for a place.', communities: rows.map((c) => ({ ...c, badge: communityBadge(c), joined: !!role(c.id, user.id) })) }];
+      return [200, { ranking: 'Listed if public with at least 3 members. Partners come first, then the runes where the most different people wrote in the last 7 days, then the larger ones. Nobody can pay for a place.', communities: rows.map((c) => ({ ...c, badge: communityBadge(c), joined: !!role(c.id, user.id) })) }];
     }
     if (method === 'POST' && m(`/communities/${ID}/join`)) {
       lim(`join:${user.id}`, 20, 60_000);
@@ -1862,10 +1862,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
       const b = await jbody(req);
       if (b.name !== undefined) { const name = str(b.name, 1, 64, 'name'), had = one<any>('SELECT name, badge FROM communities WHERE id = ?', r![1])!;
-        if (had.badge && name !== had.name) throw new HttpError(409, 'The name was checked when this community got its badge. Give up the badge first, then rename it and apply again');
+        if (had.badge && name !== had.name) throw new HttpError(409, 'The name was checked when this rune got its badge. Give up the badge first, then rename it and apply again');
         if (name !== had.name) decent(name); run('UPDATE communities SET name = ? WHERE id = ?', name, r![1]); }
       if (b.description !== undefined) run('UPDATE communities SET description = ? WHERE id = ?', b.description === null || b.description === '' ? null : str(b.description, 1, 300, 'description'), r![1]);
-      if (b.public && isE2eeCommunity(r![1])) throw new HttpError(400, 'encrypted communities cannot be public: nobody outside can be let in without a member adding them');
+      if (b.public && isE2eeCommunity(r![1])) throw new HttpError(400, 'encrypted runes cannot be public: nobody outside can be let in without a member adding them');
       if (b.public !== undefined) { requireRole(r![1], user.id, 'owner'); run('UPDATE communities SET public = ? WHERE id = ?', b.public ? 1 : 0, r![1]); audit(r![1], user.id, 'community.public', undefined, String(!!b.public)); }
       return [200, { ok: true }];
     }
@@ -1881,7 +1881,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && m(`/communities/${ID}/leave`)) {
       const cid = r![1];
       const rl = requireRole(cid, user.id, 'member');
-      if (rl === 'owner' && commKind(cid) === 'community') throw new HttpError(400, 'owners must transfer or delete the community');
+      if (rl === 'owner' && commKind(cid) === 'community') throw new HttpError(400, 'owners must transfer or delete the rune');
       run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, user.id);
       mlsLeft(cid, user.id);
       voiceDropFromCommunity(user.id, cid);
@@ -1894,8 +1894,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const u = fullUser(), c = one<any>('SELECT id, name, badge, rules, description, created_at FROM communities WHERE id = ?', cid)!, last = one<any>('SELECT kind, status, note, created_at, decided_at FROM community_requests WHERE community_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', cid);
       const people = one<any>('SELECT COUNT(*) AS n FROM members m JOIN users x ON x.id = m.user_id WHERE m.community_id = ? AND x.is_bot = 0 AND x.suspended = 0 AND x.deleted_at IS NULL', cid)!.n, active = one<any>('SELECT COUNT(DISTINCT s.author_id) AS n FROM messages s JOIN channels h ON h.id = s.channel_id JOIN users x ON x.id = s.author_id WHERE h.community_id = ? AND x.is_bot = 0 AND s.created_at > ?', cid, now() - 7 * 86400_000)!.n;
       const both = [u.email || one('SELECT 1 FROM identities WHERE user_id = ?', user.id) ? null : 'Add an email, Google or Discord to your account', last?.status === 'declined' && last.decided_at > now() - VERIFY_AGAIN ? `You can apply again on ${new Date(last.decided_at + VERIFY_AGAIN).toISOString().slice(0, 10)}` : null];
-      const needs = { verified: [...both, c.created_at > now() - VERIFY_AGE ? 'The community must be at least 3 days old' : null].filter(Boolean) as string[],
-        partner: [...both, c.created_at > now() - PARTNER.days * 86400_000 ? `The community must be at least ${PARTNER.days} days old` : null, people < PARTNER.members ? `At least ${PARTNER.members} members (now ${people})` : null, active < PARTNER.active ? `At least ${PARTNER.active} different people who wrote this week (now ${active})` : null, c.rules ? null : 'Community rules, set under Manage', c.description ? null : 'A description'].filter(Boolean) as string[] };
+      const needs = { verified: [...both, c.created_at > now() - VERIFY_AGE ? 'The rune must be at least 3 days old' : null].filter(Boolean) as string[],
+        partner: [...both, c.created_at > now() - PARTNER.days * 86400_000 ? `The rune must be at least ${PARTNER.days} days old` : null, people < PARTNER.members ? `At least ${PARTNER.members} members (now ${people})` : null, active < PARTNER.active ? `At least ${PARTNER.active} different people who wrote this week (now ${active})` : null, c.rules ? null : 'Rune rules, set under Manage', c.description ? null : 'A description'].filter(Boolean) as string[] };
       if (method === 'GET') return [200, { badge: communityBadge(c), needs, request: last ? { kind: last.kind, status: last.status, note: last.note, at: last.created_at } : null }];
       if (method === 'DELETE') {
         if (run("DELETE FROM community_requests WHERE community_id = ? AND status = 'open'", cid).changes) return [200, { ok: true }];
@@ -1903,10 +1903,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       }
       if (method === 'POST') {
         lim(`runebadge:${user.id}`, 5, 86400_000); const b = await jbody(req), kind = b.kind as 'verified' | 'partner'; if (!(COMMUNITY_BADGES as readonly string[]).includes(kind)) throw new HttpError(400, 'Choose verified or partner');
-        if (communityBadge(c) === kind) throw new HttpError(409, 'This community already has that badge'); if (last?.status === 'open') throw new HttpError(409, 'Your application is already waiting'); if (needs[kind].length) throw new HttpError(403, needs[kind][0]!);
+        if (communityBadge(c) === kind) throw new HttpError(409, 'This rune already has that badge'); if (last?.status === 'open') throw new HttpError(409, 'Your application is already waiting'); if (needs[kind].length) throw new HttpError(403, needs[kind][0]!);
         const about = str(b.about, 20, 600, 'answer (20 to 600 characters)'), links = proofLinks(b.links, kind === 'verified' ? 1 : 0);
         run('INSERT INTO community_requests (id, community_id, user_id, kind, about, links, created_at) VALUES (?,?,?,?,?,?,?)', randomUUID(), cid, user.id, kind, about, JSON.stringify(links), now());
-        tellAdmins(kind === 'partner' ? 'A community wants to be a partner on Converune' : 'A community applied for verification on Converune', 'A new application is waiting for you.'); return [201, { ok: true }];
+        tellAdmins(kind === 'partner' ? 'A rune wants to be a partner on Converune' : 'A rune applied for verification on Converune', 'A new application is waiting for you.'); return [201, { ok: true }];
       }
     }
     if (method === 'POST' && m(`/communities/${ID}/transfer`)) {
@@ -1949,7 +1949,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ch = one<any>('SELECT id, community_id FROM channels WHERE id = ?', r![1]);
       if (!ch) throw new HttpError(404, 'not found');
       assertCommunity(ch.community_id); requirePerm(ch.community_id, user.id, 'manage_channels');
-      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM channels WHERE community_id = ?', ch.community_id)!.n <= 1) throw new HttpError(400, 'a community needs at least one channel');
+      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM channels WHERE community_id = ?', ch.community_id)!.n <= 1) throw new HttpError(400, 'a rune needs at least one channel');
       for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE channel_id = ?', ch.id)) rmFile(a.id);
       for (const child of all<{ id: string }>('SELECT id FROM channels WHERE parent_channel_id = ?', ch.id)) { for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE channel_id = ?', child.id)) rmFile(a.id); run('DELETE FROM channels WHERE id = ?', child.id); }
       voice.delete(ch.id); stage.delete(ch.id);
@@ -1972,13 +1972,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && m(`/channels/${ID}/follow`)) {
       const src = one<any>('SELECT ch.id, ch.community_id, ch.kind, c.e2ee FROM channels ch JOIN communities c ON c.id = ch.community_id WHERE ch.id = ?', r![1]);
       if (!src || src.kind !== 'announce' || !role(src.community_id, user.id) || !chanAccess(src, user.id, 'view')) throw new HttpError(404, 'not found');
-      if (src.e2ee) throw new HttpError(400, 'announcements in encrypted communities cannot be followed: the server cannot read them');
+      if (src.e2ee) throw new HttpError(400, 'announcements in encrypted runes cannot be followed: the server cannot read them');
       const b = await jbody(req);
       const tgt = one<any>('SELECT ch.id, ch.community_id, ch.kind, c.e2ee, c.kind AS ckind FROM channels ch JOIN communities c ON c.id = ch.community_id WHERE ch.id = ?', String(b.targetChannelId ?? ''));
       if (!tgt || tgt.ckind !== 'community' || !role(tgt.community_id, user.id)) throw new HttpError(404, 'channel not found');
       requirePerm(tgt.community_id, user.id, 'manage_channels');
       if (tgt.kind !== 'text') throw new HttpError(400, 'pick a text channel');
-      if (tgt.e2ee) throw new HttpError(400, 'pick a channel in an unencrypted community: copying posts in would put plaintext inside an encrypted one');
+      if (tgt.e2ee) throw new HttpError(400, 'pick a channel in an unencrypted rune: copying posts in would put plaintext inside an encrypted one');
       if (tgt.id === src.id) throw new HttpError(400, 'a channel cannot follow itself');
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM channel_follows WHERE target_id = ?', tgt.id)!.n >= 10) throw new HttpError(400, 'a channel can follow up to 10 announcement channels');
       run('INSERT OR IGNORE INTO channel_follows (source_id, target_id, created_by, created_at) VALUES (?,?,?,?)', src.id, tgt.id, user.id, now());
@@ -2089,7 +2089,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'POST' && m(`/communities/${ID}/webhooks`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
-      if (isE2eeCommunity(r![1])) throw new HttpError(400, 'webhooks cannot post into end-to-end encrypted communities (they cannot hold keys)');
+      if (isE2eeCommunity(r![1])) throw new HttpError(400, 'webhooks cannot post into end-to-end encrypted runes (they cannot hold keys)');
       lim(`whc:${user.id}`, 20, 3600_000);
       const b = await jbody(req);
       const ch = one<any>("SELECT id FROM channels WHERE id = ? AND community_id = ? AND kind = 'text'", String(b.channelId ?? ''), r![1]);
@@ -2114,7 +2114,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/search`)) {
       requireRole(r![1], user.id, 'member');
-      if (isE2eeCommunity(r![1])) throw new HttpError(400, 'this community is end-to-end encrypted: search runs on your device');
+      if (isE2eeCommunity(r![1])) throw new HttpError(400, 'this rune is end-to-end encrypted: search runs on your device');
       lim(`search:${user.id}`, 30, 60_000);
       const q = str(url.searchParams.get('q'), 2, 100, 'query');
       const cid = r![1];
@@ -2226,7 +2226,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m(`/communities/${ID}/mls`)) {
       requireRole(r![1], user.id, 'member');
       const c = one<any>("SELECT mls_epoch, mls_ready, e2ee FROM communities WHERE id = ? AND kind = 'community'", r![1]);
-      if (!c?.e2ee) throw new HttpError(400, 'this community is not end-to-end encrypted');
+      if (!c?.e2ee) throw new HttpError(400, 'this rune is not end-to-end encrypted');
       const ids = (t: string) => all<{ user_id: string }>(`SELECT user_id FROM ${t} WHERE community_id = ?`, r![1]).map((x) => x.user_id);
       return [200, {
         epoch: c.mls_epoch, ready: !!c.mls_ready, roster: ids('mls_roster'), removed: ids('mls_removed'),
@@ -2272,7 +2272,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m(`/communities/${ID}/mls/log`)) {
       requireRole(r![1], user.id, 'member');
       const c = one<any>("SELECT mls_epoch, e2ee FROM communities WHERE id = ? AND kind = 'community'", r![1]);
-      if (!c?.e2ee) throw new HttpError(400, 'this community is not end-to-end encrypted');
+      if (!c?.e2ee) throw new HttpError(400, 'this rune is not end-to-end encrypted');
       const epoch = Number(url.searchParams.get('epoch')), after = Number(url.searchParams.get('after') ?? 0) | 0;
       if (!Number.isInteger(epoch) || epoch < 0) throw new HttpError(400, 'epoch required');
       const rows = all<any>(`SELECT m.id, m.seq, m.channel_id, m.author_id, m.ciphertext, m.deleted FROM messages m JOIN channels ch ON ch.id = m.channel_id
@@ -2573,7 +2573,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && m(`/communities/${ID}/appeals`)) {
       assertCommunity(r![1]);
       lim(`appeal:${user.id}`, 5, 3600_000);
-      if (!one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', r![1], user.id)) throw new HttpError(400, 'you are not banned from this community');
+      if (!one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', r![1], user.id)) throw new HttpError(400, 'you are not banned from this rune');
       const message = str((await jbody(req)).message, 10, 1000, 'message');
       if (one("SELECT 1 FROM appeals WHERE community_id = ? AND user_id = ? AND status = 'pending'", r![1], user.id)) throw new HttpError(409, 'you already have an appeal waiting for review');
       if (one("SELECT 1 FROM appeals WHERE community_id = ? AND user_id = ? AND status = 'denied' AND resolved_at > ?", r![1], user.id, now() - 7 * 86400_000)) throw new HttpError(429, 'a previous appeal was declined; you can appeal again after 7 days');
@@ -2615,7 +2615,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && m(`/channels/${ID}/scheduled`)) {
       const ch = channelFor(r![1], user.id);
       const cm = one<{ kind: string; e2ee: number }>('SELECT kind, e2ee FROM communities WHERE id = ?', ch.community_id);
-      if (!cm || cm.kind !== 'community' || cm.e2ee) throw new HttpError(400, 'scheduling needs a community that is not end-to-end encrypted, because the server cannot encrypt for you');
+      if (!cm || cm.kind !== 'community' || cm.e2ee) throw new HttpError(400, 'scheduling needs a rune that is not end-to-end encrypted, because the server cannot encrypt for you');
       if (ch.kind === 'forum') throw new HttpError(400, 'start a post instead of writing directly in a forum');
       const b = await jbody(req);
       const content = typeof b.content === 'string' ? b.content.trim() : '';
@@ -2696,7 +2696,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (msg.ciphertext != null) throw new HttpError(400, 'edit encrypted messages by sending an encrypted edit');
         if (msg.author_id !== user.id) throw new HttpError(403, 'only the author can edit');
         const content = str((await jbody(req)).content, 1, 4000, 'content');
-        if (one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ? AND timeout_until > ?', ch.community_id, user.id, now())) throw new HttpError(403, 'you are timed out in this community');
+        if (one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ? AND timeout_until > ?', ch.community_id, user.id, now())) throw new HttpError(403, 'you are timed out in this rune');
         automod(ch, user.id, content, false);
         run('UPDATE messages SET content = ?, edited_at = ?, rev = ? WHERE id = ?', content, now(), nextRev(), msg.id);
       } else {
@@ -2788,7 +2788,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const buf = await readBody(req, sticker ? 512 * 1024 : 256 * 1024);
       const mime = sniffImage(buf);
       if (!mime || mime === 'image/jpeg') throw new HttpError(415, sticker ? 'stickers must be PNG, GIF or WebP, up to 512 KB' : 'emoji must be PNG, GIF or WebP, up to 256 KB');
-      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM emojis WHERE community_id = ? AND sticker = ?', r![1], sticker ? 1 : 0)!.n >= (sticker ? 30 : 50)) throw new HttpError(400, sticker ? 'a community can have at most 30 stickers' : 'a community can have at most 50 custom emoji');
+      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM emojis WHERE community_id = ? AND sticker = ?', r![1], sticker ? 1 : 0)!.n >= (sticker ? 30 : 50)) throw new HttpError(400, sticker ? 'a rune can have at most 30 stickers' : 'a rune can have at most 50 custom emoji');
       if (one('SELECT 1 FROM emojis WHERE community_id = ? AND name = ?', r![1], name)) throw new HttpError(409, 'an emoji with that name already exists');
       const id = randomUUID();
       run('INSERT INTO emojis (id, community_id, name, mime, data, created_by, created_at, sticker) VALUES (?,?,?,?,?,?,?,?)', id, r![1], name, mime, buf, user.id, now(), sticker ? 1 : 0);
@@ -2901,12 +2901,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         const b = await jbody(req), ok = b.approve === true, note = typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 300) : null, what = q.kind === 'partner' ? 'a partner' : 'verified';
         run('UPDATE community_requests SET status = ?, note = ?, decided_at = ?, decided_by = ? WHERE id = ?', ok ? 'approved' : 'declined', note, now(), user.id, q.id); if (ok) giveBadge(q.community_id, q.kind);
         audit(null, user.id, ok ? 'community.badge.approve' : 'community.badge.decline', q.community_id, q.kind); notifyUser(q.user_id, { type: 'community.badge', communityId: q.community_id, name: q.name, kind: q.kind, approved: ok });
-        if (q.email) signin.notice(q.email, ok ? 'Your community has a badge on Converune' : 'About your application on Converune', [`Hi ${q.username},`, ok ? `${q.name} is ${what} now. The badge is next to its name.` : `${q.name} did not become ${what} this time. You can apply again in two weeks.`, ...(note ? ['What the team wrote: ' + note] : [])], '/app', 'Open Converune');
+        if (q.email) signin.notice(q.email, ok ? 'Your rune has a badge on Converune' : 'About your application on Converune', [`Hi ${q.username},`, ok ? `${q.name} is ${what} now. The badge is next to its name.` : `${q.name} did not become ${what} this time. You can apply again in two weeks.`, ...(note ? ['What the team wrote: ' + note] : [])], '/app', 'Open Converune');
         return [200, { ok: true }];
       }
       if (method === 'POST' && path === '/admin/community-badges') { // by any invite to it, so nobody has to browse other people's communities
         const b = await jbody(req), badge = b.badge === null ? null : String(b.badge); if (badge !== null && !(COMMUNITY_BADGES as readonly string[]).includes(badge)) throw new HttpError(400, 'Choose verified or partner');
-        const cid = b.communityId ? String(b.communityId) : findInvite(String(b.invite ?? '').trim().replace(/[?#]?$/, '').split(/[/=]/).pop()!)?.community_id, c = cid ? one<any>("SELECT id, name FROM communities WHERE id = ? AND kind = 'community'", cid) : null; if (!c) throw new HttpError(404, 'No community behind that invite');
+        const cid = b.communityId ? String(b.communityId) : findInvite(String(b.invite ?? '').trim().replace(/[?#]?$/, '').split(/[/=]/).pop()!)?.community_id, c = cid ? one<any>("SELECT id, name FROM communities WHERE id = ? AND kind = 'community'", cid) : null; if (!c) throw new HttpError(404, 'No rune behind that invite');
         giveBadge(c.id, badge); if (badge) run("UPDATE community_requests SET status = 'approved', decided_at = ?, decided_by = ? WHERE community_id = ? AND status = 'open'", now(), user.id, c.id); audit(null, user.id, badge ? 'community.badge.give' : 'community.badge.take', c.id, badge ?? undefined); return [200, { name: c.name, badge }];
       }
       if (method === 'POST' && m('/admin/users/([A-Za-z0-9_]{3,32})/badges')) {

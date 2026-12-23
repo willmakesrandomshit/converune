@@ -16,12 +16,12 @@
 <div class="wrap"><main id="main" class="page">
 
 <h2>What is end-to-end encrypted</h2>
-<ul><li>Messages, edits, reactions and images in encrypted communities (the default), DMs and group chats.</li>
+<ul><li>Messages, edits, reactions and images in encrypted runes (the default), DMs and group chats.</li>
 <li>Uses MLS (RFC 9420) via the open-source <code>ts-mls</code> library. We did not invent any cryptography.</li>
 <li>Images are encrypted in your browser with AES-256-GCM; the key travels inside the encrypted message.</li>
 <li>Safety codes let two people compare keys out of band.</li></ul>
 <h2>What the server can still see</h2>
-<ul><li>Who is in which community, DM or group, and when messages are sent and how large they are.</li>
+<ul><li>Who is in which rune, DM or group, and when messages are sent and how large they are.</li>
 <li>Usernames, account creation time and, for voice, which accounts are connected.</li>
 <li>WebRTC protects voice, camera and screen sharing in transit. Calls hide your IP address from the others by default; people who choose a direct connection in Settings show theirs. On servers using optional media forwarding, the operator can access call media. The app asks before your first forwarded call.</li></ul>
 <h2>Known limits</h2>
@@ -29,11 +29,11 @@
 <li>New members read only messages sent after they join, and another member must be online to add them.</li>
 <li>A device you sign in on joins your encrypted conversations by itself and the safety code changes, so protect your password and turn on two-factor sign-in. Your messages are saved to your account locked with your password. The password itself is not sent when you sign in; the server gets a value made from it. History backups include cached text and attachment keys. Keep the file and key separate. Active encryption sessions cannot be recovered from that file.</li>
 <li>Trust on first use: nothing proves a key belongs to a person unless you compare safety codes.</li>
-<li>A community that turns encryption off lets the server read its messages, and says so on screen.</li></ul>
+<li>A rune that turns encryption off lets the server read its messages, and says so on screen.</li></ul>
 <h2>Accounts and abuse</h2>
 <ul><li>Passwords hashed with scrypt; optional authenticator-app two-factor; recovery code; session list with remote sign-out.</li>
 <li>Rate limiting on sign-up, sign-in and writes; strict content security policy with no inline scripts.</li>
-<li>Reporting, community moderation tools and an audit log. No ID or face scans.</li>
+<li>Reporting, rune moderation tools and an audit log. No ID or face scans.</li>
 <li>Export your data, and delete your account for real.</li></ul>
 <h2>Report a vulnerability</h2>
 <p>Use GitHub's private vulnerability reporting on the <a href="https://github.com/willmakesrandomshit/converune/security">repository's Security tab</a>. See <a href="https://github.com/willmakesrandomshit/converune/blob/main/SECURITY.md">SECURITY.md</a> for scope and timelines.</p>

@@ -28,7 +28,7 @@ try {
   const land = await (await fetch(base + '/')).text(); assert.match(land, /Converune/); out.push('landing OK');
   for (const l of ['terms', 'privacy', 'guidelines']) assert.equal((await fetch(`${base}/legal/${l}`)).status, 200); out.push('legal pages OK');
   A = await userPage('sa_' + tag); B = await userPage('sb_' + tag); out.push('signup + live websocket via Cloudflare OK');
-  await A.click('button[title="Create community"]'); await A.fill('dialog[open] input[name=name]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Create")');
+  await A.click('button[title="Create rune"]'); await A.fill('dialog[open] input[name=name]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Create")');
   await A.waitForSelector('#cname:has-text("Smoke")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
   const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
@@ -36,16 +36,16 @@ try {
   await B.waitForSelector('#cname:has-text("Smoke")');
   await B.waitForSelector('#text:not([disabled])', { timeout: 25000 }); // the encrypted group adds B once A's browser is online
   await A.fill('#text', 'live smoke ' + tag); await A.press('#text', 'Enter');
-  await B.locator('#msgs li', { hasText: 'live smoke ' + tag }).waitFor({ timeout: 15000 }); out.push('encrypted community: join + realtime message delivery A→B OK');
+  await B.locator('#msgs li', { hasText: 'live smoke ' + tag }).waitFor({ timeout: 15000 }); out.push('encrypted rune: join + realtime message delivery A→B OK');
   const rawC = await B.evaluate(async () => {
     const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };
     const cs = (await (await fetch('api/communities', { headers: h })).json()).communities;
     return await (await fetch('api/channels/' + cs.find((c: any) => c.name.startsWith('Smoke ')).channels[0].id + '/messages', { headers: h })).text();
   });
-  assert.ok(rawC.includes('ciphertext') && !rawC.includes('live smoke ' + tag), 'community messages are ciphertext on the server');
-  out.push('server returned ciphertext only for the community channel');
+  assert.ok(rawC.includes('ciphertext') && !rawC.includes('live smoke ' + tag), 'rune messages are ciphertext on the server');
+  out.push('server returned ciphertext only for the rune channel');
   // community cleanup
-  await A.click('#manage'); await A.click('dialog[open] button:has-text("Delete community")');
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Delete rune")');
   await A.fill('dialog[open] input[name=confirm]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Delete forever")');
   await A.waitForTimeout(800);
   // encrypted DM through the public edge: A -> B, then check the server only holds ciphertext

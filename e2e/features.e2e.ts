@@ -39,10 +39,10 @@ try {
   const errors: string[] = [];
   for (const p of [A, B, C]) { p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403|404|409|422|429|503|Failed to load resource|Push API in incognito/.test(m.text()) && errors.push(m.text())); }
   await signUp(A, 'alice'); await signUp(B, 'bobby');
-  await A.click('button[title="Create community"]'); await dialog(A, 'Create a community', { name: 'Hall', privacy: 'open' }, 'Create'); await A.waitForSelector('#cname:has-text("Hall")');
+  await A.click('button[title="Create rune"]'); await dialog(A, 'Create a rune', { name: 'Hall', privacy: 'open' }, 'Create'); await A.waitForSelector('#cname:has-text("Hall")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
   const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
-  await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a community', { code }, 'Join'); await B.waitForSelector('#cname:has-text("Hall")');
+  await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a rune', { code }, 'Join'); await B.waitForSelector('#cname:has-text("Hall")');
   await A.waitForTimeout(500);
 
   // ---- rules gate: required rules, a later joiner must agree before posting; existing members are exempt
@@ -71,10 +71,10 @@ try {
   assert.ok(await B.locator('#msgs li.mentioned', { hasText: 'shift change' }).count() > 0, 'the message is marked as mentioning B');
   assert.equal(await A.locator('#msgs li', { hasText: 'shift change' }).last().locator('.mention.role.me').count(), 0, 'A does not hold the role');
   console.log('role mention: autocomplete, pill and highlight OK');
-  await signUp(C, 'carol'); await C.click('button[title="Join with invite code"]'); await dialog(C, 'Join a community', { code }, 'Join');
+  await signUp(C, 'carol'); await C.click('button[title="Join with invite code"]'); await dialog(C, 'Join a rune', { code }, 'Join');
   await C.waitForSelector('dialog[open] h2:has-text("Welcome to Hall")'); await C.waitForSelector('dialog[open] .rules:has-text("Be kind")');
   await C.click('dialog[open] button:has-text("Read only for now")'); await C.waitForSelector('dialog[open]', { state: 'detached' });
-  await say(C, 'let me in'); await C.waitForSelector('#msgs li.failed, #msgs li:has-text("accept the community rules")', { timeout: 8000 });
+  await say(C, 'let me in'); await C.waitForSelector('#msgs li.failed, #msgs li:has-text("accept the rune rules")', { timeout: 8000 });
   assert.equal(await msg(A, 'let me in').count(), 0, 'a message from someone who has not agreed is not posted');
   await C.click('#cname'); // reopen onboarding by re-picking the community
   await C.reload(); await C.waitForSelector('#conn.on'); await C.waitForSelector('dialog[open] h2:has-text("Welcome to Hall")', { timeout: 8000 });
@@ -161,11 +161,11 @@ try {
   await M.click('#menu'); await over('channel list'); console.log('mobile layout: no horizontal overflow at 390px (emulated)');
 
   // ---- community templates: start from Gaming and get its categories and channels
-  await B.click('button[title="Create community"]');
-  await dialog(B, 'Create a community', { name: 'Squad', template: 'gaming', privacy: 'open' }, 'Create'); await B.waitForSelector('#cname:has-text("Squad")');
+  await B.click('button[title="Create rune"]');
+  await dialog(B, 'Create a rune', { name: 'Squad', template: 'gaming', privacy: 'open' }, 'Create'); await B.waitForSelector('#cname:has-text("Squad")');
   for (const ch of ['announcements', 'looking-for-group', 'lobby', 'squad-2']) await B.waitForSelector(`#clist :text("${ch}")`);
   for (const cat of ['Info', 'Chat', 'Voice']) await B.waitForSelector(`#clist .fold:has-text("${cat}")`);
-  console.log('community template: Gaming layout created');
+  console.log('rune template: Gaming layout created');
 
   // ---- custom invite link: the owner sets one; opening it asks to join and lands in the community
   const vanity = await B.evaluate(async (base) => {
@@ -196,7 +196,7 @@ try {
   await A.reload(); await A.waitForSelector('#conn.on');
   await A.click('#communities button[aria-label^="Squad"], #communities button[title^="Squad"]');
   await A.waitForSelector('dialog[open] h2:has-text("Pick your roles")'); await A.click('dialog[open] button:has-text("Skip")');
-  await A.click('#clist :text("announcements")', { button: 'right' }); await A.click('dialog[open] button:has-text("Follow in another community")');
+  await A.click('#clist :text("announcements")', { button: 'right' }); await A.click('dialog[open] button:has-text("Follow in another rune")');
   await A.waitForSelector('dialog[open] h2:has-text("Follow #announcements")');
   await A.selectOption('dialog[open] select[name=target]', { label: 'Hall #general' }); await A.click('dialog[open] button:has-text("Follow")');
   await A.waitForFunction(() => document.querySelector('#toast')?.textContent?.startsWith('Following'));
@@ -209,11 +209,11 @@ try {
   // ---- saved template: Squad's owner saves it; a template link opens Create community with that layout
   await B.click('#manage'); await B.click('dialog[open] button:has-text("Save as template")');
   const tlink = (await (await B.waitForSelector('dialog[open] code.vlink:has-text("#/template/")')).textContent())!.trim(); await B.keyboard.press('Escape');
-  await C.goto(tlink.replace(/^https?:\/\/[^/]+/, origin)); await C.waitForSelector('dialog[open] h2:has-text("Create a community")');
+  await C.goto(tlink.replace(/^https?:\/\/[^/]+/, origin)); await C.waitForSelector('dialog[open] h2:has-text("Create a rune")');
   assert.equal(await C.inputValue('dialog[open] input[name=name]'), 'Squad');
   await C.fill('dialog[open] input[name=name]', 'Squad Two'); await C.selectOption('dialog[open] select[name=privacy]', 'open'); await C.click('dialog[open] button:has-text("Create")');
   await C.waitForSelector('#cname:has-text("Squad Two")'); await C.waitForSelector('#clist :text("looking-for-group")'); await C.waitForSelector('#clist .fold:has-text("Voice")');
-  console.log('saved template: link opens Create community with the saved layout');
+  console.log('saved template: link opens Create rune with the saved layout');
 
   // ---- drafts survive a reload in the same tab
   await C.fill('#text', 'half-written thought'); await C.waitForTimeout(500); await C.reload(); await C.waitForSelector('#conn.on');

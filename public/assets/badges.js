@@ -16,8 +16,8 @@ export const BADGES = {
 };
 /** For whole communities. The same seal as a verified person, in colours of their own. */
 export const COMMUNITY_BADGES = {
-  verified: ['Verified community', 'Converune checked that this is the real home of who it says.', 'The owner applies under Manage.', SEAL, '#8DF5B0', '#0E8F4F', 'M7.600 12.300l3 3 5.800-6.400'],
-  partner: ['Converune partner', 'An active, well-run community that Converune recommends.', 'The owner applies under Manage. Partners come first in Discover.', SEAL, '#D9B4FF', '#6D35E8', 'M10.700 13.300a2.700 2.700 0 0 0 3.900.200l2-2a2.700 2.700 0 0 0-3.800-3.800l-.700.700M13.300 11.700a2.700 2.700 0 0 0-3.900-.200l-2 2a2.700 2.700 0 0 0 3.800 3.800l.700-.700'],
+  verified: ['Verified rune', 'Converune checked that this is the real home of who it says.', 'The owner applies under Manage.', SEAL, '#8DF5B0', '#0E8F4F', 'M7.600 12.300l3 3 5.800-6.400'],
+  partner: ['Converune partner', 'An active, well-run rune that Converune recommends.', 'The owner applies under Manage. Partners come first in Discover.', SEAL, '#D9B4FF', '#6D35E8', 'M10.700 13.300a2.700 2.700 0 0 0 3.900.200l2-2a2.700 2.700 0 0 0-3.800-3.800l-.700.700M13.300 11.700a2.700 2.700 0 0 0-3.900-.200l-2 2a2.700 2.700 0 0 0 3.800 3.800l.700-.700'],
 };
 const ORDER = Object.keys(BADGES); let count = 0;
 const node = (tag, a, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); n.append(...kids); return n; };
