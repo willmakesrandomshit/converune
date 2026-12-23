@@ -22,7 +22,7 @@ Base: `<origin><basePath>/api` (hosted alpha: `https://wilbot.link/converune/api
 | `POST /me/totp/setup`, `/enable`, `/disable`; `POST /me/password` | |
 | `GET /me/export` | full JSON export of your data |
 | `DELETE /me` `{password,totp?}` | anonymises and wipes content |
-| `GET /users/:name`, `GET /blocks`, `POST|DELETE /blocks/:id` | |
+| `GET /users/:name`, `GET /blocks`, `POST|DELETE /blocks/:id` | a profile has `createdAt`; `?community=ID` adds `joined` `{name, at}` when you are both members |
 
 ## Communities, channels, DMs
 `GET|POST /communities` (`discordTemplate` copies a Discord template), `POST /discord-template` `{link}` (preview), `POST /communities/import`, `GET /discover`, `PATCH|DELETE /communities/:id`, `POST /communities/:id/{join,leave,transfer,channels,invites,webhooks}`, `POST /invites/:code/join`, `GET /communities/:id/{members,audit,reports,webhooks,export,search?q=}`, `DELETE /channels/:id`, `GET|POST /dms`.

@@ -676,6 +676,7 @@ dialog code.vlink{display:block;background:var(--panel);padding:.6rem .7rem;bord
 .pcard .phead small{color:var(--mute)}
 .pcard .pbio{margin:10px 0}
 .pcard .pnote{margin:12px 0}
+.psince{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px;margin:12px 0}.psince dt{color:var(--mute);font-size:.8rem;overflow-wrap:anywhere}.psince dd{margin:0;font-weight:600}
 .pcard .row{margin:0}
 
 /* phones: the server list and channel list share one drawer, so a conversation gets the whole width */

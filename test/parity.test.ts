@@ -92,6 +92,19 @@ test('channel settings: admins edit name/topic/slowmode, members cannot, slowmod
   } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
 });
 
+test('join dates: account date for everyone, community date only between its members', async () => {
+  const t = await setup(), before = Date.now();
+  try {
+    const seen = (await call(t.base, 'GET', `/users/mike?community=${t.comm.id}`, t.owner.token)).data;
+    assert.ok(Math.abs(seen.createdAt - before) < 60_000); assert.ok(Math.abs(seen.joined.at - before) < 60_000); assert.ok(seen.joined.name);
+    const out = (await call(t.base, 'GET', `/users/mike?community=${t.comm.id}`, t.outsider.token)).data;
+    assert.equal(out.joined, null, 'not told to people outside'); assert.equal(out.createdAt, seen.createdAt);
+    assert.equal((await call(t.base, 'GET', '/users/mike', t.owner.token)).data.joined, null);
+    const row = (await call(t.base, 'GET', `/communities/${t.comm.id}/members`, t.owner.token)).data.members.find((m: any) => m.username === 'mike');
+    assert.equal(row.joinedAt, seen.joined.at); assert.equal(row.createdAt, seen.createdAt);
+  } finally { await t.app.close(); rmSync(t.dir, { recursive: true, force: true }); }
+});
+
 test('profile: bio, nickname and presence mode; invisible users appear offline to others', async () => {
   const t = await setup();
   try {

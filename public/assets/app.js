@@ -2463,8 +2463,10 @@ async function openFriends() {
   box.prepend(tabs,filter);
   await ask('Friends', [], { content: box });
 }
+const dayOf = (t) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' });
 async function showProfile(username) {
-  let u; try { u = await api('GET', `/users/${encodeURIComponent(username)}`); } catch (e) { return toast(e.message); }
+  const here = S.mode === 'community' && S.cur ? '?community=' + S.cur.id : '';
+  let u; try { u = await api('GET', `/users/${encodeURIComponent(username)}${here}`); } catch (e) { return toast(e.message); }
   if (u.avatar) avatars.set(u.username, { id: u.id, ver: u.avatar });
   const banner = el('div', { className: 'pbanner' }); banner.style.setProperty('--vc', voiceOf(u.username));
   if (u.banner) api('GET', `/users/${u.id}/image?kind=banner`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('x')))).then((b) => banner.append(el('img', { src: URL.createObjectURL(b), alt: '' })), () => {});
@@ -2489,7 +2491,9 @@ async function showProfile(username) {
     note.onchange = async () => { if (note.value.trim() === saved) return; try { saved = (await api('PUT', `/users/${u.id}/note`, { note: note.value.trim() })).note; toast('Note saved'); } catch (e) { toast(e.message); } };
     noteBox = el('label', { className: 'pnote' }, 'Private note', note);
   }
-  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.displayName || u.username, ...badgeEls(u.badges)), u.displayName && el('small',{textContent:'@'+u.username}), u.pronouns && el('small',{textContent:u.pronouns}), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), u.bio || mine ? el('p', { className: 'pbio', textContent: u.bio ?? 'You have not written a bio yet.' }) : null, noteBox, el('div', { className: 'row' }, ...acts)) });
+  const date = (label, t) => el('div', {}, el('dt', { textContent: label }), el('dd', { textContent: dayOf(t), title: new Date(t).toLocaleString() }));
+  const since = el('dl', { className: 'psince' }, date('Joined Converune', u.createdAt), u.joined ? date('Joined ' + u.joined.name, u.joined.at) : null);
+  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.displayName || u.username, ...badgeEls(u.badges)), u.displayName && el('small',{textContent:'@'+u.username}), u.pronouns && el('small',{textContent:u.pronouns}), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), u.bio || mine ? el('p', { className: 'pbio', textContent: u.bio ?? 'You have not written a bio yet.' }) : null, since, noteBox, el('div', { className: 'row' }, ...acts)) });
 }
 function pickImage(kind) {
   const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
@@ -2563,7 +2567,7 @@ $('#people').onclick = async () => {
     box.replaceChildren(el('p', { className: 'fine', textContent: `${members.filter((m) => m.online).length} of ${members.length} online` }), ...members.map((m) => {
       const mine = m.id === S.me.id, lower = ({ member: 1, admin: 2, owner: 3 })[m.role] < ({ member: 1, admin: 2, owner: 3 })[S.cur?.role ?? 'member'];
       const timed = m.timeoutUntil && m.timeoutUntil > Date.now();
-      return item(el('span', {}, el('span', { className: 'dot' + (m.online ? ' on' : ''), 'aria-label': m.online ? 'online' : 'offline' }), el('b', { textContent: m.username }), m.bot ? ' [bot]' : '', ` · ${m.role}`, timed ? ' · timed out' : '', m.status ? el('div', { className: 'fine', textContent: m.status }) : null),
+      return item(el('span', {}, el('span', { className: 'dot' + (m.online ? ' on' : ''), 'aria-label': m.online ? 'online' : 'offline' }), el('b', { textContent: m.username }), m.bot ? ' [bot]' : '', ` · ${m.role}`, timed ? ' · timed out' : '', m.status ? el('div', { className: 'fine', textContent: m.status }) : null, S.mode === 'community' ? el('div', { className: 'fine', textContent: `Joined ${dayOf(m.joinedAt)} · account made ${dayOf(m.createdAt)}` }) : null),
         !mine && !m.bot ? btn('Message', () => startDmWith(m.username)) : null,
         canMod && !mine && lower ? btn(timed ? 'Lift timeout' : 'Timeout 10m', async () => { await api('POST', `/communities/${id}/members/${m.id}/timeout`, { minutes: timed ? 0 : 10 }).catch((e) => toast(e.message)); fill(); }) : null,
         canMod && !mine && lower ? btn('Kick', async () => { await api('DELETE', `/communities/${id}/members/${m.id}`).catch((e) => toast(e.message)); fill(); }) : null,
