@@ -89,3 +89,4 @@
 .lost .sky,.lost .sky .wrap{min-height:100svh}.lost .arrive h1{max-width:8ch}.lost .ways{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 8px}.lost .ways .btn{background:#5CF2B8;color:#04130F}.lost .ways .ghost{background:none;color:#EAF6EF}
 .lost #maybe{font-size:1.1rem;margin:0 0 20px}.lost #maybe a{color:#FFD166;font-weight:700}.lost .fine b{overflow-wrap:anywhere;color:#fff}.lost .fine a{color:inherit}
 @media(max-width:700px){.lost .arrive{align-content:start;padding-top:6vh}}
+.lost .wood.near{bottom:-14px}
