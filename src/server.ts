@@ -2863,7 +2863,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (method === 'DELETE') { rmSync(turnFile, { force: true }); turn = undefined; audit(null, user.id, 'turn-key.remove'); return [200, { set: false }]; }
         if (method === 'PUT') {
           const b = await jbody(req), k = { id: String(b.id ?? '').trim(), token: String(b.token ?? '').trim() };
-          if (!/^[a-f0-9]{32}$/i.test(k.id) || !/^[\w-]{20,200}$/.test(k.token)) throw new HttpError(400, 'that does not look like a TURN key ID and its API token');
+          if (!/^[\w-]{16,64}$/.test(k.id) || !/^[\x21-\x7e]{20,300}$/.test(k.token)) throw new HttpError(400, 'that does not look like a TURN key ID and its API token');
           const t = await turnServers(k).catch(() => null); if (!t?.servers) throw new HttpError(422, t && [401, 403, 404].includes(t.status) ? 'Cloudflare did not accept that key ID and token' : 'could not reach Cloudflare to check the key, try again');
           const tmp = turnFile + '.new'; rmSync(tmp, { force: true }); writeFileSync(tmp, JSON.stringify(k), { mode: 0o600 }); renameSync(tmp, turnFile);
           turn = k; audit(null, user.id, 'turn-key.set'); return [200, { set: true }];

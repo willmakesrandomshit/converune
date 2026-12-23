@@ -37,7 +37,7 @@
     </section>
     <section aria-labelledby="h-turn"><h2 id="h-turn">Call relay</h2>
       <p id="turnstate"></p>
-      <p class="meta">Optional. Lets camera and screen sharing through on networks that block direct calls. Make a TURN key in <a href="https://dash.cloudflare.com/?to=/:account/realtime/turn" target="_blank" rel="noopener noreferrer">Cloudflare, under Realtime</a>. Stored in a private file and never shown again.</p>
+      <p class="meta">Turns on camera and screen sharing in calls while everybody&rsquo;s IP address stays hidden. Without it, calls are voice only. Make a TURN key in <a href="https://dash.cloudflare.com/?to=/:account/realtime/turn" target="_blank" rel="noopener noreferrer">Cloudflare, under Realtime</a>. Stored in a private file and never shown again.</p>
       <form id="turnform" class="ways" autocomplete="off"><label>TURN key ID <input name="id" autocapitalize="off" spellcheck="false" maxlength="64" required></label><label>API token <input name="token" type="password" autocomplete="off" maxlength="200" required></label><div class="row"><button>Check and save</button><button type="button" id="turnoff" class="danger" hidden>Turn off</button></div><p id="turnmsg" class="result" role="status"></p></form>
     </section>
     <section aria-labelledby="h-ways"><h2 id="h-ways">Ways to sign in</h2>

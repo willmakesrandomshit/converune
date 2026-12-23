@@ -1,4 +1,4 @@
-// Calls on bad networks: no direct way through, a server that goes away for a moment, and a phone that changes network.
+// Calls between people who chose to connect directly, on bad networks: no direct way through, a server that goes away for a moment, and a phone that changes network.
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,7 @@ const dir = mkdtempSync(join(tmpdir(), 'cv-calls-')), opts = { rateLimit: false,
 let app = await createApp(opts); const port = app.port, base = `http://localhost:${port}`;
 const args = ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'];
 const free = await chromium.launch({ args }), walled = await chromium.launch({ args: [...args, '--force-webrtc-ip-handling-policy=disable_non_proxied_udp'] }); // a network where WebRTC cannot send anything
-const open = async (b: any, token: string, o: any = {}) => { const p = await (await b.newContext({ ...o, permissions: ['microphone', 'camera'] })).newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e: Error) => { throw e; }); await p.addInitScript((t: string) => { localStorage.setItem('cc_token', t); const w = window as any, Real = w.RTCPeerConnection; w.pcs = []; w.RTCPeerConnection = class extends Real { constructor(...x: any[]) { super(...x); w.pcs.push(this); } }; }, token); await p.goto(base + '/app'); await p.waitForSelector('#conn.on'); return p; };
+const open = async (b: any, token: string, o: any = {}) => { const p = await (await b.newContext({ ...o, permissions: ['microphone', 'camera'] })).newPage(); p.setDefaultTimeout(20000); p.on('pageerror', (e: Error) => { throw e; }); await p.addInitScript((t: string) => { localStorage.setItem('cc_token', t); localStorage.setItem('cc_prefs', JSON.stringify({ route: 'direct' })); const w = window as any, Real = w.RTCPeerConnection; w.pcs = []; w.RTCPeerConnection = class extends Real { constructor(...x: any[]) { super(...x); w.pcs.push(this); } }; }, token); await p.goto(base + '/app'); await p.waitForSelector('#conn.on'); return p; };
 const join_ = async (p: any, phone = false) => { if (phone) await p.tap('#phoneChannels'); await p.locator('button:has-text("lounge")').first().click(); await p.waitForFunction(() => document.querySelector('#callbar b')!.textContent === 'In a call', undefined, { timeout: 30000 }); };
 /** What really comes out of the other person's audio element, as the share of moments with sound in it, and its loudest point. */
 const listen = (p: any, ms = 3000) => p.evaluate(async (ms: number) => {

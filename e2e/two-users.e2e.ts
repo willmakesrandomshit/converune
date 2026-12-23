@@ -37,9 +37,9 @@ async function dialog(page: Page, title: string, fill: Record<string, string>, s
 const msg = (p: Page, t: string) => p.locator('#msgs li', { hasText: t });
 let failed = false;
 try {
-  const ctxA = await browser.newContext({ viewport: { width: 1200, height: 760 } });
+  const ctxA = await browser.newContext({ viewport: { width: 1200, height: 760 }, storageState: { cookies: [], origins: [{ origin: `http://localhost:${app.port}`, localStorage: [{ name: 'cc_prefs', value: JSON.stringify({ route: 'direct' }) }] }] } });
   const A = await ctxA.newPage();
-  const B = await (await browser.newContext({ viewport: { width: 1200, height: 760 } })).newPage();
+  const B = await (await browser.newContext({ viewport: { width: 1200, height: 760 }, storageState: { cookies: [], origins: [{ origin: `http://localhost:${app.port}`, localStorage: [{ name: 'cc_prefs', value: JSON.stringify({ route: 'direct' }) }] }] } })).newPage();
   const errors: string[] = [];
   for (const [n, p] of [['A', A], ['B', B]] as const) { p.on('console', (m) => /voice/.test(m.text()) && console.log(n, m.type(), m.text())); p.on('response', (r) => r.status() === 404 && console.log(n, '404', r.url())); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403/.test(m.text()) && errors.push(m.text())); }
 

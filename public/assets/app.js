@@ -2947,7 +2947,7 @@ function voiceSettings(sel, lab) {
     lab('Screen resolution',sel('resolution',[['720','720p'],['1080','1080p'],['1440','1440p']],prefs.resolution ?? '1080')),
     lab('Screen frame rate',sel('fps',[['15','15 fps'],['30','30 fps'],['60','60 fps']],prefs.fps ?? '30')),
     lab('Screen audio',sel('shareAudio',[['yes','Include if supported'],['no','Off']],prefs.shareAudio ?? 'yes')),
-    lab('Voice route for new calls',sel('route',[['all','Automatic'],['relay','Through the server only (hides your IP address)']],prefs.route ?? 'all')),
+    ...(S.me.teen ? [] : [lab('Your IP address in calls',sel('route',[['hidden','Hidden from everyone (recommended)'],['direct','Visible: connect directly to the others']],prefs.route === 'direct' ? 'direct' : 'hidden'))]),
     lab('Input mode', mode), keyRow, window.__converuneDesktop ? el('p', { className: 'fine', textContent: 'Desktop app: the global push-to-talk hotkey ' + window.__converuneDesktop.pttHotkey + ' works even when Converune is in the background.' }) : null, chk('echo', 'Echo cancellation'), chk('noise', 'Noise suppression'), chk('agc', 'Automatic gain control')];
 }
 const keyName = (c) => ({ Backquote: '` (backtick)', Space: 'Space', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', ShiftRight: 'Right Shift', AltRight: 'Right Alt', CapsLock: 'Caps Lock' })[c] ?? String(c).replace(/^Key|^Digit/, '');
@@ -3237,7 +3237,7 @@ async function startForwarding(v) {
     const {forward} = await import('./forward.js');
     if (S.voice !== v) return;
     v.receivers = new Map();
-    v.forwarder = forward(v.ch,wsSend,{iceServers:S.config.iceServers,iceTransportPolicy:prefs.route === 'relay' ? 'relay' : 'all'},{
+    v.forwarder = forward(v.ch,wsSend,{iceServers:S.config.iceServers,iceTransportPolicy:'all'},{ // people only ever meet the server here, never each other
       counter:mediaCounter,fail,warn:e => toast(e.message),
       receive(id,source,stream) {
         if (source === 'mic' || source === 'screenAudio') {
@@ -3268,9 +3268,12 @@ async function joinVoice(ch) {
   try { stream = await getMic(); iceServers = await ways; } catch (e) { return toast(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this site, then join again.' : 'Microphone unavailable: ' + (e.message || e.name)); } finally { S.joiningCall = false; }
   $('#toast').classList.remove('show');
   if (S.ws?.readyState !== WebSocket.OPEN) { stream.getTracks().forEach(t => t.stop()); return toast('Reconnect before joining a call'); }
-  S.voice = { iceServers, settle: 0, hard: new Set(), // people who could not be reached directly
+  // An IP address says roughly where somebody lives, so nobody in a call learns it unless they choose to connect directly.
+  // Hidden, everything goes through a relay; without one (solo) voice goes through this server and no direct connection is ever opened.
+  const hide = prefs.route !== 'direct' || S.me.teen || S.me.needsAge, solo = hide && !S.config.sfu && !hasTurn({ iceServers });
+  S.voice = { hide, solo, iceServers, settle: 0, hard: new Set(), // people who could not be reached directly
      stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
-  $('#voicebar').hidden = false; $('#callname').textContent = ch.name; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : ' · peer to peer');
+  $('#voicebar').hidden = false; $('#callname').textContent = ch.name; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : hide ? ' · IP address hidden' : ' · direct');
   $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
   watch(S.me.id, stream); applyMic(); minding(stream); keepAwake();
   wsSend({ type: 'voice.join', channelId: ch.id }); announceMedia();
@@ -3360,20 +3363,27 @@ async function volumeDialog(id) {
   slider.oninput = () => { const v = Number(slider.value) / 100; prefs.vol = { ...prefs.vol, [id]: v }; savePrefs(); const p = S.voice?.peers.get(id); if (p) p.audio.volume = v; adjustForwardAudio(S.voice); out.textContent = slider.value + '%'; };
   await ask('Volume: ' + name, [], { content: el('div', { className: 'vol' }, slider, out, el('p', { className: 'hint', textContent: 'Only changes what you hear, on this device. Maximum is 100%.' })) });
 }
+/** Stands in for a connection that must not be made. */
+const noPath = () => { const sender = { replaceTrack: async () => {}, getParameters: () => ({}), setParameters: async () => {} }; return { connectionState: 'new', signalingState: 'stable', addTrack: () => sender, removeTrack() {}, restartIce() {}, close() {}, getStats: async () => new Map() }; };
+/** What a hidden person's browser found out about reaching them, with everything but the relay's own address taken out. */
+const cloak = (line) => (/ typ relay\b/.test(line) ? line.replace(/ raddr \S+ rport \d+/, ' raddr 0.0.0.0 rport 0') : null);
+const cloakCandidate = (c) => { const candidate = c.candidate && cloak(c.candidate); return candidate ? { candidate, sdpMid: c.sdpMid, sdpMLineIndex: c.sdpMLineIndex, usernameFragment: c.usernameFragment } : null; };
+const cloakSdp = (d) => ({ type: d.type, sdp: d.sdp.split('\r\n').map((l) => (l.startsWith('a=candidate:') ? cloak(l) : /^(c=IN|a=rtcp:)/.test(l) ? l.replace(/IP[46] \S+$/, 'IP4 0.0.0.0') : l)).filter((l) => l !== null).join('\r\n') });
 function makePeer(id) {
   const v = S.voice; if (!v) return null;
   if (v.peers.has(id)) return v.peers.get(id);
-  const pc = new RTCPeerConnection({ iceServers: v.iceServers, iceTransportPolicy: prefs.route === 'relay' ? 'relay' : 'all' });
+  const pc = v.solo ? noPath() : new RTCPeerConnection({ iceServers: v.iceServers, iceTransportPolicy: v.hide ? 'relay' : 'all' });
   const audio = el('audio', { autoplay: true }); audio.muted = S.mic.deaf; audio.volume = userVol(id); setSink(audio); $('#audio').append(audio);
   const peer = { id, pc, audio, own: crypto.randomUUID(), tries: 0, direct: null, queue: [], meta: new Map(), senders: new Map(), micSenders: [], making: false, ignore: false, polite: S.me.id < id };
   v.peers.set(id, peer);
   peer.micSenders = v.stream.getTracks().map((t) => pc.addTrack(t, v.stream));
   for (const [kind, st] of Object.entries(v.local)) sendStream(id, peer, kind, st);
-  pc.onicecandidate = (e) => e.candidate && wsSend({ type: 'voice.signal', to: id, data: { candidate: e.candidate, pc: peer.own } });
+  const says = () => (v.hide ? cloakSdp(pc.localDescription) : pc.localDescription); peer.says = says;
+  pc.onicecandidate = (e) => { const candidate = e.candidate && (v.hide ? cloakCandidate(e.candidate) : e.candidate); if (candidate) wsSend({ type: 'voice.signal', to: id, data: { candidate, pc: peer.own } }); };
   pc.onconnectionstatechange = () => pathChanged(peer);
-  peer.timer = setTimeout(() => useRelay(peer), prefs.route === 'relay' && !hasTurn(v) ? 0 : v.hard.has(id) ? 700 : 3000); // speech should not wait for a way through that may not exist
+  peer.timer = setTimeout(() => useRelay(peer), v.solo ? 0 : v.hard.has(id) ? 700 : 3000); // speech should not wait for a way through that may not exist
   pc.onnegotiationneeded = async () => {
-    try { peer.making = true; await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: id, data: { sdp: pc.localDescription, pc: peer.own } }); }
+    try { peer.making = true; await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: id, data: { sdp: says(), pc: peer.own } }); }
     catch (err) { console.warn('voice negotiation error', err?.name); } finally { peer.making = false; }
   };
   pc.ontrack = (e) => {
@@ -3441,7 +3451,7 @@ async function keepAwake() { const v = S.voice; if (!v || document.hidden || (v.
 /** What to say about somebody whose voice is not simply there. */
 function pathNote(id) {
   const v = S.voice; if (v.away) return 'reconnecting…'; const p = v.peers.get(id); if (!p || p.pc.connectionState === 'connected') return '';
-  return v.relay?.people?.get(id)?.open ? 'voice only' : 'connecting…';
+  return v.relay?.people?.get(id)?.open ? (v.solo ? '' : 'voice only') : 'connecting…';
 }
 function dropPeer(id) { const v = S.voice, p = v?.peers.get(id); if (!p) return; clearTimeout(p.timer); v.relay?.stop?.(id); p.pc.close(); p.audio.remove(); v.peers.delete(id); unwatch(id); for (const [sid, t] of [...v.tiles]) if (t.userId === id) removeTile(sid); }
 // One at a time for each person. Handled side by side, an offer that arrives while the answer before it is still being taken in
@@ -3455,6 +3465,7 @@ async function takeSignal(from, data) {
     if (typeof data.relay.key === 'string' && data.relay.key.length < 200) { useRelay(peer, data.relay.key); return; } // not waited for: it may have to load first
     peer.theyHear = data.relay.direct === true; if (peer.theyHear && peer.pc.connectionState === 'connected') { if (peer.direct) hear(peer, peer.direct); S.voice.relay?.stop?.(from); drawPeople(); } return;
   }
+  if (S.voice.solo) return; // they may be willing to connect directly; this side is not
   if (typeof data.pc === 'string') {
     if (data.sdp && peer.remote && peer.remote !== data.pc) { dropPeer(from); peer = makePeer(from); } // they started over, so this side does too
     if (data.sdp) peer.remote = data.pc; else if (peer.remote && peer.remote !== data.pc) return;
@@ -3468,7 +3479,7 @@ async function takeSignal(from, data) {
       peer.ignore = !peer.polite && collision; if (peer.ignore) return;
       await pc.setRemoteDescription(data.sdp);
       for (const c of peer.queue.splice(0)) await pc.addIceCandidate(c);
-      if (data.sdp.type === 'offer') { await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: from, data: { sdp: pc.localDescription, pc: peer.own } }); }
+      if (data.sdp.type === 'offer') { await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: from, data: { sdp: peer.says(), pc: peer.own } }); }
     } else if (data.candidate) {
       if (!pc.remoteDescription) peer.queue.push(data.candidate);
       else try { await pc.addIceCandidate(data.candidate); } catch (err) { if (!peer.ignore) throw err; }
@@ -3491,7 +3502,7 @@ function startLocal(kind, stream) {
   stream.getVideoTracks()[0]?.addEventListener('ended', () => stopLocal(kind, stream)); // the browser's own "Stop sharing" button
   addTile(S.me.id, S.me.username, kind, stream, true);
   for (const [id, peer] of v.peers) sendStream(id, peer, kind, stream);
-  const blind = [...v.peers].filter(([id]) => pathNote(id) === 'voice only').map(([id]) => S.names.get(id) ?? 'someone'); if (blind.length) toast(`${blind.join(', ')} can hear you but not see this: your networks only let voice through.`);
+  const blind = [...v.peers].filter(([id]) => pathNote(id) === 'voice only').map(([id]) => S.names.get(id) ?? 'someone'); if (blind.length) toast(`${blind.join(', ')} can hear you but not see this: only voice gets through between you.`);
   announceMedia();
 }
 function stopLocal(kind, only) {
@@ -3510,9 +3521,12 @@ function syncMediaButtons() {
   const v = S.voice;
   for (const [id, kind, on, off, ic] of [['#vcam', 'camera', 'Stop camera', 'Turn on camera', 'video'], ['#ccam', 'camera', 'Stop camera', 'Turn on camera', 'video'], ['#vscreen', 'screen', 'Stop sharing', 'Share your screen', 'screen']]) { const b = $(id), live = !!v?.local[kind]; setIcon(b, ic, live ? on : off); b.setAttribute('aria-pressed', String(live)); b.classList.toggle('on', live); }
 }
+/** Pictures are too much for this server to pass on, and sending them directly would show everybody's address. */
+function noPictures() { ask('Camera and screen sharing are not on yet', [], { ok: 'Close', content: el('div', {}, el('p', { textContent: 'Your IP address is hidden from the others in this call. Voice works like that already. Camera and screen sharing need a call relay, and this server does not have one yet.' }), S.me.isAdmin ? el('p', {}, 'You can add one: ', el('a', { href: BASE + '/admin#h-turn', textContent: 'admin page, Call relay' }), '. It then works for everyone in new calls.') : null) }); }
 async function toggleCamera() {
   const v = S.voice; if (!v) return;
   if (v.local.camera) return stopLocal('camera');
+  if (v.solo) return noPictures();
   const base = { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } }; let stream;
   try {
     if (prefs.camId) try { stream = await navigator.mediaDevices.getUserMedia({ video: { ...base, deviceId: { exact: prefs.camId } } }); } catch { /* that camera is gone */ }
@@ -3523,6 +3537,7 @@ async function toggleCamera() {
 async function toggleScreen() {
   const v = S.voice; if (!v) return;
   if (v.local.screen) return stopLocal('screen');
+  if (v.solo) return noPictures();
   let stream;
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: Number(prefs.fps ?? 30) }, width: { ideal: Math.round(Number(prefs.resolution ?? 1080)*16/9) }, height: { ideal: Number(prefs.resolution ?? 1080) } }, audio: prefs.shareAudio !== 'no' }); }
   catch (e) { if (e.name === 'NotAllowedError' || e.name === 'AbortError') return; return toast('Screen sharing unavailable: ' + (e.message || e.name)); }
