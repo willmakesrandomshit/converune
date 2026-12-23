@@ -1,10 +1,10 @@
 // Screenshots every public page of a running site in light and dark mode at several widths, and reports overflow and
-// page errors. Usage: node scripts/shot-site.ts <outdir> [origin+base | local] (default https://wilbot.link/converune)
+// page errors. Usage: node scripts/shot-site.ts <outdir> [origin+base | local] (default https://converune.wilbot.link)
 import { chromium } from 'playwright';
 import { createApp } from '../src/server.ts';
 const out = process.argv[2] ?? '.';
 const local = process.argv[3] === 'local' ? await createApp({ rateLimit: false, basePath: '/converune' }) : null;
-const root = local ? `http://localhost:${local.port}/converune` : process.argv[3] ?? 'https://wilbot.link/converune';
+const root = local ? `http://localhost:${local.port}/converune` : process.argv[3] ?? 'https://converune.wilbot.link';
 const widths = (process.env.WIDTHS ?? '1440,820,390').split(',').map(Number);
 const only = process.env.PAGES?.split(',');
 const pages = (only ?? ['', '/compare', '/security', '/docs', '/roadmap', '/changelog', '/download', '/contribute', '/brand']).map((x) => (x === 'home' || x === '' ? '' : x.startsWith('/') ? x : '/' + x));

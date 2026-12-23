@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>https://wilbot.link%BASE%/</loc></url><url><loc>https://wilbot.link%BASE%/compare</loc></url><url><loc>https://wilbot.link%BASE%/docs</loc></url><url><loc>https://wilbot.link%BASE%/security</loc></url><url><loc>https://wilbot.link%BASE%/roadmap</loc></url><url><loc>https://wilbot.link%BASE%/changelog</loc></url><url><loc>https://wilbot.link%BASE%/contribute</loc></url><url><loc>https://wilbot.link%BASE%/download</loc></url><url><loc>https://wilbot.link%BASE%/brand</loc></url>
+<url><loc>%URL%/</loc></url><url><loc>%URL%/compare</loc></url><url><loc>%URL%/docs</loc></url><url><loc>%URL%/security</loc></url><url><loc>%URL%/roadmap</loc></url><url><loc>%URL%/changelog</loc></url><url><loc>%URL%/contribute</loc></url><url><loc>%URL%/download</loc></url><url><loc>%URL%/brand</loc></url>
 </urlset>

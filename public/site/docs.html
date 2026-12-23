@@ -2,7 +2,7 @@
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%">
 <title>Documentation · Converune</title><meta name="description" content="Self-hosting, configuration, backups and the developer API for Converune."><meta name="theme-color" content="#061B18">
-<meta property="og:title" content="Documentation · Converune"><meta property="og:description" content="Self-hosting, configuration, backups and the developer API for Converune."><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:title" content="Documentation · Converune"><meta property="og:description" content="Self-hosting, configuration, backups and the developer API for Converune."><meta property="og:image" content="%URL%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
 <link rel="stylesheet" href="%BASE%/assets/site.css">
 </head><body class="inner" data-page="docs"><a class="skip" href="#main">Skip to content</a>
@@ -27,6 +27,8 @@ PORT=8080 DATA_DIR=./data node src/main.ts</code></pre>
 <tr><td><code>PORT</code>, <code>HOST</code></td><td>Listen address. Default loopback.</td></tr>
 <tr><td><code>DATA_DIR</code></td><td>Where the SQLite database, uploads and automatic backups live.</td></tr>
 <tr><td><code>BASE_PATH</code></td><td>Serve under a prefix such as <code>/converune</code>.</td></tr>
+<tr><td><code>PUBLIC_URL</code></td><td>The address people use, such as <code>https://chat.example.com</code>.</td></tr>
+<tr><td><code>MOVED_FROM</code></td><td>The full address it used to have, on the same domain and with a path. Old links and sign-ins carry over. Needs <code>PUBLIC_URL</code> and no <code>BASE_PATH</code>.</td></tr>
 <tr><td><code>LEGACY_BASE_PATH</code></td><td>Redirect an old prefix (for example <code>/concord</code>) to <code>BASE_PATH</code>.</td></tr>
 <tr><td><code>TRUST_PROXY</code></td><td>Set to <code>1</code> behind one reverse proxy.</td></tr>
 <tr><td><code>REGISTRATION</code></td><td><code>closed</code> disables new sign-ups.</td></tr>

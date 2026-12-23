@@ -15,7 +15,7 @@ use tauri::tray::TrayIconBuilder;
 use tauri::{Manager, Url, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
-const DEFAULT_URL: &str = "https://wilbot.link/converune/app";
+const DEFAULT_URL: &str = "https://converune.wilbot.link/app";
 const DEFAULT_PTT: &str = "Ctrl+Shift+Space";
 
 fn main() {

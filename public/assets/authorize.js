@@ -1,5 +1,7 @@
 // Consent screen for app logins. All text from the server is inserted with textContent.
 const BASE = document.querySelector('meta[name=base]').content, $ = (s) => document.querySelector(s);
+import { carry } from './carry.js';
+await carry();
 const token = localStorage.getItem('cc_token'), params = Object.fromEntries(new URLSearchParams(location.search));
 async function api(method, path, body) {
   const r = await fetch(BASE + '/api' + path, { method, headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token }, body: body ? JSON.stringify(body) : undefined });

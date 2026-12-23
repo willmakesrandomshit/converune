@@ -6,6 +6,8 @@ import { prepareFile } from './photo.js';
 import { runeSvg } from './rune.js';
 import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
+import { carry, forgetOld } from './carry.js';
+await carry(); // before anything reads what this browser has saved
 let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
@@ -492,7 +494,7 @@ function idbStore(name) {
 }
 async function historyBackup(restore) {
   closeDlg();
-  const scope = location.origin+BASE+'/'+S.me.id;
+  const scope = location.origin+BASE+'/'+S.me.id, was = document.querySelector('meta[name=moved-from]')?.content;
   const file = el('input',{type:'file',accept:'.cvhistory','aria-label':'Encrypted history file'});
   const warning = 'Includes cached messages (even previously deleted text) and attachment keys. Media files, account access and live sending keys are excluded. Link this device to the conversation separately.';
   const answer = await ask(restore?'Restore history':'Back up history',
@@ -503,7 +505,8 @@ async function historyBackup(restore) {
     const {sealHistory,openHistory} = await import('./history-backup.js');
     if (restore) {
       if (!file.files.length) return toast('Choose your backup file');
-      const entries = await openHistory(scope,file.files[0],answer.key,S.e2eeLib.sanitizePayload);
+      const open = (s) => openHistory(s,file.files[0],answer.key,S.e2eeLib.sanitizePayload);
+      const entries = await open(scope).catch((e) => { if (!was) throw e; return open(was+'/'+S.me.id); }); // a file made at the old address
       const count = await S.e2ee.store.restore(entries);
       await localIndex?.clear();
       await rebuild();
@@ -527,7 +530,7 @@ async function eraseLocalData() {
     content:el('p',{textContent:'Remove the local search index, keys and decrypted messages? You will lose access to existing encrypted history on this device. Close other Converune tabs first.'})})) return;
   remember('search','enabled',null);
   try {
-    await localIndex?.clear();
+    await forgetOld(); await localIndex?.clear();
     await Promise.all(['concord-e2ee-'+S.me.id,'converune-index:'+BASE+':'+S.me.id].map(name => new Promise((resolve,reject) => {
       const deletion = indexedDB.deleteDatabase(name);
       deletion.onsuccess = () => resolve();
@@ -696,7 +699,7 @@ async function boot() {
   S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
-  try { await refresh(); if (/^#\/(chat|invite|template|discord|device|auth|mail)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
+  try { await refresh(); window.__converuneReady = true; /* a link may ask something first, and people take their time */ if (/^#\/(chat|invite|template|discord|device|auth|mail)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 

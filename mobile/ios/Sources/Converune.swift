@@ -4,7 +4,7 @@ import WebKit
 @main
 struct Converune: App {
     @AppStorage("home") private var address = ""
-    @State private var entry = "https://wilbot.link/converune/app"
+    @State private var entry = "https://converune.wilbot.link/app"
 
     var body: some Scene {
         WindowGroup {

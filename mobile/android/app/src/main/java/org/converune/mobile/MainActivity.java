@@ -16,7 +16,7 @@ public final class MainActivity extends Activity {
     private Uri home;
     private PermissionRequest pending;
     private ValueCallback<Uri[]> picker;
-    private final String defaultUrl = "https://wilbot.link/converune/app";
+    private final String defaultUrl = "https://converune.wilbot.link/app";
 
     private boolean trusted(Uri uri) {
         return uri != null && "https".equals(uri.getScheme()) && uri.getUserInfo() == null

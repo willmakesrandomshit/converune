@@ -5,7 +5,7 @@ HEAD = """<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%">
 <title>{title} · Converune</title><meta name="description" content="{desc}"><meta name="theme-color" content="#0A0F22">
-<meta property="og:title" content="{title} · Converune"><meta property="og:description" content="{desc}"><meta property="og:image" content="https://wilbot.link%BASE%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
+<meta property="og:title" content="{title} · Converune"><meta property="og:description" content="{desc}"><meta property="og:image" content="%URL%/assets/brand/og.png"><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
 <link rel="stylesheet" href="%BASE%/assets/site.css">
 </head><body class="inner" data-page="{name}"><a class="skip" href="#main">Skip to content</a>

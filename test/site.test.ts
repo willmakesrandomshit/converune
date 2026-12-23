@@ -49,7 +49,7 @@ test('website pages are served under the base path with nav, footer and no lefto
     assert.equal((await fetch(o + '/nope')).status, 404);
     assert.equal((await fetch(o + '/_nav')).status, 404, 'partials are not pages');
     const m = await (await fetch(o + '/manifest.webmanifest')).json() as any; assert.equal(m.start_url, '/converune/app');
-    assert.match(await (await fetch(o + '/robots.txt')).text(), /Sitemap: https:\/\/wilbot\.link\/converune\/sitemap\.xml/);
+    assert.match(await (await fetch(o + '/robots.txt')).text(), /Sitemap: https:\/\/localhost:\d+\/converune\/sitemap\.xml/);
     assert.equal((await fetch(o + '/assets/brand/mark.svg')).status, 200);
   } finally { await app.close(); }
 });

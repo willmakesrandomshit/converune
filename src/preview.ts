@@ -59,7 +59,7 @@ function once(u: URL, allowPrivate: boolean, image = 0): Promise<Reply> {
       cb(null, address, family);
     })) as any;
     const req = lib.request({ protocol: u.protocol, hostname: u.hostname.replace(/^\[|\]$/g, ''), port: u.port || undefined, path: u.pathname + u.search, method: 'GET', lookup, timeout: 4000,
-      headers: { 'user-agent': 'ConveruneLinkPreview/1 (+https://wilbot.link/converune)', accept: image ? 'image/*' : 'text/html', 'accept-encoding': 'identity' } }, (res) => {
+      headers: { 'user-agent': 'ConveruneLinkPreview/1 (+https://converune.wilbot.link)', accept: image ? 'image/*' : 'text/html', 'accept-encoding': 'identity' } }, (res) => {
       const type = String(res.headers['content-type'] ?? '');
       if ((res.statusCode ?? 0) >= 300 && (res.statusCode ?? 0) < 400) { res.resume(); return resolve({ status: res.statusCode!, location: String(res.headers.location ?? ''), type, body: '' }); }
       if (image) { // binary: over the limit is a failure, never a truncated picture

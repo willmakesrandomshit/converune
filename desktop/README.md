@@ -16,7 +16,7 @@ It is a Rust shell around the existing web client, **not** a client whose interf
 ## Build and run
 ```bash
 cd desktop
-cargo run                                   # opens https://wilbot.link/converune/app
+cargo run                                   # opens https://converune.wilbot.link/app
 CONVERUNE_URL=http://127.0.0.1:8790/app cargo run   # a local server instead
 cargo build --release                       # unsigned binary in target/release
 ```

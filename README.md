@@ -4,7 +4,7 @@
 
 Open-source, self-hostable community chat. **Public alpha.** No ads, no tracking, no ID or face scans, and you can export your data or run the whole thing yourself.
 
-Hosted alpha: **https://wilbot.link/converune** (run by one person on one machine; no uptime promise).
+Hosted alpha: **https://converune.wilbot.link** (run by one person on one machine; no uptime promise).
 
 ![Converune on desktop](public/assets/img/desktop.png)
 
@@ -31,6 +31,8 @@ Or `docker compose up -d` (binds to 127.0.0.1:8080; put a TLS reverse proxy in f
 | `PORT`, `HOST` | `8080`, `127.0.0.1` | listen address (the Docker image sets `HOST=0.0.0.0`) |
 | `DATA_DIR`, `DB_PATH`, `BACKUP_DIR` | `data`, `data/converune.db`, `data/backups` | storage; backups every 6 h, last 14 kept |
 | `BASE_PATH` | *(empty)* | serve under a prefix such as `/converune` |
+| `PUBLIC_URL` | *(empty)* | the address people use, such as `https://chat.example.com` |
+| `MOVED_FROM` | *(empty)* | the full address it used to have, on the same domain and with a path; old links and sign-ins carry over (needs `PUBLIC_URL` and no `BASE_PATH`) |
 | `LEGACY_BASE_PATH` | *(empty)* | redirect an old prefix (for example `/concord`) to `BASE_PATH` |
 | `OFFSITE_DIR`, `OFFSITE_PASSPHRASE` | *(off)* | after each backup, also write an AES-256-GCM encrypted copy here (point it at a synced or external drive); passphrase must be 12+ chars; newest 30 kept |
 | `GIPHY_API_KEY` | *(off)* | turns on the GIF picker (or paste the key on the `/admin` page); check GIPHY's terms for your use |

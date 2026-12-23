@@ -1,8 +1,8 @@
 // Smoke test against a deployed instance (default: the hosted alpha). Creates two throwaway accounts and deletes them afterwards.
 import { chromium } from 'playwright';
 import assert from 'node:assert/strict';
-const origin = process.env.ORIGIN ?? 'https://wilbot.link';
-const base = origin + (process.env.BASE ?? '/converune');
+const origin = process.env.ORIGIN ?? 'https://converune.wilbot.link';
+const base = origin + (process.env.BASE ?? '');
 const PW = 'smoke-' + crypto.randomUUID();
 const tag = Math.random().toString(36).slice(2, 8);
 const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'] });
@@ -13,6 +13,7 @@ async function userPage(name: string) {
   await p.fill('input[name=username]', name); await p.fill('input[name=password]', PW);
   await p.click('button[value=register]');
   await p.waitForSelector('dialog[open] #rc'); await p.click('dialog[open] button:has-text("I have saved it")');
+  if ((await (await fetch(base + '/api/config')).json()).signin.email) { await p.waitForSelector('dialog[open] input[name=email]'); await p.click('#dlgCancel'); } // the optional email step
   await p.waitForSelector('#conn.on', { timeout: 15000 }); // WebSocket authenticated through the public edge
   return p;
 }

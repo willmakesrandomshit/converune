@@ -336,7 +336,7 @@ textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--p
 .visuallyHidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 @media(max-width:700px){#channels:not(.open){visibility:hidden}}
 
-/* ---------- Site design language (matches wilbot.link/converune) ----------
+/* ---------- Site design language (matches the front page) ----------
    Dark is the site's navy; the old neutral grey is kept as an opt-in "Graphite" theme. Headlines use the site's heavy
    display face, section labels are sentence case, the signal cyan marks things that are live. */
 [data-theme=dark],[data-theme=midnight]{--bg:#061B18;--panel:#0D1330;--raise:#103A33;--ink:#EAF6EF;--mute:#9DC2B3;--ember:#5CF2B8;--line:#222C58;--me:#1C2A66;--rail:#070B1A;--signal:#FFD166}

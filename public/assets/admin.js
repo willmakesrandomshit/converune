@@ -2,6 +2,8 @@
 // All server text is inserted with textContent, never as HTML.
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
+import { carry } from './carry.js';
+await carry();
 const token = localStorage.getItem('cc_token');
 const say = (t) => { $('#msg').textContent = t; };
 
@@ -57,7 +59,7 @@ $('#bkform').addEventListener('submit', async (e) => {
 async function loadWays() {
   const w = await api('GET', '/admin/signin'), off = (part, on) => { $(`[data-off=${part}]`).hidden = !on; };
   $('#mailstate').textContent = w.mail ? `On. Sends from ${w.mail.from} through ${w.mail.host}.` : 'Off. Nobody can reset a password by email yet.'; off('mail', !!w.mail);
-  for (const p of ['google', 'discord']) { $(`#${p}state`).textContent = w[p] ? 'On.' : 'Off.'; $(`#${p}cb`).textContent = `${location.origin}${BASE}/api/auth/${p}/callback`; off(p, w[p]); }
+  for (const p of ['google', 'discord']) { $(`#${p}state`).textContent = w[p] ? 'On.' : 'Off.'; $(`#${p}cb`).textContent = w.callbacks?.[p] ?? `${location.origin}${BASE}/api/auth/${p}/callback`; off(p, w[p]); }
 }
 for (const part of ['mail', 'google', 'discord']) {
   // The answer goes right under the button that was pressed: on a phone the end of the section is off the screen.

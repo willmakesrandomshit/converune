@@ -22,7 +22,7 @@ interface Deps {
   audit: (cid: string | null, actor: string, action: string, target?: string, detail?: string) => void;
   authUser: (token?: string) => any; checkPassword: (u: any, given: unknown) => Promise<boolean>; newSession: (uid: string, ua?: string) => string; signOutEverywhere: (uid: string) => void;
   freeName: (v: unknown) => string; joinOfficial: (uid: string) => void; canRegister: (ip: string) => void;
-  file: string; base: string;
+  file: string; base: string; /** After a move: the new address for links, and the old one that Google and Discord know. */ publicUrl?: string; callbackUrl?: string;
   /** Tests only. */
   send?: (m: Mail) => Promise<void>; fetchBase?: string;
 }
@@ -49,7 +49,8 @@ export function createSignin(d: Deps) {
   const save = (next: Settings) => { const tmp = d.file + '.new'; rmSync(tmp, { force: true }); writeFileSync(tmp, JSON.stringify(next), { mode: 0o600 }); renameSync(tmp, d.file); conf = next; };
   const mailOn = () => !!conf.origin && (!!conf.mail || !!d.send);
   const providers = () => (['google', 'discord'] as const).filter((p) => conf.origin && conf[p]);
-  const callback = (p: Provider) => `${conf.origin}${d.base}/api/auth/${p}/callback`;
+  // After a move the address Google and Discord know stays the old one, which keeps answering them.
+  const callback = (p: Provider, origin = conf.origin) => `${d.callbackUrl ?? origin + d.base}/api/auth/${p}/callback`;
 
   // ---------- email ----------
   const post = (to: string, subject: string, lines: string[], button?: { text: string; link: string }) => {
@@ -64,7 +65,7 @@ export function createSignin(d: Deps) {
     const token = randomBytes(32).toString('base64url');
     d.run('DELETE FROM mail_codes WHERE (user_id = ? AND kind = ?) OR expires <= ?', uid, kind, now());
     d.run('INSERT INTO mail_codes (hash, user_id, email, kind, expires) VALUES (?,?,?,?,?)', sha(token), uid, email, kind, now() + LINK_LIFE);
-    return `${conf.origin}${d.base}/app#/mail/${token}`; // after the #, so it is never sent to a server or written to a log
+    return `${d.publicUrl ?? conf.origin + d.base}/app#/mail/${token}`; // after the #, so it is never sent to a server or written to a log
   };
   const sendLimits = (ip: string, email: string) => { d.lim(`mailip:${ip}`, 10, 3600_000); d.lim(`mailto:${email}`, 4, 3600_000); d.lim('mail:all', 500, 86400_000); };
   const active = 'deleted_at IS NULL AND suspended = 0 AND is_bot = 0';
@@ -113,7 +114,7 @@ export function createSignin(d: Deps) {
     return { subject: u.id, name: String(u.username ?? 'Discord account').slice(0, 100), email: u.verified === true ? safeEmail(u.email) : null };
   }
   const safeEmail = (v: unknown) => { try { return cleanEmail(v); } catch { return null; } };
-  const go = (hash: string): Redirect => ({ raw: true, status: 302, headers: { location: `${d.base}/app#/auth/${hash}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }, body: '' });
+  const go = (hash: string): Redirect => ({ raw: true, status: 302, headers: { location: `${d.publicUrl ?? d.base}/app#/auth/${hash}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }, body: '' });
 
   return {
     config: () => ({ email: mailOn(), providers: providers() }),
@@ -248,7 +249,7 @@ export function createSignin(d: Deps) {
 
     /** Write-only, like the other admin keys: secrets can be replaced or removed, never read back. */
     async admin(req: IncomingMessage, method: string, path: string, u: any): Promise<Reply | null> {
-      if (path === '/admin/signin' && method === 'GET') return [200, { mail: conf.mail ? { host: conf.mail.host, from: conf.mail.from } : null, google: !!conf.google, discord: !!conf.discord }];
+      if (path === '/admin/signin' && method === 'GET') return [200, { mail: conf.mail ? { host: conf.mail.host, from: conf.mail.from } : null, google: !!conf.google, discord: !!conf.discord, callbacks: d.callbackUrl ? { google: callback('google'), discord: callback('discord') } : null }];
       const part = path.match(/^\/admin\/signin\/(mail|google|discord)$/)?.[1] as 'mail' | Provider | undefined; if (!part) return null;
       if (method === 'DELETE') { const { [part]: _gone, ...rest } = conf; save(rest); d.audit(null, u.id, `signin-${part}.remove`); return [200, { ok: true }]; }
       if (method !== 'PUT') return null;
@@ -270,7 +271,7 @@ export function createSignin(d: Deps) {
         if (!(part === 'google' ? /^[\w-]{10,100}\.apps\.googleusercontent\.com$/ : /^\d{15,25}$/).test(c.id)) throw new HttpError(400, part === 'google' ? 'a Google client ID ends in .apps.googleusercontent.com' : 'a Discord client ID is a long number');
         if (!/^[\w-]{16,200}$/.test(c.secret)) throw new HttpError(400, 'that does not look like a client secret');
         // A made-up code is always refused, but the reason tells whether the ID and secret themselves are right.
-        const r = await exchange(part, c, `${origin.origin}${d.base}/api/auth/${part}/callback`, 'check-only', 'x'.repeat(43)).catch(() => null);
+        const r = await exchange(part, c, callback(part, origin.origin), 'check-only', 'x'.repeat(43)).catch(() => null);
         if (!r || r.status >= 500) throw new HttpError(422, `Could not reach ${PROVIDERS[part].name} to check it. Try again`);
         if (r.status === 401 || /invalid_client|unauthorized_client/.test(String(r.d.error))) throw new HttpError(422, `${PROVIDERS[part].name} did not accept that ID and secret`);
         if (r.d.error === 'redirect_uri_mismatch') throw new HttpError(422, `Add the return address to the ${PROVIDERS[part].name} app first`);

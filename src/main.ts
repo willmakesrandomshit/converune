@@ -24,6 +24,7 @@ const app = await createApp({
   backupDir: process.env.BACKUP_DIR ?? join(dataDir, 'backups'),
   offsiteDir: process.env.OFFSITE_DIR, offsitePassphrase: process.env.OFFSITE_PASSPHRASE,
   gifKey: process.env.GIPHY_API_KEY || undefined,
+  publicUrl: process.env.PUBLIC_URL || undefined, movedFrom: process.env.MOVED_FROM || undefined,
   legacyBasePath: process.env.LEGACY_BASE_PATH, basePath: process.env.BASE_PATH ?? '',
   trustProxy: process.env.TRUST_PROXY === '1',
   registration: process.env.REGISTRATION === 'closed' ? 'closed' : 'open',

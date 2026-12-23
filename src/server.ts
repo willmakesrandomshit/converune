@@ -35,7 +35,7 @@ export interface AppOptions {
   passkeyOrigin?: string;
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
-  basePath?: string; legacyBasePath?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
+  basePath?: string; legacyBasePath?: string; /** Where people reach this, as `https://chat.example.com`. Needed for movedFrom. */ publicUrl?: string; /** The full address it used to have. Pages forward, bots keep working, browsers bring their sign-in along. */ movedFrom?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
   registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; // tests only: lets link previews and push endpoints target loopback
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
@@ -76,6 +76,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const keys = opts.passkeyOrigin ? passkeys(db,opts.passkeyOrigin) : null;
   const base = (opts.basePath ?? '').replace(/\/+$/, '');
   const legacy = (opts.legacyBasePath ?? '').replace(/\/+$/, ''); // pre-rename URL prefix, redirected to the new one
+  const movedFrom = opts.movedFrom?.replace(/\/+$/, ''), publicUrl = opts.publicUrl?.replace(/\/+$/, ''), oldBase = movedFrom ? new URL(movedFrom).pathname.replace(/\/+$/, '') : '';
+  if (movedFrom && (!publicUrl || !oldBase || base)) throw new Error('movedFrom needs publicUrl, a path of its own and an empty basePath');
   const trustProxy = !!opts.trustProxy;
   const allowPrivateFetch = !!opts.allowPrivateFetch;
   const limited = opts.rateLimit !== false;
@@ -391,7 +393,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   // ---- web push (payload-free; see push.ts) ----
   let vapid: Vapid;
   { const row = one<{ v: string }>("SELECT v FROM kv WHERE k = 'vapid'"); if (row) vapid = JSON.parse(row.v); else { vapid = makeVapid(); run("INSERT INTO kv (k, v) VALUES ('vapid', ?)", JSON.stringify(vapid)); } }
-  const pushSubject = process.env.PUSH_SUBJECT ?? 'https://wilbot.link/converune';
+  const pushSubject = process.env.PUSH_SUBJECT ?? publicUrl ?? 'https://converune.wilbot.link';
   interface FormField { id: string; label: string; long: boolean; required: boolean; max: number; value: string }
   const forms = new Map<string, { bot: string; recipient: string; channel: string; expires: number; customId: string; fields: FormField[] }>();
   const suggesting = new Map<string, { bot: string; done: (choices: string[]) => void }>();
@@ -649,7 +651,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (one('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'username taken');
     return username;
   };
-  const signin = createSignin({ one, all, run, tx, lim, str, jbody, audit, authUser, checkPassword, newSession, freeName, joinOfficial, file: join(dataDir, 'signin.json'), base, send: opts.sendMail, fetchBase: opts.signinBase,
+  const signin = createSignin({ one, all, run, tx, lim, str, jbody, audit, authUser, checkPassword, newSession, freeName, joinOfficial, file: join(dataDir, 'signin.json'), base, publicUrl, callbackUrl: movedFrom, send: opts.sendMail, fetchBase: opts.signinBase,
     signOutEverywhere: (id) => { run('DELETE FROM sessions WHERE user_id = ?', id); dropUserSockets(id); },
     canRegister: (ip) => { if (registration === 'closed') throw new HttpError(403, 'registration is closed'); lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 200, 3600_000); } });
   async function api(req: IncomingMessage, url: URL, ip: string): Promise<readonly [number, unknown] | Raw> {
@@ -2734,7 +2736,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   // ---------- static ----------
   const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.webmanifest': 'application/manifest+json' };
   const SEC: Record<string, string> = {
-    'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" + (movedFrom ? `; frame-src ${new URL(movedFrom).origin}` : ''),
     'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'microphone=(self), camera=(self), display-capture=(self), geolocation=()',
   };
   const versions = new Map<string, { mtime: number; v: string }>();
@@ -2745,6 +2747,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const hit = versions.get(file); if (hit && hit.mtime === st.mtimeMs) return hit.v;
     const v = sha((await readFile(file)).toString('latin1')).slice(0, 10); versions.set(file, { mtime: st.mtimeMs, v }); return v;
   }
+  const siteUrl = (req: IncomingMessage) => publicUrl ?? `https://${String(req.headers.host ?? '').replace(/[^\w.:[\]-]/g, '')}${base}`;
   async function serveStatic(req: IncomingMessage, res: ServerResponse, p: string) {
     let rel: string;
     if (p === '' || p === '/') rel = 'index.html';
@@ -2759,7 +2762,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     else if (p.startsWith('/assets/')) rel = normalize(p.slice(1)).replace(/^(\.\.[/\\])+/, '');
     else if (/^\/i\/[\w-]{1,64}$/.test(p)) { lim(`invite:${clientIp(req, trustProxy)}`, 60, 60_000); // an invite link: a preview for chat apps, and people go straight on to the app
       const code = p.slice(3), card = inviteCard(code);
-      const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), to = `${base}/app#/invite/${code}`, origin = 'https://' + esc(String(req.headers.host ?? '').replace(/[^\w.:[\]-]/g, ''));
+      const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`), to = `${base}/app#/invite/${code}`, origin = publicUrl ?? 'https://' + esc(String(req.headers.host ?? '').replace(/[^\w.:[\]-]/g, ''));
       const title = esc(card ? `Join ${card.name} on Converune` : 'Converune invite'), about = esc(card ? `${card.members} ${card.members === 1 ? 'member' : 'members'}. Pick a name and you are in: no email, phone number or password needed to start.` : 'This invite has expired or does not exist.');
       res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'x-robots-tag': 'noindex', ...SEC });
       return void res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><meta property="og:site_name" content="Converune"><meta property="og:title" content="${title}"><meta property="og:description" content="${about}"><meta property="og:type" content="website"><meta property="og:image" content="${origin}${base}/assets/brand/icon-512.png"><meta name="twitter:card" content="summary"><meta name="theme-color" content="#5B86FF"><meta http-equiv="refresh" content="0;url=${to}"></head><body><p><a href="${to}">${title}</a></p></body></html>`);
@@ -2773,7 +2776,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (rel.endsWith('.html') || rel.endsWith('.xml') || rel.endsWith('.txt') || rel.endsWith('.webmanifest')) {
       let html = data.toString('utf8');
       for (const [tag, f] of [['%NAV%', '_nav.html'], ['%FOOT%', '_foot.html']] as const) if (html.includes(tag)) html = html.replaceAll(tag, await readFile(join(publicDir, 'site', f), 'utf8').catch(() => ''));
-      html = html.replaceAll('%BASE%', base);
+      html = html.replaceAll('%URL%', siteUrl(req)).replaceAll('%BASE%', base);
+      if (movedFrom) html = html.replace('<meta name="base" content="">', `<meta name="base" content=""><meta name="moved-from" content="${movedFrom}">`);
       // Cache-busting: stamp each local stylesheet and script with a hash of its contents. Proxies such as Cloudflare
       // may hold CSS and JS in browsers for hours regardless of our no-cache header; a new hash forces a fresh fetch.
       const refs = [...html.matchAll(/(?:href|src)="([^"?#]+\.(?:css|js))"/g)].map((m) => m[1]).filter((u) => u.startsWith(base + '/assets/'));
@@ -2801,11 +2805,24 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const ip = clientIp(req, trustProxy);
     try {
       let p = url.pathname;
-      if (legacy && (p === legacy || p.startsWith(legacy + '/'))) {
+      const was = movedFrom ? [oldBase, legacy].find((x) => x && (p === x || p.startsWith(x + '/'))) : undefined;
+      if (was !== undefined) {
+        const rest = p.slice(was.length) || '/';
+        if (rest === '/carry') { // the hidden frame that hands this browser's sign-in to the new address, and to nothing else
+          res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', ...SEC, 'content-security-policy': `default-src 'none'; script-src 'self'; frame-ancestors ${new URL(publicUrl!).origin}; base-uri 'none'; form-action 'none'` });
+          return void res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="moved-to" content="${new URL(publicUrl!).origin}"><title>Converune has moved</title></head><body><script type="module" src="${oldBase}/assets/carry-old.js?v=${await assetVersion('assets/carry-old.js')}"></script></body></html>`);
+        }
+        const served = rest === '/api' || rest.startsWith('/api/') || rest.startsWith('/assets/') || rest === '/healthz' || rest === '/sw.js';
+        // 302, so that no browser remembers it for ever. What follows the # (an invite, a message) is kept by the browser.
+        if (!served) { res.writeHead(302, { location: publicUrl + (rest === '/' ? '/' : rest) + url.search, 'cache-control': 'no-store' }); return void res.end(); }
+        // A tab still open at the old address must stop: two copies of one device would break its encryption. Bots and webhooks carry on.
+        if (rest.startsWith('/api/') && req.headers['sec-fetch-site'] === 'same-origin') throw new HttpError(410, 'Converune has a new address. Reload this page to go there.');
+        p = rest;
+      } else if (legacy && (p === legacy || p.startsWith(legacy + '/'))) {
         const rest = p.slice(legacy.length), target = base + rest + url.search;
         // people opening the old address in a browser get an explanation; APIs, assets and non-GET requests are redirected
         if (req.method === 'GET' && !rest.startsWith('/api/') && !rest.startsWith('/assets/') && rest !== '/ws' && (req.headers.accept ?? '').includes('text/html')) {
-          const page = (await readFile(join(publicDir, 'site', 'moved.html'), 'utf8').catch(() => '')).replaceAll('%TARGET%', target.replace(/[&<>"']/g, '')).replaceAll('%BASE%', base);
+          const page = (await readFile(join(publicDir, 'site', 'moved.html'), 'utf8').catch(() => '')).replaceAll('%TARGET%', target.replace(/[&<>"']/g, '')).replaceAll('%URL%', siteUrl(req)).replaceAll('%BASE%', base);
           if (page) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...SEC }); return void res.end(page); }
         }
         res.writeHead(req.method === 'GET' || req.method === 'HEAD' ? 301 : 308, { location: base + p.slice(legacy.length) + url.search, 'cache-control': 'no-store' });
@@ -2826,8 +2843,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
   });
 
-  const wss = new WebSocketServer({ server, path: base + '/ws', maxPayload: 64 * 1024 });
+  const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
+  const wsPaths = [base + '/ws', ...(movedFrom ? [oldBase + '/ws'] : [])], wsPath = (req: IncomingMessage) => (req.url ?? '').split('?')[0];
+  wss.shouldHandle = (req) => wsPaths.includes(wsPath(req));
   wss.on('connection', (ws, req) => {
+    if (movedFrom && wsPath(req) === oldBase + '/ws' && req.headers.origin === new URL(movedFrom).origin) return void ws.close(4410, 'moved');
     const ip = clientIp(req, trustProxy);
     const c: Entry = { ws, userId: null, tokenHash: null, ip, alive: true, voiceChannel: null, voiceCommunity: null, msgCount: 0, media: { camera: false, screen: false, muted: false, deaf: false } };
     let perIp = 0; for (const s of sockets) if (s.ip === ip) perIp++;
