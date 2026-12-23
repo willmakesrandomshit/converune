@@ -3237,7 +3237,7 @@ async function startForwarding(v) {
     const {forward} = await import('./forward.js');
     if (S.voice !== v) return;
     v.receivers = new Map();
-    v.forwarder = forward(v.ch,wsSend,{iceServers:S.config.iceServers,iceTransportPolicy:'all'},{ // people only ever meet the server here, never each other
+    v.forwarder = forward(v.ch,wsSend,{iceServers:S.config.iceServers,iceTransportPolicy:prefs.route !== 'direct' && hasTurn(S.config) ? 'relay' : 'all'},{ // people only ever meet the server here, never each other
       counter:mediaCounter,fail,warn:e => toast(e.message),
       receive(id,source,stream) {
         if (source === 'mic' || source === 'screenAudio') {
