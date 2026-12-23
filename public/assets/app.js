@@ -153,7 +153,8 @@ function menu(title, box, anchor) {
   const d = $('#dlg'); d.classList.add('asMenu');
   const place = anchor ? popFrom(anchor) : null, recent = !anchor && Date.now() - lastPointer.t < 1500 && innerWidth > 700, byPointer = Date.now() - lastPointer.t < 1500;
   d.classList.toggle('at', recent);
-  if (recent) { d.style.setProperty('--mx', Math.min(lastPointer.x, innerWidth - 276) + 'px'); d.style.setProperty('--my', Math.max(8, Math.min(lastPointer.y, innerHeight - 420)) + 'px'); }
+  // Beside the pointer, on whichever side there is room, and always whole: measured once it is open, since menus differ a lot in height.
+  const at = { ...lastPointer }, beside = () => { const w = d.offsetWidth, h = d.offsetHeight; d.style.setProperty('--mx', Math.max(8, at.x + w + 8 > innerWidth ? at.x - w : at.x) + 'px'); d.style.setProperty('--my', Math.max(8, Math.min(at.y, innerHeight - h - 8)) + 'px'); };
   const outside = (e) => { if (e.target === d) d.close(); };
   if (!anchor) d.addEventListener('click', outside);
   d.addEventListener('close', () => { d.classList.remove('asMenu', 'at'); d.removeEventListener('click', outside); }, { once: true });
@@ -162,7 +163,7 @@ function menu(title, box, anchor) {
     e.preventDefault(); all[(i < 0 ? (step > 0 ? 0 : all.length - 1) : i + step + all.length) % all.length]?.focus();
   };
   // Opened with a mouse or finger nothing is picked yet; opened with the keyboard the first entry is.
-  return ask(title, [], { content: out, focus: byPointer ? out : out.querySelector('button'), onOpen: place ?? undefined });
+  return ask(title, [], { content: out, focus: byPointer ? out : out.querySelector('button'), onOpen: place ?? (recent ? beside : undefined) });
 }
 
 // ---------- safe Markdown (DOM only) ----------
@@ -1298,6 +1299,8 @@ const initials = (n) => String(n ?? '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2
 S.commands = []; S.stickerNames = new Set();
 const roleColors = new Map(); // username -> #rrggbb of their top coloured role
 const whoEl = (name) => { const w = el('span', { className: 'who', textContent: name ?? 'unknown' }); const c = roleColors.get(name); if (c) { w.classList.add('tint'); w.style.setProperty('--rc', c); } return w; };
+/** What a person is called in the community on screen: their nickname there, else their own name. */
+const shownName = (name) => { const m = S.cur && roster.id === S.cur.id && roster.list.find((u) => u.username === name); return (m && (m.nickname || m.displayName)) || name; };
 const isVoice = (k) => k === 'voice' || k === 'stage';
 const hasPerm = (p) => S.mode === 'community' && !!S.cur && (isAdminRole(S.cur.role) || !!S.cur.myPerms?.includes(p));
 const avatars = new Map(), avatarUrls = new Map(); // username -> { id, ver }
@@ -1321,7 +1324,7 @@ function msgEl(m, cont) {
   col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.forward) col.append(el('div', { className: 'xpost fwd', textContent: `↪ Forwarded from ${m.forward.author} · ${new Date(m.forward.createdAt).toLocaleDateString()}` }));
   if (m.crosspost) col.prepend(el('div', { className: 'xpost', textContent: `From ${m.crosspost.community} #${m.crosspost.channel}` }));
-  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${m.replyTo.author}: ${m.replyTo.snippet || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); return w; })(), el('span', { className: 'rtext', textContent: m.replyTo.snippet || 'message deleted' })));
+  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${shownName(m.replyTo.author)}: ${m.replyTo.snippet || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); w.textContent = shownName(m.replyTo.author) ?? 'unknown'; return w; })(), el('span', { className: 'rtext', textContent: m.replyTo.snippet || 'message deleted' })));
   const body = el('div', { className: 'body', dir:'auto' });
   { const poll = parsePoll(m.content), stk = stickerOf(m.content);
     if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
@@ -1365,7 +1368,7 @@ const whoReacted = (r) => { const names = r.users.map((id) => id === S.me.id ? '
 function pendingEl(p) {
   const li = el('li', { className: p.status });
   li.style.setProperty('--vc', voiceOf(S.me.username));
-  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: S.me.username })), el('div', { textContent: p.content || '(image)' }));
+  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: p.content || '(image)' }));
   if (p.status === 'failed') col.append(el('span', { className: 'ed', textContent: `Not sent: ${p.error}. ` }), btn('Retry', () => { p.status = 'pending'; render(); trySend(p); }), btn('Discard', () => { S.pending.delete(p.nonce); render(); }));
   else col.append(el('span', { className: 'ed', textContent: 'Sending…' }));
   li.append(avatar(S.me.username), col);
@@ -1401,7 +1404,7 @@ function render() {
     const cont = !boundary && !unread && !prev.deleted && !m.deleted && !prev.lost && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
     let row = old.get(m.id);
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
-    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color].join(':');
+    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author)].join(':');
     if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
       row = msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
     }
@@ -2103,7 +2106,7 @@ async function forwardTo(t, m) {
     for (const p of out) await trySend(p);
   } catch (e) { toast(e.message); }
 }
-function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: m.content.slice(0, 80) }; $('#replytext').textContent = `Replying to ${m.author}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
+function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: m.content.slice(0, 80) }; $('#replytext').textContent = `Replying to ${shownName(m.author)}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
 function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
 $('#replycancel').onclick = clearReply;
 const thumbs = new WeakMap(); // small previews of pictures about to be sent; they never leave this page
