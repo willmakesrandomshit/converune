@@ -635,8 +635,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
 
     if (method === 'POST' && path === '/register') {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
-      lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 100, 3600_000);
       const b = await jbody(req);
+      // Guests often arrive together from one school, home or phone network, so they get more room than full accounts.
+      if (b.quick === true) lim(`guest:${ip}`, regPerHour * 5, 3600_000); else lim(`reg:${ip}`, regPerHour, 3600_000);
+      lim('reg:all', 200, 3600_000);
       if (b.quick === true) {
         // A guest: a name is enough. There is no password until the person sets one, so nobody can sign in to it elsewhere.
         if (b.invite !== undefined && !findInvite(String(b.invite))) throw new HttpError(404, 'invalid invite');

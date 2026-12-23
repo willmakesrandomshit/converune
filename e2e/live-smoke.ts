@@ -38,7 +38,7 @@ try {
   const rawC = await B.evaluate(async () => {
     const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };
     const cs = (await (await fetch('api/communities', { headers: h })).json()).communities;
-    return await (await fetch('api/channels/' + cs[0].channels[0].id + '/messages', { headers: h })).text();
+    return await (await fetch('api/channels/' + cs.find((c: any) => c.name.startsWith('Smoke ')).channels[0].id + '/messages', { headers: h })).text();
   });
   assert.ok(rawC.includes('ciphertext') && !rawC.includes('live smoke ' + tag), 'community messages are ciphertext on the server');
   out.push('server returned ciphertext only for the community channel');
