@@ -307,6 +307,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const n = one<{ n: number }>("SELECT COUNT(*) AS n FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.kind = 'community' AND c.id != ?", uid, officialId() ?? '')!.n;
     if (n >= GUEST_COMMUNITIES) throw new HttpError(403, `Guests can be in ${GUEST_COMMUNITIES} communities at a time. Set a password to join more, or leave one first`, { guest: true });
   }
+  /** True, or an error the app understands: `legacy` asks it to send the password itself one last time, after which only the derived half is stored. */
+  async function checkPassword(u: any, given: unknown): Promise<boolean> {
+    const text = String(given ?? ''), ok = await verifyPassword(u?.username ?? '', text, u?.pw_hash);
+    if (ok === 'legacy') throw new HttpError(401, 'invalid credentials', { legacy: true });
+    if (ok && u.pw_hash.startsWith('scrypt$')) { const next = await hashPassword(u.username, text); run('UPDATE users SET pw_hash = ? WHERE id = ? AND pw_hash = ?', next, u.id, u.pw_hash); u.pw_hash = next; }
+    return ok;
+  }
   function findInvite(code: string): { community_id: string; code_hash: string | null } | null {
     const inv = one<any>('SELECT * FROM invites WHERE code_hash = ?', sha(code));
     if (inv) return (inv.expires_at && inv.expires_at < now()) || (inv.max_uses && inv.uses >= inv.max_uses) ? null : inv;
@@ -366,6 +373,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid);
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
+    run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
   }
@@ -657,7 +665,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const pw = str(b.password, 10, 200, 'password (min 10 characters)');
       if (one('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'username taken');
       const id = randomUUID(), recoveryCode = newRecoveryCode();
-      run('INSERT INTO users (id, username, pw_hash, created_at, recovery_hash, ephemeral) VALUES (?,?,?,?,?,?)', id, username, await hashPassword(pw), now(), sha(recoveryCode.replace(/-/g, '')), demo ? 1 : 0);
+      run('INSERT INTO users (id, username, pw_hash, created_at, recovery_hash, ephemeral) VALUES (?,?,?,?,?,?)', id, username, await hashPassword(username, pw), now(), sha(recoveryCode.replace(/-/g, '')), demo ? 1 : 0);
       if (!demo) joinOfficial(id);
       return [201, { token: newSession(id, req.headers['user-agent']), user: { id, username }, recoveryCode }];
     }
@@ -700,7 +708,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const failKey = `fail:${uname.toLowerCase()}`;
       if (limited && limiter.count(failKey, 900_000) >= 10) throw new HttpError(429, 'too many failed attempts, try again later');
       const u = one<any>('SELECT * FROM users WHERE username = ? AND deleted_at IS NULL AND is_bot = 0', uname);
-      const ok = await verifyPassword(String(b.password ?? ''), u?.pw_hash);
+      const ok = await checkPassword(u, b.password);
       if (!u || !ok) { limiter.add(failKey); throw new HttpError(401, 'invalid credentials'); }
       if (u.suspended) throw new HttpError(403, 'this account is suspended');
       if (u.totp_enabled) {
@@ -722,7 +730,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const real = Buffer.from(u?.recovery_hash ?? '0'.repeat(64));
       if (!u || !u.recovery_hash || given.length !== real.length || !timingSafeEqual(given, real)) { limiter.add(failKey); throw new HttpError(401, 'invalid recovery details'); }
       const recoveryCode = newRecoveryCode();
-      const changed = run('UPDATE users SET pw_hash = ?, totp_enabled = 0, totp_secret = NULL, recovery_hash = ? WHERE id = ? AND recovery_hash=? AND deleted_at IS NULL AND suspended=0', await hashPassword(pw), sha(recoveryCode.replace(/-/g, '')), u.id,u.recovery_hash);
+      const changed = run('UPDATE users SET pw_hash = ?, totp_enabled = 0, totp_secret = NULL, recovery_hash = ? WHERE id = ? AND recovery_hash=? AND deleted_at IS NULL AND suspended=0', await hashPassword(u.username, pw), sha(recoveryCode.replace(/-/g, '')), u.id,u.recovery_hash);
       if (!changed.changes) throw new HttpError(401,'invalid recovery details');
       run('DELETE FROM passkeys WHERE user_id=?',u.id);
       run('DELETE FROM sessions WHERE user_id = ?', u.id); dropUserSockets(u.id);
@@ -757,7 +765,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         await keys.enroll(user.id,user.token_hash,b,valid);
         return [201,{ok:true}];
       }
-      if (!await verifyPassword(String(b.password ?? ''),u.pw_hash) || !valid()) throw new HttpError(401,'Invalid password');
+      if (!await checkPassword(u,b.password) || !valid()) throw new HttpError(401,'Invalid password');
       const current = fullUser();
       if (current.pw_hash !== u.pw_hash) throw new HttpError(401,'Sign in again');
       if (current.totp_enabled) {
@@ -1442,8 +1450,41 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const u = fullUser(), b = await jbody(req);
       if (!u.totp_enabled) throw new HttpError(400, 'not enabled');
       const step = totpVerify(u.totp_secret, String(b.code ?? ''));
-      if (!(await verifyPassword(String(b.password ?? ''), u.pw_hash)) || step === null || step <= u.totp_last_step) throw new HttpError(401, 'invalid password or code');
+      if (!(await checkPassword(u, b.password)) || step === null || step <= u.totp_last_step) throw new HttpError(401, 'invalid password or code');
       run('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?', user.id);
+      return [200, { ok: true }];
+    }
+    // The vault: a person's readable messages, locked in their browser with a key the server never has. Small opaque rows, one per message.
+    if (path === '/me/vault' && ['GET', 'PUT'].includes(method)) {
+      if (user.is_bot) throw new HttpError(403, 'not for bots');
+      const have = one<any>('SELECT id, wraps FROM vaults WHERE user_id = ?', user.id);
+      if (method === 'GET') return [200, { vault: have ? { id: have.id, wraps: JSON.parse(have.wraps) } : null }];
+      lim(`vault:${user.id}`, 30, 600_000);
+      const b = await jbody(req), wraps: Record<string, string> = {};
+      for (const k of ['password', 'recovery']) if (b.wraps?.[k] != null) { if (typeof b.wraps[k] !== 'string' || !/^[A-Za-z0-9+/=]{40,400}$/.test(b.wraps[k])) throw new HttpError(400, 'invalid vault'); wraps[k] = b.wraps[k]; }
+      if (!/^[\w-]{8,64}$/.test(String(b.id))) throw new HttpError(400, 'invalid vault');
+      if (have && have.id !== b.id && b.replace !== have.id) throw new HttpError(409, 'there already is a vault');
+      tx(() => {
+        if (have && have.id !== b.id) run('DELETE FROM vault_items WHERE user_id = ?', user.id); // locked with a key that is gone
+        run('INSERT INTO vaults (user_id, id, wraps) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET id = excluded.id, wraps = excluded.wraps', user.id, b.id, JSON.stringify(have && have.id === b.id ? { ...JSON.parse(have.wraps), ...wraps } : wraps));
+      });
+      return [200, { ok: true }];
+    }
+    if (method === 'POST' && (path === '/me/vault/items' || path === '/me/vault/fetch')) {
+      lim(`vaultio:${user.id}`, 600, 600_000);
+      const b = JSON.parse((await readBody(req, 4_000_000)).toString('utf8') || '{}'), v = one<any>('SELECT id FROM vaults WHERE user_id = ?', user.id);
+      if (!v || v.id !== b.id) throw new HttpError(409, 'another vault is in use');
+      if (path.endsWith('fetch')) {
+        const ids: string[] = Array.isArray(b.ids) ? b.ids.slice(0, 500).map(String) : [];
+        return [200, { items: ids.map((id) => one<any>('SELECT message_id AS id, data FROM vault_items WHERE user_id = ? AND message_id = ?', user.id, id)).filter(Boolean).map((x) => ({ id: x.id, data: Buffer.from(x.data).toString('base64') })) }];
+      }
+      if (!Array.isArray(b.items) || b.items.length > 200) throw new HttpError(400, 'invalid items');
+      if (one<any>('SELECT COALESCE(SUM(LENGTH(data)),0) AS n FROM vault_items WHERE user_id = ?', user.id).n > 200_000_000) throw new HttpError(413, 'saved messages are full');
+      tx(() => { for (const x of b.items) {
+        if (typeof x?.data !== 'string' || x.data.length > 60_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(x.data)) continue;
+        // Only for encrypted messages that exist in a conversation this person is in.
+        run('INSERT OR IGNORE INTO vault_items (user_id, message_id, data) SELECT ?1, m.id, ?2 FROM messages m JOIN channels c ON c.id = m.channel_id JOIN members mm ON mm.community_id = c.community_id AND mm.user_id = ?1 WHERE m.id = ?3 AND m.deleted = 0 AND m.ciphertext IS NOT NULL', user.id, Buffer.from(x.data, 'base64'), String(x.id));
+      } });
       return [200, { ok: true }];
     }
     if (method === 'POST' && path === '/me/device-links') {
@@ -1453,16 +1494,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const code = randomBytes(24).toString('base64url'); deviceLinks.set(sha(code), { uid: user.id, until: now() + 120_000 });
       return [201, { code, seconds: 120 }];
     }
+    if (method === 'POST' && path === '/me/check-password') { lim(`pw:${user.id}`, 10, 600_000); if (!(await checkPassword(fullUser(), (await jbody(req)).password))) throw new HttpError(401, 'invalid credentials'); return [200, { ok: true }]; }
     if (method === 'POST' && path === '/me/password') {
       lim(`pw:${user.id}`, 10, 600_000);
       const b = await jbody(req), u = fullUser();
       if (u.pw_unset) { // the first password for an account that began with only a name; it gets its recovery code now
-        const hash = await hashPassword(str(b.newPassword, 10, 200, 'new password (min 10 characters)')), recoveryCode = newRecoveryCode();
+        const hash = await hashPassword(u.username, str(b.newPassword, 10, 200, 'new password (min 10 characters)')), recoveryCode = newRecoveryCode();
         if (!run('UPDATE users SET pw_hash = ?, recovery_hash = ?, pw_unset = 0 WHERE id = ? AND pw_unset = 1', hash, sha(recoveryCode.replace(/-/g, '')), user.id).changes) throw new HttpError(409, 'a password was already set');
         return [200, { ok: true, recoveryCode }];
       }
-      if (!(await verifyPassword(String(b.password ?? ''), u.pw_hash))) throw new HttpError(401, 'invalid password');
-      run('UPDATE users SET pw_hash = ? WHERE id = ?', await hashPassword(str(b.newPassword, 10, 200, 'new password (min 10 characters)')), user.id);
+      if (!(await checkPassword(u, b.password))) throw new HttpError(401, 'invalid password');
+      run('UPDATE users SET pw_hash = ? WHERE id = ?', await hashPassword(u.username, str(b.newPassword, 10, 200, 'new password (min 10 characters)')), user.id);
       for (const s of all<{ token_hash: string }>('SELECT token_hash FROM sessions WHERE user_id = ? AND token_hash != ?', user.id, user.token_hash)) dropSessionSockets(s.token_hash);
       run('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', user.id, user.token_hash);
       return [200, { ok: true }];
@@ -1486,7 +1528,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'DELETE' && path === '/me') {
       lim(`del:${user.id}`, 5, 3600_000);
       const b = await jbody(req), u = fullUser();
-      if (!(await verifyPassword(String(b.password ?? ''), u.pw_hash))) throw new HttpError(401, 'invalid password');
+      if (!(await checkPassword(u, b.password))) throw new HttpError(401, 'invalid password');
       if (u.totp_enabled && totpVerify(u.totp_secret, String(b.totp ?? '')) === null) throw new HttpError(401, 'two-factor code required', { totp: true });
       const owned = ownedWithOthers(user.id);
       if (owned.length) throw new HttpError(409, `transfer or delete these communities first: ${owned.map((c) => c.name).join(', ')}`);
@@ -2087,7 +2129,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { registered: !!dev, unused: dev ? one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', dev.id)!.n : 0 }];
     }
     if (method === 'GET' && m('/e2ee/users/([A-Za-z0-9_]{3,32})/keypackages')) {
-      lim(`kpfetch:${user.id}`, 40, 3600_000);
+      lim(`kpfetch:${user.id}`, 400, 3600_000);
       const tu = one<any>('SELECT id FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
       if (!tu || blocked(user.id, tu.id)) throw new HttpError(404, 'user not found');
       const packages: { deviceId: string; keyPackage: string }[] = [];
@@ -2164,8 +2206,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200,{epoch:epoch+1}];
     }
     // A signed-in device of a member adds itself (MLS external commit). The stored group info holds public keys only.
-    if (m(`/e2ee/${ID}/(info|join)`) && ['GET','PUT','POST'].includes(method)) {
-      const cid = r![1], join = r![2] === 'join';
+    if (m(`/e2ee/${ID}/(info|join|restart)`) && ['GET','PUT','POST'].includes(method)) {
+      const cid = r![1], join = r![2] !== 'info', restart = r![2] === 'restart';
       if (!role(cid,user.id)) throw new HttpError(404,'not found');
       const c = one<any>('SELECT id,kind,mls_epoch FROM communities WHERE id=? AND e2ee=1 AND mls_ready=1',cid);
       if (!c || dmRequest(cid,user.id)) throw new HttpError(403,'Unavailable conversation');
@@ -2176,7 +2218,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         const i = one<any>('SELECT data FROM mls_info WHERE community_id=? AND epoch=?',cid,epoch), tried = url.searchParams.get('epoch');
         const commit = tried === null ? null : one<any>('SELECT data FROM mls_commits WHERE community_id=? AND epoch=?',cid,Number(tried) | 0);
         const allowed = all<{id:string}>('SELECT user_id AS id FROM members WHERE community_id=?1 UNION SELECT user_id FROM mls_roster WHERE community_id=?1 UNION SELECT user_id FROM mls_removed WHERE community_id=?1',cid).map(x => x.id);
-        return [200,{epoch,info:i ? Buffer.from(i.data).toString('base64') : null,members:allowed,commit:commit ? Buffer.from(commit.data).toString('base64') : null}];
+        return [200,{epoch,info:i ? Buffer.from(i.data).toString('base64') : null,members:allowed,people:i ? undefined : all('SELECT u.id,u.username FROM members m JOIN users u ON u.id=m.user_id WHERE m.community_id=? AND m.request_state IS NULL AND u.is_bot=0 AND u.deleted_at IS NULL',cid),commit:commit ? Buffer.from(commit.data).toString('base64') : null}];
       }
       const b = await jbody(req);
       if (method === 'PUT' && !join) {
@@ -2188,13 +2230,19 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       }
       if (method !== 'POST' || !join) throw new HttpError(404,'not found');
       lim(`selfjoin:${user.id}`,120,3600_000);
-      const commit = blob(b.commit,400_000), info = blob(b.info,900_000), device = String(b.device);
+      const commit = restart ? Buffer.alloc(0) : blob(b.commit,400_000), info = blob(b.info,900_000), device = String(b.device);
       if (!one('SELECT 1 FROM devices WHERE id=? AND user_id=?',device,user.id)) throw new HttpError(400,'Unknown device');
       if (b.epoch !== epoch || one('SELECT 1 FROM mls_removed WHERE community_id=? AND user_id=?',cid,user.id)) throw new HttpError(409,'Conversation changed');
+      // Conversations from before devices could let themselves in have no stored group info. If no device that holds the keys has been back,
+      // any member starts the keys afresh, for every device everybody has. Older messages stay with whoever could read them.
+      const welcome = restart && b.welcome != null ? blob(b.welcome,900_000) : null;
+      const devices = restart && Array.isArray(b.devices) ? [...new Set<string>(b.devices.map(String))].slice(0,1000).filter(x => one('SELECT 1 FROM devices d JOIN members m ON m.user_id=d.user_id AND m.community_id=? WHERE d.id=?',cid,x)) : [];
+      if (restart && one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?',cid,epoch)) throw new HttpError(409,'Conversation changed');
       tx(() => {
-        run('INSERT INTO mls_commits (community_id,epoch,author_id,data,created_at,device_change) VALUES (?,?,?,?,?,?)',cid,epoch,user.id,commit,now(),JSON.stringify({action:'join',account:user.id,device}));
+        run('INSERT INTO mls_commits (community_id,epoch,author_id,data,created_at,device_change) VALUES (?,?,?,?,?,?)',cid,epoch,user.id,commit,now(),JSON.stringify({action:restart ? 'restart' : 'join',account:user.id,device}));
         run('UPDATE communities SET mls_epoch=? WHERE id=?',epoch+1,cid);
         run('INSERT INTO mls_info (community_id,epoch,data) VALUES (?,?,?) ON CONFLICT(community_id) DO UPDATE SET epoch=excluded.epoch,data=excluded.data',cid,epoch+1,info);
+        if (restart) { run('DELETE FROM welcomes WHERE community_id=?',cid); run('DELETE FROM mls_pending WHERE community_id=?',cid); run('DELETE FROM mls_removed WHERE community_id=?',cid); if (welcome) for (const x of devices) run('INSERT INTO welcomes (community_id,device_id,data,created_at,dm_epoch) VALUES (?,?,?,?,?)',cid,x,welcome,now(),epoch+1); }
         run('DELETE FROM welcomes WHERE community_id=? AND device_id=?',cid,device);
         run('DELETE FROM mls_pending WHERE community_id=? AND user_id=?',cid,user.id);
         run('DELETE FROM device_requests WHERE community_id=? AND user_id=?',cid,user.id);

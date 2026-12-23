@@ -135,7 +135,7 @@ export class E2EE {
       }
       if (!state) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
       if (td.decode(state.groupContext.groupId) !== w.communityId) throw Error('Welcome belongs to another chat');
-      const problem = isComm ? this._checkRoster(state, new Set([...w.roster, ...w.members.map((m) => m.id)])) : this._checkMembers(state, w.members);
+      const problem = this._checkRoster(state, new Set([...w.roster, ...w.members.map((m) => m.id)]));
       if (problem) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); throw new Error('rejected group: ' + problem); }
       kps.splice(used, 1); await this.store.set('kps', kps);
       if (await this.hasGroup(w.communityId) && Number((await this._load(w.communityId)).groupContext.epoch) >= Number(state.groupContext.epoch)) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
@@ -161,15 +161,15 @@ export class E2EE {
     catch { return false; } // the next device to open the conversation tries again
   }
   /** Returns true when this device is in the group afterwards. */
-  joinSelf(id) {
-    return this._lock(id, async () => {
+  joinSelf(id) { return this._lock(id, () => this._joinSelf(id)); }
+  async _joinSelf(id) {
       if (await this.hasGroup(id) && !(await this.store.get('broken:' + id))) return true;
       const adopt = async (state) => { await this.store.set('grp:' + id, state); await this.store.del('joining:' + id); await this.store.del('broken:' + id); return true; };
       for (let attempt = 0; attempt < 4; attempt++) {
         const mine = await this.store.get('joining:' + id); // the answer to an earlier attempt may have been lost on the way
         let got; try { got = await this.api('GET', `/e2ee/${id}/info` + (mine ? '?epoch=' + mine.epoch : '')); } catch (e) { if (e.status === 404 || e.status === 403 || e.status === 409) return false; throw e; }
         if (mine) { if (got.commit === mine.commit) return adopt(mine.state); await this.store.del('joining:' + id); }
-        if (!got.info) return false;
+        if (!got.info) { if (await this._restart(id, got)) return true; await new Promise((r) => setTimeout(r, 150 * 2 ** attempt)); continue; }
         const setup = await this.store.get('setup:' + id); if (setup) { await this.store.del('setup:' + id); if (setup.info === got.info) return adopt(setup.state); }
         const msg = decode(mlsMessageDecoder, base64ToBytes(got.info));
         if (msg?.wireformat !== wireformats.mls_group_info || td.decode(msg.groupInfo.groupContext.groupId) !== id || Number(msg.groupInfo.groupContext.epoch) !== got.epoch) throw new Error('The keys for this conversation do not match it');
@@ -188,8 +188,31 @@ export class E2EE {
         return adopt(state);
       }
       return false;
-    });
   }
+  /** Nobody left the public half of the keys and the devices that had them are not here: begin again, for every device each member has. */
+  async _restart(id, got) {
+    const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl });
+    let state = await createGroup({ context: this.ctx, groupId: te.encode(id), keyPackage: me.publicPackage, privateKeyPackage: me.privatePackage });
+    while (Number(state.groupContext.epoch) < got.epoch) { const r = await createCommit({ context: this.ctx, state }); state = r.newState; r.consumed?.forEach(zeroOutUint8Array); }
+    const proposals = [], devices = [];
+    for (const p of got.people ?? []) {
+      const { packages } = await this.api('GET', `/e2ee/users/${encodeURIComponent(p.username)}/keypackages`).catch((e) => { if (e.status === 404) return { packages: [] }; throw e; });
+      for (const k of packages) {
+        if (k.deviceId === this.deviceId) continue;
+        const msg = decode(mlsMessageDecoder, base64ToBytes(k.keyPackage));
+        if (msg?.wireformat !== wireformats.mls_key_package || td.decode(msg.keyPackage.leafNode.credential.identity) !== `${p.id}.${k.deviceId}`) continue;
+        proposals.push(await processKeyPackage({ context: this.ctx, state, keyPackage: msg.keyPackage })); devices.push(k.deviceId);
+      }
+    }
+    const r = await createCommit({ context: this.ctx, state, extraProposals: proposals, ratchetTreeExtension: true }), info = await this._info(r.newState), kept = encode(clientStateEncoder, r.newState);
+    r.consumed?.forEach(zeroOutUint8Array); await this.store.set('setup:' + id, { info, state: kept });
+    try { await this.api('POST', `/e2ee/${id}/restart`, { epoch: got.epoch, device: this.deviceId, info, devices, welcome: r.welcome ? bytesToBase64(encode(mlsMessageEncoder, r.welcome)) : undefined }); }
+    catch (e) { if (e.status === 409) return false; throw e; } // another device was quicker: join what it made
+    await this.store.set('grp:' + id, kept); await this.store.del('setup:' + id); await this.store.del('broken:' + id);
+    return true;
+  }
+  /** Somebody began the keys again: drop ours and take the new ones. */
+  async _restarted(id) { await this.store.del('grp:' + id); await this.store.del('pend:' + id); await this.store.del('dm-pending:' + id); await this.syncWelcomes(); if (!await this.hasGroup(id)) await this._joinSelf(id); }
   _validateJoin(before, after, { account, device }, author) {
     const ids = (st) => E2EE.leaves(st).map((l) => td.decode(l.credential.identity)), expected = [...new Set([...ids(before), account + '.' + device])].sort(), next = ids(after).sort();
     if (account !== author || new Set(next).size !== next.length || next.join() !== expected.join()) throw new Error('Unexpected device joined');
@@ -236,20 +259,7 @@ export class E2EE {
     return n > 0;
   }
 
-  // The group must contain exactly the accounts the server says are members (device credentials are `${userId}.${deviceId}`).
-  _checkMembers(state, members) {
-    const ids = new Set(members.map((m) => m.id));
-    const seen = new Set();
-    for (const l of E2EE.leaves(state)) {
-      const uid = td.decode(l.credential.identity).split('.')[0];
-      if (!ids.has(uid)) return `unexpected participant ${uid}`;
-      seen.add(uid);
-    }
-    for (const id of ids) if (!seen.has(id)) return 'a member has no device in the group';
-    if (!E2EE.leaves(state).some((l) => td.decode(l.credential.identity) === this.identity)) return 'this device is not in the group';
-    return null;
-  }
-
+  // Everyone in the group must be somebody the server says is a member (device credentials are `${userId}.${deviceId}`).
   _checkRoster(state, allowed) {
     for (const l of E2EE.leaves(state)) if (!allowed.has(uidOf(l))) return `unexpected participant ${uidOf(l)}`;
     if (!E2EE.leaves(state).some((l) => td.decode(l.credential.identity) === this.identity)) return 'this device is not in the group';
@@ -314,6 +324,7 @@ export class E2EE {
       await this.store.set(cursorKey, after);
       if (log.more) continue;
       if (!log.commit) break;
+      if (log.commit.deviceChange?.action === 'restart') { if (!allowed.has(log.commit.authorId)) throw new Error('Unexpected restart'); await this._restarted(cid); return true; }
       const pend = await this.store.get('pend:' + cid);
       if (log.commit.authorId === this.userId && pend?.epoch === epoch && (!pend.commit || pend.commit === log.commit.data)) {
         await this.store.set('grp:' + cid, pend.state); await this.store.del('pend:' + cid);
@@ -425,6 +436,7 @@ export class E2EE {
       }
       await this._save(id,state);
       if (log.messages.length === 200) continue;
+      if (log.change.deviceChange?.action === 'restart') { if (!log.members.some(m => m.id === log.change.author)) throw Error('Unexpected restart'); await this._restarted(id); return; }
       const pending = await this.store.get('dm-pending:'+id);
       if (pending?.commit === log.change.data) {
         await this.store.set('grp:'+id,pending.state);
@@ -604,7 +616,7 @@ export class E2EE {
       if (m.lost) { if (!run++) res.push(m); else res[res.length - 1].more = run; continue; }
       run = 0; res.push(m);
     }
-    if (!community) { for (const m of res) if (m.lost) { m.more ??= 1; m.content = `🔒 ${m.more === 1 ? 'An earlier message is' : `${m.more} earlier messages are`} on another device. They appear here once one of your other devices opens Converune.`; } return res; }
+    if (!community) { for (const m of res) if (m.lost) { m.more ??= 1; m.content = `🔒 ${m.more === 1 ? 'One older message' : `${m.more} older messages`} from before messages were saved to accounts`; } return res; }
     for (const m of res) if (m.more) m.content = `🔒 ${m.more} earlier messages can't be read on this device (${m.content.includes('before you joined') ? 'sent before you joined' : 'not decryptable here'}).`;
     return res;
   }

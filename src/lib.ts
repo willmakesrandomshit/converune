@@ -1,4 +1,4 @@
-import { randomBytes, scrypt, timingSafeEqual, createHash, createHmac } from 'node:crypto';
+import { pbkdf2, randomBytes, scrypt, timingSafeEqual, createHash, createHmac } from 'node:crypto';
 import type { IncomingMessage } from 'node:http';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -19,16 +19,22 @@ export function defaultDbPath(dir: string): string {
   return !existsSync(next) && existsSync(legacy) ? legacy : next;
 }
 
-export function hashPassword(pw: string): Promise<string> {
+// The app turns a password into two halves with PBKDF2 (public/assets/vault.js). One proves who you are and is all the server gets;
+// the other locks your saved messages and never leaves the browser. API clients may still send the password itself: it is derived here.
+const DERIVED = /^d1:[A-Za-z0-9_-]{43}$/;
+export const isDerived = (given: unknown) => typeof given === 'string' && DERIVED.test(given);
+const derive = (username: string, pw: string): Promise<string> => new Promise((res, rej) => pbkdf2(pw.normalize('NFKC'), 'converune-password-v1:' + username.toLowerCase(), 600_000, 64, 'sha256', (e, k) => e ? rej(e) : res('d1:' + k.subarray(0, 32).toString('base64url'))));
+const slow = (text: string, salt: Buffer): Promise<Buffer> => new Promise((res, rej) => scrypt(text, salt, 64, (e, k) => e ? rej(e) : res(k)));
+export async function hashPassword(username: string, given: string): Promise<string> {
   const salt = randomBytes(16);
-  return new Promise((res, rej) => scrypt(pw, salt, 64, (e, k) =>
-    e ? rej(e) : res(`scrypt$${salt.toString('base64')}$${k.toString('base64')}`)));
+  return `scrypt2$${salt.toString('base64')}$${(await slow(isDerived(given) ? given : await derive(username, given), salt)).toString('base64')}`;
 }
-export function verifyPassword(pw: string, stored: string | null | undefined): Promise<boolean> {
-  const [, s, h] = (stored && stored.startsWith('scrypt$') ? stored : DUMMY).split('$');
-  const expected = Buffer.from(h, 'base64');
-  return new Promise((res, rej) => scrypt(pw, Buffer.from(s, 'base64'), 64, (e, k) =>
-    e ? rej(e) : res(timingSafeEqual(k, expected) && !!stored && stored.startsWith('scrypt$'))));
+/** 'legacy' means: this account's hash was made from the plain password, so a derived one cannot be checked against it. */
+export async function verifyPassword(username: string, given: string, stored: string | null | undefined): Promise<boolean | 'legacy'> {
+  const known = !!stored && /^scrypt2?\$/.test(stored), old = !known || stored!.startsWith('scrypt$'), [, s, h] = (known ? stored! : DUMMY).split('$');
+  const k = await slow(old || isDerived(given) ? given : await derive(username, given), Buffer.from(s, 'base64'));
+  if (timingSafeEqual(k, Buffer.from(h, 'base64')) && known) return true;
+  return old && isDerived(given) ? 'legacy' : false;
 }
 
 /** Sliding-window limiter; keys are pruned opportunistically so memory stays bounded. */

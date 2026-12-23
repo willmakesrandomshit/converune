@@ -4,6 +4,7 @@ import { codeBlock } from './highlight.js';
 import { EMOJI_DATA } from './emoji-data.js';
 import { prepareFile } from './photo.js';
 import { runeSvg } from './rune.js';
+import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
 let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
@@ -237,6 +238,13 @@ $('#keyLogin').onclick = async () => {
     $('#authErr').textContent = e.message;
   }
 };
+// Every password goes out as its derived half. An account from before that change is asked for the password itself once, and is then moved over.
+async function sendPassword(method, path, body, field = 'password', username = S.me?.username) {
+  const { auth, key } = await splitPassword(username, body[field]);
+  try { return { d: await api(method, path, { ...body, [field]: auth }), key }; }
+  catch (e) { if (!e.data?.legacy) throw e; return { d: await api(method, path, body), key }; }
+}
+const tooShort = (pw) => { if (pw.length >= 10) return false; toast('Use at least 10 characters'); return true; };
 async function manageKey(action,id) {
   closeDlg(); if (needsPassword()) return;
   const fields = [{name:'password',label:'Current password',type:'password'}];
@@ -244,10 +252,10 @@ async function manageKey(action,id) {
   const v = await ask(action,fields,{ok:'Continue',content:action === 'Replace recovery code' ? el('p',{textContent:'Your previous code will immediately stop working.'}) : null});
   if (!v) return;
   try {
-    if (action === 'Replace recovery code') return showRecovery((await api('POST','/me/recovery-code',v)).recoveryCode);
-    if (id) await api('POST','/me/passkeys/remove',{...v,id});
+    if (action === 'Replace recovery code') { const { recoveryCode } = (await sendPassword('POST','/me/recovery-code',v)).d; await S.vault?.relock({ recovery: recoveryCode }).catch(() => {}); return showRecovery(recoveryCode); }
+    if (id) await sendPassword('POST','/me/passkeys/remove',{...v,id});
     else {
-      const options = await api('POST','/me/passkeys/options',v);
+      const options = (await sendPassword('POST','/me/passkeys/options',v)).d;
       const response = await navigator.credentials.create({publicKey:PublicKeyCredential.parseCreationOptionsFromJSON(options)});
       await api('POST','/me/passkeys/register',{challenge:options.challenge,response:response.toJSON()});
     }
@@ -259,7 +267,7 @@ async function showPasskeys() {
   try {
     const {keys} = await api('GET','/me/passkeys');
     await ask('Passkeys',[],{content:el('div',{},
-      el('p',{textContent:'Sign in with a device or security key. Passkeys do not transfer encrypted chat history. Account recovery removes all registered passkeys.'}),
+      el('p',{textContent:'Sign in with a device or security key. After signing in with one, your password is asked once to open your older encrypted messages. Account recovery removes all registered passkeys.'}),
       ...keys.map(k => item(fmtTime(k.createdAt)+' · '+k.id.slice(-6),btn('Remove',() => manageKey('Remove passkey',k.id)))),
       supportsKeys && keys.length < 10 ? btn('Add passkey',() => manageKey('Add passkey')) : null)});
   } catch (e) { toast(e.message); }
@@ -268,8 +276,10 @@ $('#authForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const f = new FormData(ev.target), mode = ev.submitter?.value || 'login';
   try {
-    const d = await api('POST', '/' + mode, { username: f.get('username'), password: f.get('password'), totp: f.get('totp') || undefined });
-    S.token = d.token; localStorage.setItem('cc_token', d.token);
+    const password = f.get('password'); if (mode === 'register' && password.length < 10) throw new Error('Use at least 10 characters for your password');
+    $('#authErr').textContent = '';
+    const { d, key } = await sendPassword('POST', '/' + mode, { username: f.get('username'), password, totp: f.get('totp') || undefined }, 'password', f.get('username'));
+    S.vaultKeys = { password: key, recovery: d.recoveryCode }; S.token = d.token; localStorage.setItem('cc_token', d.token);
     if (d.recoveryCode) await showRecovery(d.recoveryCode);
     boot();
   } catch (e) {
@@ -302,7 +312,7 @@ $('#joinForm').addEventListener('submit', async (ev) => {
 async function openOnPhone() {
   if ($('#dlg').open) closeDlg();
   let d; try { d = await api('POST', '/me/device-links'); } catch (e) { return toast(e.message); }
-  const link = location.origin + BASE + '/app#/device/' + d.code, { encode } = await import('./qr.js'), { data, size } = encode(link, { ecc: 'M', border: 2 });
+  const link = location.origin + BASE + '/app#/device/' + d.code + (S.vault?.share() ? '.' + S.vault.share() : ''), { encode } = await import('./qr.js'), { data, size } = encode(link, { ecc: 'M', border: 2 });
   const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
   svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Code to scan with your other device'); svg.setAttribute('class', 'qr'); path.setAttribute('d', data.flatMap((row, y) => row.map((on, x) => on ? `M${x} ${y}h1v1h-1z` : '')).join('')); svg.append(path);
   const left = el('b', { textContent: '2:00' }), end = Date.now() + d.seconds * 1000, tick = setInterval(() => { const s = Math.max(0, Math.round((end - Date.now()) / 1000)); left.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); if (!s) { clearInterval(tick); if ($('#dlg').contains(svg)) closeDlg(); } }, 500);
@@ -310,19 +320,19 @@ async function openOnPhone() {
   clearInterval(tick);
 }
 async function takeDevice() {
-  const code = location.hash.match(/^#\/device\/([\w-]+)/)?.[1]; if (!code) return false;
+  const [, code, share] = location.hash.match(/^#\/device\/([\w-]+)(?:\.([\w-]+\.[\w-]+))?/) ?? []; if (!code) return false;
   history.replaceState(null, '', location.pathname);
   try {
     const { username } = await api('GET', '/device-links/' + code);
     if (!await ask(`Sign in here as ${username}?`, [], { needsOk: true, ok: 'Sign in', content: el('p', { textContent: 'Your servers and direct messages open on this device too.' }) })) return false;
-    const d = await api('POST', '/device-links/' + code); localStorage.setItem('cc_token', d.token); location.reload(); return true;
+    const d = await api('POST', '/device-links/' + code); if (share) sessionStorage.setItem('cc_vault_share', share); localStorage.setItem('cc_token', d.token); location.reload(); return true;
   } catch (e) { toast(e.message); return false; }
 }
 async function keepAccount() {
   if ($('#dlg').open) closeDlg();
   const v = await ask('Keep your account', [{ name: 'newPassword', label: 'Choose a password (10+ characters)', type: 'password' }], { ok: 'Save', content: el('p', {}, 'You sign in as ', el('b', { textContent: S.me.username }), '. Without a password you lose this account if you sign out, clear your browser or change phone.') });
-  if (!v) return;
-  try { const d = await api('POST', '/me/password', v); S.me.passwordSet = true; $('#keepbar').hidden = true; await showRecovery(d.recoveryCode); toast('Your account is safe to keep'); } catch (e) { toast(e.message); }
+  if (!v || tooShort(v.newPassword)) return;
+  try { const { d, key } = await sendPassword('POST', '/me/password', v, 'newPassword'); S.me.passwordSet = true; $('#keepbar').hidden = true; await S.vault?.relock({ password: key, recovery: d.recoveryCode }).catch(() => {}); await showRecovery(d.recoveryCode); toast('Your account is safe to keep'); } catch (e) { toast(e.message); }
 }
 const drawKeep = () => { $('#keepbar').hidden = S.me?.passwordSet !== false || Date.now() < Number(localStorage.getItem('cc_keep_later') || 0); };
 $('#keepnow').onclick = keepAccount;
@@ -330,8 +340,8 @@ $('#keeplater').onclick = () => { localStorage.setItem('cc_keep_later', Date.now
 const needsPassword = () => { if (S.me.passwordSet !== false) return false; keepAccount(); toast('Set a password first'); return true; };
 $('#forgot').onclick = async () => {
   const v = await ask('Recover your account', [{ name: 'username', label: 'Username', max: 32 }, { name: 'recoveryCode', label: 'Recovery code', max: 40 }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password', max: 200 }], { ok: 'Reset password' });
-  if (!v) return;
-  try { const d = await api('POST', '/recover', v); S.token = d.token; localStorage.setItem('cc_token', d.token); await showRecovery(d.recoveryCode); boot(); } catch (e) { $('#authErr').textContent = e.message; }
+  if (!v || tooShort(v.newPassword)) return;
+  try { const { d, key } = await sendPassword('POST', '/recover', v, 'newPassword', v.username); S.vaultKeys = { password: key, recovery: v.recoveryCode, newRecovery: d.recoveryCode }; S.token = d.token; localStorage.setItem('cc_token', d.token); await showRecovery(d.recoveryCode); boot(); } catch (e) { $('#authErr').textContent = e.message; }
 };
 
 // ---------- end-to-end encrypted DMs (MLS; see docs/adr/0003-e2ee.md) ----------
@@ -418,11 +428,44 @@ async function eraseLocalData() {
     location.reload();
   } catch { toast('Could not finish erasing local data. Reload and try again.'); }
 }
+// Opens the messages saved to this account: with what this device remembers, a scanned code, or the password that was just typed.
+async function openVault() {
+  const v = S.vault, keys = S.vaultKeys; S.vaultKeys = null;
+  const share = sessionStorage.getItem('cc_vault_share'); sessionStorage.removeItem('cc_vault_share');
+  if (share) await v.accept(share).catch(() => {});
+  let ok = !!v.key || await v.resume();
+  if (!ok && keys?.password) {
+    ok = await v.open(keys);
+    // The password is right but the saved messages were locked with one nobody has any more: begin again rather than never saving.
+    if (!ok) { const { vault } = await api('GET', '/me/vault'); await v._create({ password: keys.password }, vault?.id); ok = true; }
+  }
+  if (!ok && S.me.passwordSet === false) ok = await v.open({});
+  if (ok && keys) await v.relock({ password: keys.password, recovery: keys.newRecovery }).catch(() => {});
+  drawUnlock();
+  if (ok) v.store.history().then((rows) => v.fill(rows)).catch(() => {});
+}
+const drawUnlock = () => { $('#unlockbar').hidden = !S.vault || !!S.vault.key || S.me?.passwordSet === false || Date.now() < Number(localStorage.getItem('cc_unlock_later') || 0); };
+$('#unlocklater').onclick = () => { localStorage.setItem('cc_unlock_later', Date.now() + 3 * 86400_000); drawUnlock(); };
+$('#unlocknow').onclick = async () => {
+  const v = await ask('Your messages, on every device', [{ name: 'password', label: 'Your password', type: 'password' }], { ok: 'Unlock', content: el('p', { className: 'fine', textContent: 'Needed once on this device. Your messages are locked with your password here before they are saved, so this server cannot read them.' }) });
+  if (!v) return;
+  try { const { key } = await sendPassword('POST', '/me/check-password', v); S.vaultKeys = { password: key }; await openVault(); vaultTried.clear(); if (S.chan?.e2ee) await rebuild(); toast('Done. Your messages follow you now'); } catch (e) { toast(e.message === 'invalid credentials' ? 'That is not your password' : e.message); }
+};
+const vaultTried = new Set(), arrivedLive = new Set(); // a message that just came in is read normally, not looked up
+async function recall(rows) { // whatever this device cannot read yet may be saved to the account
+  if (!S.vault?.key) return;
+  const old = rows.filter((m) => m.ciphertext && !m.deleted && !vaultTried.has(m.id) && !arrivedLive.has(m.id)); if (!old.length) return;
+  const have = await S.vault.store.getMany(old.map((m) => 'pt:' + m.id)), ids = old.map((m) => m.id).filter((id) => { const p = have.get('pt:' + id); return !p || p.t === 'lost'; });
+  ids.forEach((id) => vaultTried.add(id)); if (ids.length) await S.vault.fetch(ids, S.e2eeLib.sanitizePayload).catch(() => ids.forEach((id) => vaultTried.delete(id)));
+}
 async function initE2ee() {
   try {
     const lib = await import('./e2ee.js'); S.e2eeLib = lib; const { E2EE } = lib;
-    S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store: idbStore('concord-e2ee-' + S.me.id) /* legacy name kept so existing keys survive the rename */, userId: S.me.id });
-    await S.e2ee.init();
+    const store = idbStore('concord-e2ee-' + S.me.id) /* legacy name kept so existing keys survive the rename */, put = store.set;
+    S.vault = new Vault({ api: (m, p, b) => api(m, p, b), store, userId: S.me.id });
+    store.set = (k, v, saved) => { if (!saved && k.startsWith('pt:')) S.vault.keep(k.slice(3), v); return put(k, v); };
+    S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store, userId: S.me.id });
+    await S.e2ee.init(); await openVault().catch((e) => console.warn('saved messages', e));
     localIndex = createIndex(idbStore('converune-index:'+BASE+':'+S.me.id));
   } catch (e) { S.e2ee = null; S.e2eeError = e.message; console.warn('end-to-end encryption unavailable', e); }
 }
@@ -437,7 +480,7 @@ async function passHistory(d) {
     const { messages } = await api('GET', `/channels/${d.channelId}/messages?limit=200${before && '&before=' + before}`);
     rows.unshift(...messages); if (messages.length < 200) break; before = messages[0].seq;
   }
-  await S.e2ee.view(d.id, rows); // reads everything in order first
+  await recall(rows); await S.e2ee.view(d.id, rows); // reads everything in order first
   const upload = async (blob) => (await api('POST', `/channels/${d.channelId}/attachments`, new Blob([blob]))).id;
   const download = async (id) => { const r = await api('GET', '/files/' + id, undefined, true); if (!r.ok) throw new Error('Older messages could not be fetched'); return new Uint8Array(await r.arrayBuffer()); };
   let got = false;
@@ -486,7 +529,7 @@ async function composerState(ch) {
   if (enc) {
     if (!S.e2ee) { ok = false; why = 'Encryption is unavailable in this browser: ' + (S.e2eeError ?? 'unknown error'); }
     else if (!ch.ready) { ok = false; why = ch.owner ? 'Setting up encryption…' : 'Waiting for the other person to finish setting up encryption…'; }
-    else if (!(await S.e2ee.hasGroup(gidOf(ch)))) { ok = false; why = !ch.hasInfo ? (ch.cid ? 'Waiting for a member who is online to let you in…' : 'Open Converune once on the device you used before to unlock this chat here') : 'Unlocking this chat on this device…'; }
+    else if (!(await S.e2ee.hasGroup(gidOf(ch)))) { ok = false; why = 'Opening this chat on this device…'; }
   }
   if (S.chan?.id !== ch.id) return;
   if (ok && ch.kind === 'announce' && !hasPerm('post_announcements')) { ok = false; why = 'Only admins and authorized roles can publish announcements'; }
@@ -506,6 +549,7 @@ async function rebuild() {
     await S.e2ee.ensureDmEpoch(gid,Math.max(...[...S.raw.values()].map(m => m.epoch || 1))).catch(e => toast(e.message));
     if (gen !== rebuildGen || S.chan !== ch) return;
   }
+  await recall([...S.raw.values()]);
   const view = await S.e2ee.view(gid, [...S.raw.values()], { community: !!ch.cid });
   if (gen !== rebuildGen || S.chan !== ch) return;
   S.msgs = new Map(view.map((m) => [m.id, m])); render();
@@ -2608,11 +2652,11 @@ $('#settings').onclick = async () => {
         S.e2ee ? btn('Encryption device ID',() => ask('Encryption device ID',[],{content:el('div',{},el('p',{textContent:'On a device already in your encrypted DM, open People and select Link my other device. Only use IDs from your own devices.'}),el('code',{className:'blk',textContent:S.e2ee.deviceId}))})) : null,
         S.config.passkeys ? btn('Passkeys',showPasskeys) : null,
         btn('Replace recovery code',() => manageKey('Replace recovery code')),
-        user.passwordSet === false ? btn('Set a password', keepAccount, '') : btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (v) api('POST', '/me/password', v).then(() => toast('Password changed. Other devices were signed out.'), (e) => toast(e.message)); }),
-        user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) api('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
+        user.passwordSet === false ? btn('Set a password', keepAccount, '') : btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (!v || tooShort(v.newPassword)) return; try { const next = await splitPassword(S.me.username, v.newPassword); await sendPassword('POST', '/me/password', { ...v, newPassword: next.auth }); await S.vault?.relock({ password: next.key }).catch(() => {}); toast('Password changed. Other devices were signed out.'); } catch (e) { toast(e.message); } }),
+        user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) sendPassword('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
           : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Erase encrypted data on this device', eraseLocalData, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('converune-export.json', await r.text()); else toast('Export failed'); }),
-        btn('Delete account', async () => { closeDlg(); if (needsPassword()) return; const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) api('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
+        btn('Delete account', async () => { closeDlg(); if (needsPassword()) return; const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) sendPassword('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
       section('Signed-in devices'),
       ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
       section('Blocked users'),
@@ -2729,6 +2773,7 @@ function connect() {
         break;
       case 'message.create': case 'message.update': case 'message.delete':
         if (localIndex && e.type !== 'message.create') localIndex.forget(e.message.channelId).catch(() => {});
+        if (e.type === 'message.create') arrivedLive.add(e.message.id);
         if (e.type === 'message.create') stopTyping(e.message.channelId, e.message.authorId);
         if (e.message.channelId === S.chan?.id && (!historical || S.msgs.has(e.message.id))) {
           ingest(e.message); trimLiveHistory(); render();

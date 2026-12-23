@@ -185,6 +185,10 @@ CREATE TRIGGER IF NOT EXISTS clear_device_request AFTER DELETE ON members BEGIN
   DELETE FROM device_requests WHERE community_id=OLD.community_id AND user_id=OLD.user_id;
 END;
 CREATE TABLE IF NOT EXISTS bridges (id TEXT PRIMARY KEY, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, channel_id TEXT NOT NULL UNIQUE REFERENCES channels(id) ON DELETE CASCADE, discord_channel TEXT NOT NULL UNIQUE, guild_name TEXT NOT NULL, discord_name TEXT NOT NULL, bot_user_id TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS vaults (user_id TEXT PRIMARY KEY, id TEXT NOT NULL, wraps TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS vault_items (user_id TEXT NOT NULL, message_id TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, data BLOB NOT NULL, PRIMARY KEY (user_id, message_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS vault_items_message ON vault_items(message_id);
+CREATE TRIGGER IF NOT EXISTS vault_deleted AFTER UPDATE ON messages WHEN NEW.deleted = 1 AND OLD.deleted = 0 BEGIN DELETE FROM vault_items WHERE message_id = NEW.id; END;
 CREATE TABLE IF NOT EXISTS mls_info (community_id TEXT PRIMARY KEY REFERENCES communities(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, data BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS mls_commits (id INTEGER PRIMARY KEY AUTOINCREMENT, community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, epoch INTEGER NOT NULL, author_id TEXT NOT NULL, data BLOB NOT NULL, created_at INTEGER NOT NULL, UNIQUE(community_id, epoch));
 CREATE TABLE IF NOT EXISTS mls_roster (community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL, PRIMARY KEY (community_id, user_id));

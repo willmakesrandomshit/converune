@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { chromium, devices } from 'playwright';
 import { createApp } from '../src/server.ts';
-import { call, reg } from '../test/helpers.ts';
+import { call, PW, reg } from '../test/helpers.ts';
 const app = await createApp({ rateLimit: false }), base = `http://localhost:${app.port}`, browser = await chromium.launch();
 const open = async (token: string, phone = false) => {
   const ctx = await browser.newContext(phone ? { ...devices['iPhone 14'] } : {}), p = await ctx.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => { throw e; });
@@ -23,11 +23,23 @@ try {
   await say(phone, 'now on my phone'); await A.waitForSelector('#msgs li:has-text("now on my phone")'); await B.waitForSelector('#msgs li:has-text("now on my phone")');
   await say(A, 'nice'); await phone.waitForSelector('#msgs li:has-text("nice")');
 
-  // Both of the others are closed. A new laptop still opens the conversation and can write at once.
+  // A browser that was signed in before messages were saved asks for the password once.
+  const unlock = async (p: any, password: string) => { await p.click('#unlocknow'); await p.fill('dialog input[name=password]', password); await p.click('#dlgOk'); };
+  await unlock(B, 'not-my-password'); await B.waitForSelector('#toast:has-text("not your password")');
+  await unlock(B, PW); await B.waitForSelector('#toast:has-text("follow you now")'); assert.equal(await B.isVisible('#unlockbar'), false);
+  await say(A, 'last one before bed'); await B.waitForSelector('#msgs li:has-text("last one before bed")'); await B.waitForTimeout(1500);
+
+  // Every device is off. Signing in on a new phone is enough: the whole conversation, and it can answer.
   await B.context().close(); await A.context().close(); await phone.context().close();
-  const late = await open(b.token); await openDm(late); await say(late, 'new laptop');
-  await late.waitForSelector('#msgs li:has-text("on another device")');
-  const back = await open(a.token); await openDm(back); // maya's own new browser
-  await back.waitForSelector('#msgs li:has-text("new laptop")').catch(() => {}); await say(back, 'welcome'); await late.waitForSelector('#msgs li:has-text("welcome")');
+  const signIn = async (name: string) => {
+    const p = await (await browser.newContext({ ...devices['iPhone 14'] })).newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => { throw e; });
+    await p.goto(base + '/app'); await p.fill('#authForm [name=username]', name); await p.fill('#authForm [name=password]', PW);
+    await p.click('#authForm button[value=login]'); await p.waitForSelector('#conn.on'); return p;
+  };
+  const late = await signIn('sam'); await openDm(late, true);
+  for (const text of ['see you at nine', 'bringing snacks', 'now on my phone', 'nice', 'last one before bed']) await late.waitForSelector(`#msgs li:has-text("${text}")`);
+  assert.equal(await late.locator('#msgs li:has-text("🔒")').count(), 0, 'nothing is left unreadable'); assert.equal(await late.isVisible('#unlockbar'), false);
+  await say(late, 'no other device needed'); await late.waitForTimeout(1500); await late.context().close();
+  const next = await signIn('sam'); await openDm(next, true); await next.waitForSelector('#msgs li:has-text("no other device needed")');
   console.log('direct messages on every device, with older messages OK');
 } finally { await browser.close(); await app.close(); }
