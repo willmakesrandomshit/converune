@@ -1,3 +1,4 @@
+import { crude } from './names.ts';
 import { offsiteCopy } from './backup-tools.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
@@ -701,9 +702,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const oauth = createOauth({ one, all, run, lim, str, jbody, audit,
     profile: (id) => { const u = one<any>('SELECT * FROM users WHERE id = ?', id)!; return { id: u.id, username: u.username, displayName: u.display_name ?? null, badges: badgeList(u.badges) }; },
     communities: (id) => all("SELECT c.id, c.name, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.name", id) });
+  const decent = (name: string) => { if (crude(name)) throw new HttpError(400, 'Please pick a different name'); };
   const freeName = (v: unknown) => {
-    const username = validName(v);
-    if (RESERVED.has(username.toLowerCase()) || /^(deleted_|wh_|demo_)/i.test(username)) throw new HttpError(400, 'that username is reserved');
+    const username = validName(v); decent(username);
+    if (RESERVED.has(username.toLowerCase()) || /^(deleted_|banned_|wh_|demo_)/i.test(username)) throw new HttpError(400, 'that username is reserved');
     if (one('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'username taken');
     return username;
   };
@@ -728,18 +730,18 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (b.quick === true) {
         // A guest: a name is enough. There is no password until the person sets one, so nobody can sign in to it elsewhere.
         if (b.invite !== undefined && !findInvite(String(b.invite))) throw new HttpError(404, 'invalid invite');
-        const shown = str(b.name, 1, 40, 'name'), plain = shown.normalize('NFKD').replace(/[^A-Za-z0-9_]+/g, '').slice(0, 26);
-        const free = (n: string) => n.length >= 3 && !RESERVED.has(n.toLowerCase()) && !/^(deleted_|wh_|demo_)/i.test(n) && !one('SELECT 1 FROM users WHERE username = ?', n);
-        const stem = plain.length >= 3 && !/^(deleted_|wh_|demo_)/i.test(plain) ? plain : 'guest';
+        const shown = str(b.name, 1, 40, 'name'); decent(shown); const plain = shown.normalize('NFKD').replace(/[^A-Za-z0-9_]+/g, '').slice(0, 26);
+        const free = (n: string) => n.length >= 3 && !RESERVED.has(n.toLowerCase()) && !/^(deleted_|banned_|wh_|demo_)/i.test(n) && !one('SELECT 1 FROM users WHERE username = ?', n);
+        const stem = plain.length >= 3 && !/^(deleted_|banned_|wh_|demo_)/i.test(plain) ? plain : 'guest';
         let username = plain; while (!free(username)) username = stem + randomInt(100, 100_000);
         const id = randomUUID();
         run('INSERT INTO users (id, username, pw_hash, created_at, display_name, pw_unset) VALUES (?,?,?,?,?,1)', id, username, 'unset', now(), shown === username ? null : shown);
         joinOfficial(id);
         return [201, { token: newSession(id, req.headers['user-agent']), user: { id, username } }];
       }
-      const username = validName(b.username);
+      const username = validName(b.username); decent(username);
       const demo = b.ephemeral === true; // throwaway accounts for the website's live encryption demo; swept automatically
-      if (RESERVED.has(username.toLowerCase()) || /^(deleted_|wh_)/i.test(username) || (/^demo_/i.test(username) !== demo)) throw new HttpError(400, 'that username is reserved');
+      if (RESERVED.has(username.toLowerCase()) || /^(deleted_|banned_|wh_)/i.test(username) || (/^demo_/i.test(username) !== demo)) throw new HttpError(400, 'that username is reserved');
       const pw = str(b.password, 10, 200, 'password (min 10 characters)');
       if (one('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'username taken');
       const id = randomUUID(), recoveryCode = newRecoveryCode();
@@ -887,6 +889,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const field = (name: string, prev: string | null, max: number) =>
         b[name] === undefined ? prev : b[name] == null || b[name] === '' ? null : str(b[name], 1, max, name);
       const bio = field('bio', old.bio, 300), displayName = field('displayName', old.display_name, 40), pronouns = field('pronouns', old.pronouns, 40);
+      if (displayName && displayName !== old.display_name) decent(displayName);
       run('UPDATE users SET bio = ?, display_name = ?, pronouns = ? WHERE id = ?', bio, displayName, pronouns, user.id);
 
       return [200, { bio, displayName, pronouns }];
@@ -895,6 +898,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       requireRole(r![1], user.id, 'member');
       const b = await jbody(req);
       const nickname = b.nickname == null || b.nickname === '' ? null : str(b.nickname, 1, 32, 'nickname');
+      if (nickname) decent(nickname);
       run('UPDATE members SET nickname = ? WHERE community_id = ? AND user_id = ?', nickname, r![1], user.id);
       broadcast(r![1], { type: 'member.update', communityId: r![1], userId: user.id, nickname });
       return [200, { nickname }];
@@ -1679,7 +1683,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (user.is_bot) throw new HttpError(403, 'bots cannot create bots');
       lim(`bot:${user.id}`, 10, 3600_000);
       const name = validName((await jbody(req)).name);
-      if (RESERVED.has(name.toLowerCase()) || /^(deleted_|wh_)/i.test(name)) throw new HttpError(400, 'that name is reserved');
+      decent(name);
+      if (RESERVED.has(name.toLowerCase()) || /^(deleted_|banned_|wh_)/i.test(name)) throw new HttpError(400, 'that name is reserved');
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM users WHERE owner_user_id = ? AND is_bot = 1 AND deleted_at IS NULL', user.id)!.n >= 5) throw new HttpError(400, 'bot limit reached (5)');
       if (one('SELECT 1 FROM users WHERE username = ?', name)) throw new HttpError(409, 'username taken');
       const id = randomUUID();

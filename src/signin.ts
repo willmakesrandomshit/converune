@@ -39,7 +39,7 @@ export function cleanEmail(v: unknown): string {
 }
 async function smtp(s: MailSettings, m: Mail) {
   const { createTransport } = await import('nodemailer');
-  const t = createTransport({ host: s.host, port: s.port, secure: s.port === 465, requireTLS: true, tls: { minVersion: 'TLSv1.2' }, auth: { user: s.user, pass: s.pass }, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000, disableFileAccess: true, disableUrlAccess: true });
+  const t = createTransport({ name: s.from.split('@')[1], /* else this computer's own name goes out in the headers */ host: s.host, port: s.port, secure: s.port === 465, requireTLS: true, tls: { minVersion: 'TLSv1.2' }, auth: { user: s.user, pass: s.pass }, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000, disableFileAccess: true, disableUrlAccess: true });
   try { await t.sendMail({ from: { name: 'Converune', address: s.from }, to: m.to, subject: m.subject, text: m.text, html: m.html, headers: { 'Auto-Submitted': 'auto-generated' } }); } finally { t.close(); }
 }
 

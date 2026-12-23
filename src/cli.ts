@@ -18,8 +18,8 @@ if (cmd === 'phase' && (PHASES as readonly string[]).includes(username ?? '') &&
   if (first) for (const u of db.prepare('SELECT id, badges FROM users WHERE is_bot=0 AND deleted_at IS NULL AND ephemeral=0 ORDER BY created_at, rowid LIMIT ?').all(OG_PEOPLE) as { id: string; badges: string }[]) { db.prepare('UPDATE users SET badges=? WHERE id=?').run(withBadge(withBadge(u.badges, username!), 'og'), u.id); n++; }
   db.exec('COMMIT'); console.log(`phase is now ${username}` + (first ? `; ${n} people got their badges` : '')); process.exit(0);
 }
-if (!['reset-code', 'official', 'make-admin', 'remove-admin', 'grant-badge', 'revoke-badge'].includes(cmd ?? '') || !username) {
-  console.error('usage: node src/cli.ts reset-code <username> | official <owner username> | phase <early-alpha|alpha|beta> | make-admin|remove-admin <username> | grant-badge|revoke-badge <username> <verified|bughunter|contributor|og>');
+if (!['reset-code', 'official', 'make-admin', 'remove-admin', 'grant-badge', 'revoke-badge', 'ban'].includes(cmd ?? '') || !username) {
+  console.error('usage: node src/cli.ts reset-code <username> | official <owner username> | phase <early-alpha|alpha|beta> | make-admin|remove-admin|ban <username> | grant-badge|revoke-badge <username> <verified|bughunter|contributor|og>');
   process.exit(2);
 }
 if (cmd === 'reset-code' && !process.stdout.isTTY) { console.error('run this yourself in a terminal: the code opens the account, so it is never written to a file, a pipe or a log'); process.exit(2); }
@@ -30,6 +30,18 @@ if (cmd === 'reset-code') {
   const code = resetCode(db, username);
   if (!code) { console.error(`no such user: ${username}`); process.exit(1); }
   console.log(`\n  Code for ${username}:  ${code}\n\n  On the sign-in screen choose "Forgot password? Use a recovery code".\n  It works once. Any earlier recovery code has stopped working. Do not share it.\n`); process.exit(0);
+}
+if (cmd === 'ban') { // shut out for good, and out of sight: the name goes too, and everyone after them in the first 1,000 moves up a place. Restart the server to close open connections.
+  db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE');
+  const u = db.prepare('SELECT id, username, is_admin, og_no, badges FROM users WHERE username=? COLLATE NOCASE AND is_bot=0 AND deleted_at IS NULL').get(username) as { id: string; username: string; is_admin: number; og_no: number | null; badges: string } | undefined;
+  if (!u || u.is_admin) { db.exec('ROLLBACK'); console.error(u ? 'that is an admin: use remove-admin first' : `no such user: ${username}`); process.exit(1); }
+  const t = Date.now(), name = 'banned_' + randomBytes(4).toString('hex');
+  db.prepare("INSERT OR REPLACE INTO bans (community_id, user_id, banned_by, reason, created_at) SELECT m.community_id, m.user_id, o.user_id, 'Banned from Converune', ? FROM members m JOIN communities c ON c.id=m.community_id AND c.kind='community' JOIN members o ON o.community_id=c.id AND o.role='owner' WHERE m.user_id=? AND m.role<>'owner'").run(t, u.id);
+  db.prepare("DELETE FROM members WHERE user_id=? AND role<>'owner' AND community_id IN (SELECT id FROM communities WHERE kind='community')").run(u.id);
+  db.prepare("UPDATE users SET suspended=1, username=?, display_name=NULL, bio=NULL, status=NULL, badges='', og_no=NULL WHERE id=?").run(name, u.id); db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
+  if (u.og_no !== null) db.prepare('UPDATE users SET og_no=og_no-1 WHERE og_no>?').run(u.og_no);
+  db.prepare('INSERT INTO kv (k, v) VALUES (?, ?)').run('banned:' + u.id, JSON.stringify({ username: u.username, og: u.og_no, badges: u.badges, at: t }));
+  db.exec('COMMIT'); console.log(`banned ${u.username}, now shown as ${name}`); process.exit(0);
 }
 if (cmd === 'official') {
   const owner = db.prepare('SELECT id FROM users WHERE username=? COLLATE NOCASE AND is_bot=0 AND deleted_at IS NULL').get(username) as { id: string } | undefined;
