@@ -13,7 +13,7 @@ A northern night: lights over a pine forest, and a rune for everyone. `public/as
 | `brand/mark-mono.svg` | One colour via `currentColor` |
 | `brand/icon.svg`, `icon-*.png` | App icon, favicon, PWA icons, apple-touch-icon |
 | `brand/wordmark*.svg` | Mark plus lowercase "converune". Uses system fonts, so it renders with whatever heavy sans the viewer has. Custom lettering is future work. |
-| `og.png`, `banner.png`, `avatar.png` | Social preview (1200x630), banner (1500x500), avatar (800x800) |
+| `share.jpg`, `banner.png`, `avatar.png` | Social preview (1200x630), banner (1500x500), avatar (800x800) |
 
 Clear space: at least the width of one stroke around the mark. Minimum size 16 px (favicon). Do not recolour the strokes or the node, stretch, outline or add effects.
 

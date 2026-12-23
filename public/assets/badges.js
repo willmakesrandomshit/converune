@@ -3,8 +3,9 @@ const NS = 'http://www.w3.org/2000/svg';
 const HEX = 'M12 1.6 20.6 6.3v11.4L12 22.4 3.4 17.7V6.3z', SHIELD = 'M12 1.7 20.7 4.6v7.1c0 5.2-3.4 8.7-8.7 10.7-5.3-2-8.7-5.5-8.7-10.7V4.6z', ROUND = 'M12 1.8a10.2 10.2 0 1 1 0 20.4 10.2 10.2 0 0 1 0-20.4z';
 const SEAL = 'M12 1.3l2.7 2.1 3.4-.2 1 3.2 2.9 1.8-1.2 3.2L22 14.6l-2.7 2.1-.8 3.3-3.4.1-2.6 2.2L12 22.6l-.5-.3-2.6-2.2-3.4-.1-.8-3.3L2 14.6l1.2-3.2L2 8.2l2.9-1.8 1-3.2 3.4.2z', GEM = 'M6.6 2.6h10.8L22.3 9 12 22.3 1.7 9z';
 // name, what it means, how people get it, the pin, two metals, the picture on it (stroke or filled), and whether it also shows beside a name
+// Our own mark for staff: nothing upright between the two arms, or it turns into a rune that hate groups use.
 export const BADGES = {
-  staff: ['Converune staff', 'Helps run Converune.', 'Only for the people who run this server.', SHIELD, '#7CF5C4', '#0A8F6B', 'M12 7v11M12 12.500 7.800 7.600M12 12.500l4.200-3.600', 0, 1],
+  staff: ['Converune staff', 'Helps run Converune.', 'Only for the people who run this server.', SHIELD, '#7CF5C4', '#0A8F6B', 'M12 12.500V18M12 12.500 7.600 7.400M12 12.500l4.400-3.300', 0, 1],
   verified: ['Verified', 'Converune checked that this account belongs to who it says.', 'Apply in Settings, under Badges.', SEAL, '#6FC0FF', '#1B63E8', 'M7.600 12.300l3 3 5.800-6.400', 0, 1],
   bughunter: ['Bug hunter', 'Found a real bug and helped fix it.', 'Report a bug nobody knew about.', ROUND, '#C6F26B', '#4C9A1E', 'M12 9.200c2 0 3.200 1.500 3.200 3.800S14 17.300 12 17.300 8.800 15.300 8.800 13 10 9.200 12 9.200zM12 9.200v8M10 9.200 8.800 7M14 9.200 15.200 7M8.800 12.200H6.200M15.200 12.200h2.600M9.200 15.200l-2.300 1.500M14.800 15.200l2.300 1.500', 0],
   contributor: ['Contributor', 'Helped build Converune.', 'Have a change accepted on GitHub, or help with design, words or testing.', ROUND, '#D9B8FF', '#7A3FE0', 'M9.600 8.600 6.200 12l3.400 3.400M14.400 8.600 17.800 12l-3.400 3.400', 0],
