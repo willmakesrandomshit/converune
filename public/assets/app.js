@@ -6,6 +6,7 @@ import { prepareFile } from './photo.js';
 import { runeSvg } from './rune.js';
 import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
+import { BADGES, besideName, known, pin } from './badges.js';
 import { carry, forgetOld } from './carry.js';
 await carry(); // before anything reads what this browser has saved
 let localIndex;
@@ -44,8 +45,6 @@ const ICONS = {
   up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', folder: 'M3 6h6l2 2h10v11H3z',
   poll: 'M5 20V11M12 20V4M19 20v-6', bellOff: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-7-3.8M6.6 8.6A4.5 4.5 0 0 0 7.5 11v4L6 17M10 20a2 2 0 0 0 4 0M3 3l18 18', bell: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0',
   check: 'M5 12l5 5 9-10', chat: 'M4 5h16v11H9l-5 4z', door: 'M14 4h5v16h-5M10 8l4 4-4 4M14 12H3',
-  verified: 'M12 2l2.4 2 3.1-.3 1 3 2.7 1.7-1 3 1 3-2.7 1.7-1 3-3.1-.3L12 22l-2.4-2-3.1.3-1-3L2.8 15.6l1-3-1-3 2.7-1.7 1-3 3.1.3z M8.5 12.2l2.4 2.4 4.6-5',
-  og: 'M4 4h8l8 8-8 8-8-8z M8.5 8.5h.01',
   pin: 'M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7', send: 'M4 12 20 4l-5 16-4-6zM11 14l4-5', horn: 'M3 11l13-6v14L3 13zM7 14v4a2 2 0 0 0 4 0v-2.4M20 10v4', lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4', micoff: 'M4 4l16 16M9 9v3a3 3 0 0 0 5 2M15 10V6a3 3 0 0 0-5.5-1.7M6 11a6 6 0 0 0 9 5M12 17v4',
   headphones: 'M4 15v-3a8 8 0 0 1 16 0v3M4 15a2 2 0 0 1 2-2h1v6H6a2 2 0 0 1-2-2zM20 15a2 2 0 0 0-2-2h-1v6h1a2 2 0 0 0 2-2z', headphonesoff: 'M4 4l16 16M4 15v-3a8 8 0 0 1 12-6.9M20 12v3a2 2 0 0 1-2 2h-1M7 13H6a2 2 0 0 0-2 2 2 2 0 0 0 2 2h1z',
@@ -61,8 +60,7 @@ const ICONS = {
 function icon(name) { const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path'); svg.setAttribute('viewBox', '0 0 24 24'); svg.setAttribute('class', 'ic'); svg.setAttribute('aria-hidden', 'true'); path.setAttribute('d', ICONS[name]); svg.append(path); return svg; }
 function setIcon(btn, name, label) { btn.replaceChildren(icon(name)); if (label) { btn.title = label; btn.setAttribute('aria-label', label); } }
 
-const BADGES = { verified: 'Verified: confirmed by the Converune team', og: 'OG: one of the first people on Converune' };
-function badgeEls(list) { return (list ?? []).filter((b) => BADGES[b]).map((b) => { const s = el('span', { className: 'badge2 ' + b, title: BADGES[b], role: 'img' }, icon(b)); s.setAttribute('aria-label', BADGES[b]); return s; }); }
+function badgeEls(list) { return besideName(list).map((b) => el('span', { className: 'badge2', title: BADGES[b][0], role: 'img', 'aria-label': BADGES[b][0] }, pin(b))); }
 // ---------- state ----------
 const S = {
   token: localStorage.getItem('cc_token'), me: null, config: { iceServers: [] },
@@ -110,7 +108,7 @@ async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, nee
     const done = () => { if (d.open) return; d.removeEventListener('close', done); resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('#dlgForm'))) : null); };
     d.addEventListener('close', done); d.returnValue = '';
     d.showModal(); onOpen?.();
-    (body.querySelector('input,select,textarea') ?? $('#dlgForm button:not([hidden])')).focus();
+    (body.querySelector('input,select,textarea') ?? $('#dlgForm button:not([hidden])')).focus({ preventScroll: true }); d.scrollTop = body.scrollTop = 0; // start reading at the top
   });
 }
 const closeDlg = () => $('#dlg').close();
@@ -733,6 +731,7 @@ async function boot() {
   S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
+  newBadges();
   try { await refresh(); window.__converuneReady = true; /* a link may ask something first, and people take their time */ if (/^#\/(chat|invite|template|discord|device|auth|mail)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
@@ -2514,6 +2513,34 @@ async function openFriends() {
   await ask('Friends', [], { content: box });
 }
 const dayOf = (t) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' });
+// ---------- badges and getting verified ----------
+/** The row of pins on a profile. Pressing one says what it is; on a computer the name also shows on hover. */
+function badgeRow(list) {
+  const ids = known(list); if (!ids.length) return null; const says = el('p', { className: 'bsays', role: 'status' });
+  const row = el('div', { className: 'pins' }, ...ids.map((id) => { const b = el('button', { type: 'button', title: BADGES[id][0], 'aria-label': BADGES[id][0], 'aria-pressed': 'false', onclick: () => { const on = b.getAttribute('aria-pressed') !== 'true'; for (const x of row.children) x.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-pressed', String(on)); says.replaceChildren(...(on ? [el('b', { textContent: BADGES[id][0] }), ' ' + BADGES[id][1]] : [])); } }, pin(id)); return b; }));
+  return el('div', {}, row, says);
+}
+async function allBadges() {
+  let st; try { st = await api('GET', '/badges'); } catch (e) { return toast(e.message); } const mine = new Set(S.me.badges);
+  const how = (id) => mine.has(id) ? 'You have this.' : id === 'og' && !st.og ? 'All 1,000 have been given.' : ['early-alpha', 'alpha', 'beta'].includes(id) && st.phase !== id ? (['early-alpha', 'alpha', 'beta'].indexOf(id) < ['early-alpha', 'alpha', 'beta'].indexOf(st.phase) ? 'This time is over.' : 'Comes later.') : BADGES[id][2];
+  await ask('Badges', [], { content: el('div', {}, el('ul', { className: 'badgelist' }, ...Object.keys(BADGES).map((id) => el('li', { className: mine.has(id) ? 'got' : '' }, pin(id), el('span', {}, el('b', { textContent: BADGES[id][0] }), el('span', { textContent: BADGES[id][1] }), el('small', { textContent: how(id) }))))), mine.has('verified') ? null : btn('Get verified', () => { closeDlg(); getVerified(); }, 'btn')) });
+}
+const VERIFY_KINDS = [['', 'Choose one'], ['creator', 'I make videos, streams, music or art'], ['community', 'I run a community'], ['project', 'I represent a project, team or business'], ['known', 'People often pretend to be me']];
+async function getVerified(kept = {}) {
+  let v; try { v = await api('GET', '/me/verification'); } catch (e) { return toast(e.message); }
+  if (v.verified) return void await ask('You are verified', [], { content: el('div', { className: 'bigpin' }, pin('verified'), el('p', { textContent: 'The badge shows next to your name.' })) });
+  if (v.request?.status === 'open') { if (await ask('Your application is waiting', [], { needsOk: true, ok: 'Withdraw it', cancel: 'Close', content: el('p', { textContent: `Sent on ${dayOf(v.request.at)}. Somebody reads every application, so it can take a few days. You will be told here${S.me.email ? ' and by email' : ''}.` }) })) { try { await api('DELETE', '/me/verification'); toast('Withdrawn'); } catch (e) { toast(e.message); } } return; }
+  const intro = el('div', {}, el('p', { textContent: 'The badge means Converune checked that this account belongs to who it says. It does not mean somebody is safe to talk to or that Converune agrees with them.' }), v.request?.status === 'declined' && v.request.note ? el('p', { className: 'fine', textContent: 'Last time: ' + v.request.note }) : null);
+  if (v.needs.length) return void await ask('Get verified', [], { content: el('div', {}, intro, el('p', {}, el('b', { textContent: 'Before you can apply:' })), el('ul', {}, ...v.needs.map((t) => el('li', { textContent: t })))) });
+  const f = await ask('Get verified', [{ name: 'kind', label: 'What describes you best?', type: 'select', options: VERIFY_KINDS, value: kept.kind }, { name: 'links', label: 'Your own page (one to three links, with a space between)', placeholder: 'https://', max: 920, value: kept.links }, { name: 'body', label: 'Why should this account be verified?', max: 600, value: kept.body }], { ok: 'Apply', content: el('div', {}, el('p', {}, el('b', { textContent: 'Prove it is yours: ' }), `put your Converune name, ${S.me.username}, on one of those pages, for example in the description. You can remove it afterwards.`), el('p', { className: 'fine', textContent: 'Never send a photo of an ID, your address, your school or a password. Nobody at Converune will ask for them.' }), intro) });
+  if (!f) return; if (!f.kind) { toast('Choose what describes you best'); return getVerified(f); }
+  try { await api('POST', '/me/verification', { kind: f.kind, about: f.body, links: f.links.split(/\s+/).filter(Boolean) }); toast('Sent. Somebody will read it in the next few days.'); } catch (e) { toast(e.message); return getVerified(f); }
+}
+/** Says so once when a badge has arrived since last time on this device. */
+function newBadges() {
+  const now = known(S.me.badges), before = recalled('badges', 'seen'); remember('badges', 'seen', now.join(',') || '-'); if (before === null) return;
+  const fresh = now.filter((id) => !before.split(',').includes(id)); if (fresh.length) toast(`New badge${fresh.length > 1 ? 's' : ''}: ${fresh.map((id) => BADGES[id][0]).join(', ')}`);
+}
 async function showProfile(username) {
   const here = S.mode === 'community' && S.cur ? '?community=' + S.cur.id : '';
   let u; try { u = await api('GET', `/users/${encodeURIComponent(username)}${here}`); } catch (e) { return toast(e.message); }
@@ -2544,7 +2571,7 @@ async function showProfile(username) {
   }
   const date = (label, t) => el('div', {}, el('dt', { textContent: label }), el('dd', { textContent: dayOf(t), title: new Date(t).toLocaleString() }));
   const since = el('dl', { className: 'psince' }, date('Joined Converune', u.createdAt), u.joined ? date('Joined ' + u.joined.name, u.joined.at) : null);
-  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.displayName || u.username, ...badgeEls(u.badges)), u.displayName && el('small',{textContent:'@'+u.username}), u.pronouns && el('small',{textContent:u.pronouns}), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), u.bio || mine ? el('p', { className: 'pbio', textContent: u.bio ?? 'You have not written a bio yet.' }) : null, since, noteBox, el('div', { className: 'row' }, ...acts)) });
+  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.displayName || u.username, ...badgeEls(u.badges)), u.displayName && el('small',{textContent:'@'+u.username}), u.pronouns && el('small',{textContent:u.pronouns}), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), badgeRow(u.badges), u.bio || mine ? el('p', { className: 'pbio', textContent: u.bio ?? 'You have not written a bio yet.' }) : null, since, noteBox, el('div', { className: 'row' }, ...acts)) });
 }
 function pickImage(kind) {
   const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
@@ -2864,6 +2891,7 @@ $('#settings').onclick = async () => {
       el('details', {}, el('summary', { textContent: 'Muted channels' }), ...allChans.map(([id, name]) => el('label', {}, el('input', { type: 'checkbox', checked: prefs.muted.includes(id), onchange: (e) => { prefs.muted = e.target.checked ? [...prefs.muted, id] : prefs.muted.filter((x) => x !== id); savePrefs(); drawNav(); drawSidebar(); updateTitle(); } }), ' ' + name))),
       section('Account · ' + user.username),
       el('div', { className: 'row' }, lab('Presence', (() => { const sl = el('select', { onchange: async (e) => { try { await api('PUT', '/me/presence', { mode: e.target.value }); S.me.presence = e.target.value; drawMembers(); toast('Presence updated'); } catch (x) { toast(x.message); } } }, ...[['online', 'Online'], ['idle', 'Idle'], ['dnd', 'Do not disturb'], ['invisible', 'Invisible']].map(([v, t]) => el('option', { value: v, textContent: t, selected: (user.presence ?? 'online') === v }))); return sl; })()),
+        btn('Badges', () => { closeDlg(); allBadges(); }), S.me.badges.includes('verified') ? null : btn('Get verified', () => { closeDlg(); getVerified(); }),
         btn('Edit bio', async () => { closeDlg(); const v = await ask('About you', [{name:'displayName',label:'Display name',value:user.displayName ?? '',required:false,max:40},{name:'pronouns',label:'Pronouns',value:user.pronouns ?? '',required:false,max:40},{ name: 'bio', label: 'Short bio (blank to clear)', value: user.bio ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { try { Object.assign(S.me, await api('PUT', '/me/profile', v)); toast('Bio saved'); } catch (x) { toast(x.message); } } }),
         S.cur && S.mode === 'community' ? btn('Nickname here', async () => { closeDlg(); const cur = roster.list.find((m) => m.id === S.me.id)?.nickname ?? ''; const v = await ask('Nickname in ' + S.cur.name, [{ name: 'nickname', label: 'Nickname (blank to clear)', value: cur, max: 32, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', `/communities/${S.cur.id}/nickname`, { nickname: v.nickname || null }); toast('Nickname saved'); } catch (x) { toast(x.message); } } }) : null),
       el('div', { className: 'row' }, btn('Upload avatar', () => pickImage('avatar')), btn('Upload banner', () => pickImage('banner')), btn('Remove images', async () => { try { await api('DELETE', '/me/image?kind=avatar'); await api('DELETE', '/me/image?kind=banner'); avatars.delete(S.me.username); drawMe(); toast('Images removed'); } catch (e) { toast(e.message); } })),
@@ -3063,6 +3091,7 @@ function connect() {
       case 'voice.signal': handleSignal(e.from, e.data); break;
       case 'error': toast(e.error); if (S.voice && !S.voice.joined) leaveVoice(true); break;
       case 'pong': break;
+      case 'verification': case 'badges': try { S.me = (await api('GET', '/me')).user; newBadges(); if (e.type === 'verification' && !e.approved) toast('Your verification application was not approved this time. Look under Badges in Settings.', 9000); for (const [id, m] of S.msgs) if (m.authorId === S.me.id) S.msgs.set(id, { ...m, badges: S.me.badges }); render(); await refresh(); } catch { /* next time */ } break;
     }
   };
   ws.onclose = (ev) => {

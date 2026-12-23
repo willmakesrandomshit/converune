@@ -40,7 +40,7 @@ async function loadUsers(q = '') {
       onclick: async () => {
         if (!u.suspended && !confirm(`Suspend ${u.username}? They are signed out everywhere.`)) return;
         try { await api('POST', `/admin/users/${encodeURIComponent(u.username)}/suspend`, { suspended: !u.suspended }); say(`${u.username} ${u.suspended ? 'unsuspended' : 'suspended'}.`); loadUsers(q); } catch (e) { say(e.message); } } });
-    tb.append(el('tr', {}, el('td', { textContent: u.username + (u.badges.length ? ' [' + u.badges.join(', ') + ']' : '') }), el('td', { textContent: when(u.createdAt) }), el('td', { textContent: u.suspended ? 'suspended' : 'active' }), el('td', {}, btn, ' ', el('button', { className: 'ghost', textContent: 'Ask age again', onclick: async () => { try { await api('POST', `/admin/users/${encodeURIComponent(u.username)}/ask-age`); say(`${u.username} will be asked for their age again.`); } catch (e) { say(e.message); } } }))));
+    tb.append(el('tr', {}, el('td', { textContent: u.username + (u.badges.length ? ' [' + u.badges.join(', ') + ']' : '') }), el('td', { textContent: when(u.createdAt) }), el('td', { textContent: u.suspended ? 'suspended' : 'active' }), el('td', {}, btn, ' ', el('button', { className: 'ghost', textContent: 'Badges', onclick: async () => { const b = (prompt(`Give ${u.username} a badge: verified, bughunter, contributor or og. Put a minus in front to take it away.`) || '').trim().toLowerCase(); if (!b) return; try { await api('POST', `/admin/users/${encodeURIComponent(u.username)}/badges`, { badge: b.replace(/^-/, ''), on: b[0] !== '-' }); say(`${u.username}: saved.`); loadUsers(q); } catch (e) { say(e.message); } } }), ' ', el('button', { className: 'ghost', textContent: 'Ask age again', onclick: async () => { try { await api('POST', `/admin/users/${encodeURIComponent(u.username)}/ask-age`); say(`${u.username} will be asked for their age again.`); } catch (e) { say(e.message); } } }))));
   }
   if (!users.length) tb.append(el('tr', {}, el('td', { colSpan: 4, textContent: 'No matching users.' })));
 }
@@ -86,6 +86,20 @@ $('#gifform').addEventListener('submit', async (e) => {
   button.disabled = false;
 });
 $('#gifoff').addEventListener('click', async () => { try { await api('DELETE', '/admin/gif-key'); $('#gifmsg').textContent = 'Key removed.'; await loadGif(); } catch (x) { $('#gifmsg').textContent = x.message; } });
+const KINDS = { creator: 'Makes videos, streams, music or art', community: 'Runs a community', project: 'Project, team or business', known: 'People pretend to be them' };
+async function loadVerify() {
+  const { requests } = await api('GET', '/admin/verification'), ul = $('#verify'); ul.replaceChildren(); $('#noverify').hidden = requests.length > 0;
+  for (const r of requests) {
+    const note = el('input', { maxLength: 300, placeholder: 'A few words to them (optional)', ariaLabel: 'Note to ' + r.username }), decide = async (approve) => { if (approve && !confirm(`Verify ${r.username}? Only if you found their Converune name on their own page.`)) return; try { await api('POST', '/admin/verification/' + r.id, { approve, note: note.value }); $('#verifymsg').textContent = `${r.username} was ${approve ? 'verified' : 'declined'}.`; loadVerify(); loadUsers(); } catch (e) { $('#verifymsg').textContent = e.message; } };
+    ul.append(el('li', { className: 'report' }, el('div', {}, el('b', { textContent: r.username }), r.displayName ? ` (shown as ${r.displayName})` : ''), el('div', { className: 'meta', textContent: `${KINDS[r.kind]}. Joined ${when(r.since)}, applied ${when(r.at)}.${r.linked ? ' Signed in with ' + r.linked + '.' : ''}` }),
+      r.reports ? el('div', { className: 'warnline', textContent: `Reported ${r.reports} time${r.reports === 1 ? '' : 's'}. Look at that first.` }) : '', r.teen ? el('div', { className: 'warnline', textContent: 'Under 18. Do not ask for anything personal.' }) : '',
+      el('div', { className: 'snap', textContent: r.about }), el('ul', { className: 'links' }, ...r.links.map((l) => el('li', {}, el('a', { href: /^https:\/\//.test(l) ? l : '#', target: '_blank', rel: 'noopener noreferrer nofollow', textContent: l })))), note,
+      el('div', { className: 'row' }, el('button', { textContent: 'Verify', onclick: () => decide(true) }), el('button', { className: 'ghost', textContent: 'Decline', onclick: () => decide(false) }))));
+  }
+}
+const PHASE = { 'early-alpha': 'early alpha', alpha: 'alpha', beta: 'beta' };
+async function loadPhase() { const p = await api('GET', '/admin/phase'); $('#phasestate').textContent = p.phase ? `Now: ${PHASE[p.phase]}. OG is ${p.og ? 'still being given out' : 'finished'}.` : 'Off. Choose a phase to start giving out badges; everyone who is already here gets theirs at once.'; if (p.phase) $('#phaseform').elements.phase.value = p.phase; }
+$('#phaseform').addEventListener('submit', async (e) => { e.preventDefault(); const phase = e.target.elements.phase.value; if (!confirm(`Start the ${PHASE[phase]}? Everyone who opens Converune from now on gets its badge.`)) return; try { await api('PUT', '/admin/phase', { phase }); await loadPhase(); $('#phasemsg').textContent = 'Saved.'; loadUsers(); } catch (x) { $('#phasemsg').textContent = x.message; } });
 async function loadTurn() { const t = await api('GET', '/admin/turn'); $('#turnstate').textContent = t.set ? 'On. Calls that cannot connect directly go through Cloudflare.' : 'Off. Voice still gets through on every network; camera and screen sharing need a direct connection.'; $('#turnoff').hidden = !t.set; }
 $('#turnform').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target, button = f.querySelector('button'), tell = (t, bad) => { const m = $('#turnmsg'); m.textContent = t; m.classList.toggle('bad', !!bad); m.scrollIntoView({ block: 'nearest' }); }; button.disabled = true; tell('Checking with Cloudflare…');
@@ -96,5 +110,5 @@ $('#turnoff').addEventListener('click', async () => { try { await api('DELETE', 
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); loadUsers(new FormData(e.target).get('q') || ''); });
 (async () => {
   try { await loadStats(); } catch { $('#denied').hidden = false; return; }
-  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup(), loadWays(), loadTurn()]);
+  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup(), loadWays(), loadTurn(), loadVerify(), loadPhase()]);
 })();

@@ -18,6 +18,7 @@ import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSec
 import { initDb } from './schema.ts';
 
 const RANK: Record<string, number> = { member: 1, admin: 2, owner: 3 };
+const VERIFY_AGE = 3 * 86400_000, VERIFY_AGAIN = 14 * 86400_000;
 const RESERVED = new Set(['admin', 'administrator', 'root', 'system', 'support', 'moderator', 'mod', 'converune', 'concord', 'staff', 'official', 'security', 'abuse', 'everyone', 'here', 'null', 'undefined']);
 const ID = '([\\w-]+)';
 const VOICE_CAP = 8;
@@ -29,6 +30,7 @@ const SESSION_TTL = 30 * 24 * 3600_000;
 import {passkeys} from './passkeys.ts';
 import { createBridge } from './bridge.ts';
 import { createSignin, type Mail } from './signin.ts';
+import { GRANTABLE, OG_PEOPLE, PHASES, withBadge } from './badges.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   postgresUploads?: boolean;
@@ -325,7 +327,19 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const linkOwner = (code: string) => { const l = deviceLinks.get(sha(code)); return l && l.until > now() ? one<any>('SELECT id, username FROM users WHERE id = ? AND deleted_at IS NULL AND suspended = 0', l.uid) : null; };
   // The server's own community (set by the operator CLI). Every new account starts in it; anyone may leave.
   const officialId = () => one<{ v: string }>("SELECT v FROM kv WHERE k = 'official' AND v IN (SELECT id FROM communities)")?.v ?? null;
+  // ---------- badges ----------
+  // Off until an admin says which phase this server is in, so that other people's servers do not hand out Converune's history.
+  const phase = () => { const p = one<{ v: string }>("SELECT v FROM kv WHERE k = 'phase'")?.v; return (PHASES as readonly string[]).includes(p ?? '') ? p! : null; };
+  const ogOpen = () => {
+    if (!phase() || one("SELECT 1 FROM kv WHERE k = 'og_closed'")) return false;
+    if (one<any>('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL AND is_bot = 0 AND ephemeral = 0')!.n <= OG_PEOPLE) return true;
+    run("INSERT OR REPLACE INTO kv (k, v) VALUES ('og_closed', ?)", String(now())); return false; // for good, even when people leave again
+  };
+  const setBadge = (uid: string, badge: string, on = true) => { const had = one<any>('SELECT badges FROM users WHERE id = ?', uid)?.badges ?? '', next = withBadge(had, badge, on); if (next !== had) run('UPDATE users SET badges = ? WHERE id = ?', next, uid); return next !== had; };
+  const newcomerBadges = (uid: string) => { const p = phase(); if (!p) return; setBadge(uid, p); if (ogOpen()) setBadge(uid, 'og'); };
+  for (const a of all<any>("SELECT id, is_admin FROM users WHERE is_bot = 0 AND (is_admin = 1) != (',' || badges || ',' LIKE '%,staff,%')")) setBadge(a.id, 'staff', !!a.is_admin);
   function joinOfficial(uid: string) {
+    newcomerBadges(uid);
     const cid = officialId(); if (!cid) return;
     run("INSERT OR IGNORE INTO members (community_id, user_id, role, joined_at) VALUES (?,?,'member',?)", cid, uid, now());
     broadcast(cid, { type: 'member.join', communityId: cid, user: one('SELECT id, username FROM users WHERE id = ?', uid) });
@@ -403,6 +417,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid); run('DELETE FROM identities WHERE user_id = ?', uid); run('DELETE FROM mail_codes WHERE user_id = ?', uid);
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
+    run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '' WHERE id = ?", uid);
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
@@ -848,6 +863,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200,await keys!.enrollment(user.id,u.username,user.token_hash)];
     }
     if (method === 'POST' && path === '/logout') { run('DELETE FROM sessions WHERE token_hash = ?', user.token_hash); dropSessionSockets(user.token_hash); return [200, { ok: true }]; }
+    if (method === 'GET' && path === '/me') { const p = phase(); if (p && !user.is_bot) setBadge(user.id, p); } // being here is what earns it
     if (method === 'GET' && path === '/me') return [200, { user: me(fullUser()) }];
     if (method === 'PUT' && path === '/me/status') {
       const s = (await jbody(req)).status;
@@ -1589,6 +1605,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         scheduledMessages: all('SELECT channel_id, content, send_at, status, created_at FROM scheduled_messages WHERE author_id = ?', user.id),
         notes: all('SELECT u.username, n.note FROM user_notes n JOIN users u ON u.id = n.target_id WHERE n.owner_id = ?', user.id),
         connectedApps: all('SELECT a.name, t.scopes, t.created_at, t.expires_at FROM oauth_tokens t JOIN oauth_apps a ON a.id = t.app_id WHERE t.user_id = ?', user.id),
+        verificationRequests: all('SELECT kind, about, links, status, note, created_at, decided_at FROM verify_requests WHERE user_id = ?', user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         reportsFiled: all('SELECT message_id, reason, status, created_at FROM reports WHERE reporter_id = ?', user.id),
       };
@@ -1614,6 +1631,26 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       // When they joined a community is only told to its members; anyone else gets nothing, not even that it exists.
       const at = url.searchParams.get('community'), shared = at ? one<any>("SELECT c.name, t.joined_at FROM communities c JOIN members t ON t.community_id = c.id AND t.user_id = ? JOIN members mine ON mine.community_id = c.id AND mine.user_id = ? WHERE c.id = ? AND c.kind = 'community'", u.id, user.id, at) : null;
       return [200, { id: u.id, username: u.username, bot: !!u.is_bot, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
+    }
+    // ---- badges and verification ----
+    if (method === 'GET' && path === '/badges') return [200, { phase: phase(), og: ogOpen() }];
+    if (path === '/me/verification') {
+      if (user.is_bot) throw new HttpError(403, 'not for bots');
+      const u = fullUser(), last = one<any>('SELECT status, note, created_at, decided_at FROM verify_requests WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1', user.id), verified = badgeList(u.badges).includes('verified');
+      const needs = [u.email || one('SELECT 1 FROM identities WHERE user_id = ?', user.id) ? null : 'Add an email, Google or Discord to your account', u.created_at > now() - VERIFY_AGE ? 'Your account must be at least 3 days old' : null,
+        last?.status === 'declined' && last.decided_at > now() - VERIFY_AGAIN ? `You can apply again on ${new Date(last.decided_at + VERIFY_AGAIN).toISOString().slice(0, 10)}` : null].filter(Boolean);
+      if (method === 'GET') return [200, { verified, needs, request: last ? { status: last.status, note: last.note, at: last.created_at } : null }];
+      if (method === 'DELETE') { run("DELETE FROM verify_requests WHERE user_id = ? AND status = 'open'", user.id); return [200, { ok: true }]; }
+      if (method === 'POST') {
+        lim(`verify:${user.id}`, 5, 86400_000);
+        if (verified) throw new HttpError(409, 'You are already verified'); if (last?.status === 'open') throw new HttpError(409, 'Your application is already waiting'); if (needs.length) throw new HttpError(403, needs[0]!);
+        const b = await jbody(req), kind = String(b.kind); if (!['creator', 'community', 'project', 'known'].includes(kind)) throw new HttpError(400, 'Choose what describes you best');
+        const about = str(b.about, 20, 600, 'answer (20 to 600 characters)'), links = (Array.isArray(b.links) ? b.links : []).map((x: unknown) => String(x).trim()).filter(Boolean);
+        if (!links.length || links.length > 3) throw new HttpError(400, 'Add one to three links'); for (const l of links) { let x: URL | null = null; try { x = new URL(l); } catch { /* said below */ } if (!x || x.protocol !== 'https:' || x.username || l.length > 300 || !x.hostname.includes('.')) throw new HttpError(400, 'Links have to start with https://'); }
+        run('INSERT INTO verify_requests (id, user_id, kind, about, links, created_at) VALUES (?,?,?,?,?,?)', randomUUID(), user.id, kind, about, JSON.stringify(links), now());
+        for (const a of all<any>('SELECT username, email FROM users WHERE is_admin = 1 AND email IS NOT NULL AND deleted_at IS NULL')) try { lim(`verifymail:${a.email}`, 10, 3600_000); signin.notice(a.email, 'Someone applied for verification on Converune', [`Hi ${a.username},`, 'A new application is waiting for you.'], '/admin'); } catch { /* enough emails for one hour */ }
+        return [201, { ok: true }];
+      }
     }
     if (method === 'GET' && path === '/voice/ice') { // asked for just before a call: how to find a way to the others
       lim(`ice:${user.id}`, 60, 3600_000);
@@ -2785,6 +2822,29 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           const tmp = gifKeyFile + '.new'; rmSync(tmp, { force: true }); writeFileSync(tmp, key, { mode: 0o600 }); renameSync(tmp, gifKeyFile);
           gifKey = key; audit(null, user.id, 'gif-key.set'); return [200, { set: true }];
         }
+      }
+      if (path === '/admin/phase') {
+        if (method === 'GET') return [200, { phase: phase(), og: ogOpen() }];
+        const next = String((await jbody(req)).phase); if (!(PHASES as readonly string[]).includes(next)) throw new HttpError(400, 'unknown phase');
+        const first = !phase(); run("INSERT OR REPLACE INTO kv (k, v) VALUES ('phase', ?)", next);
+        if (first) for (const x of all<any>('SELECT id FROM users WHERE deleted_at IS NULL AND is_bot = 0 AND ephemeral = 0 ORDER BY created_at, rowid LIMIT ?', OG_PEOPLE)) newcomerBadges(x.id); // everybody who came before badges did
+        audit(null, user.id, 'phase', undefined, next); return [200, { phase: next, og: ogOpen() }];
+      }
+      if (method === 'GET' && path === '/admin/verification') return [200, { requests: all<any>("SELECT v.id, v.kind, v.about, v.links, v.created_at, u.username, u.display_name, u.created_at AS since, u.minor_until, u.badges, (SELECT COUNT(*) FROM reports r WHERE r.author_id = u.id) AS reports, (SELECT group_concat(provider || ': ' || name, ', ') FROM identities i WHERE i.user_id = u.id) AS linked FROM verify_requests v JOIN users u ON u.id = v.user_id WHERE v.status = 'open' AND u.deleted_at IS NULL ORDER BY v.created_at")
+        .map((x) => ({ id: x.id, kind: x.kind, about: x.about, links: JSON.parse(x.links), at: x.created_at, username: x.username, displayName: x.display_name, since: x.since, teen: (x.minor_until ?? 0) > now(), reports: x.reports, linked: x.linked })) }];
+      if (method === 'POST' && m(`/admin/verification/${ID}`)) {
+        const v = one<any>("SELECT v.*, u.username, u.email FROM verify_requests v JOIN users u ON u.id = v.user_id WHERE v.id = ? AND v.status = 'open'", r![1]); if (!v) throw new HttpError(404, 'not found');
+        const b = await jbody(req), ok = b.approve === true, note = typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 300) : null;
+        run('UPDATE verify_requests SET status = ?, note = ?, decided_at = ?, decided_by = ? WHERE id = ?', ok ? 'approved' : 'declined', note, now(), user.id, v.id); if (ok) setBadge(v.user_id, 'verified');
+        audit(null, user.id, ok ? 'verify.approve' : 'verify.decline', v.username); notifyUser(v.user_id, { type: 'verification', approved: ok });
+        if (v.email) signin.notice(v.email, ok ? 'You are verified on Converune' : 'About your verification on Converune', [`Hi ${v.username},`, ok ? 'Your application was approved. The blue badge is next to your name now.' : 'Your application was not approved this time. You can apply again in two weeks.', ...(note ? ['What the team wrote: ' + note] : [])], '/app', 'Open Converune');
+        return [200, { ok: true }];
+      }
+      if (method === 'POST' && m('/admin/users/([A-Za-z0-9_]{3,32})/badges')) {
+        const b = await jbody(req), t = one<any>('SELECT id, badges FROM users WHERE username = ? AND is_bot = 0 AND deleted_at IS NULL', r![1]); if (!t) throw new HttpError(404, 'not found');
+        if (!(GRANTABLE as readonly string[]).includes(b.badge)) throw new HttpError(400, 'that badge cannot be given by hand');
+        if (setBadge(t.id, b.badge, b.on !== false)) { audit(null, user.id, b.on !== false ? 'badge.give' : 'badge.take', r![1], b.badge); if (b.on !== false) notifyUser(t.id, { type: 'badges' }); }
+        return [200, { badges: badgeList(one<any>('SELECT badges FROM users WHERE id = ?', t.id).badges) }];
       }
       if (path === '/admin/turn') { // write-only as well
         if (method === 'GET') return [200, { set: !!turn }];

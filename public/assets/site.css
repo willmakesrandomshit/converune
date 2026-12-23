@@ -200,3 +200,5 @@ body[data-page=compare] nav a[href$="/compare"],body[data-page=docs] nav a[href$
 
 
 .cta.center{justify-content:center}
+
+.badgewall{list-style:none;padding:0;display:grid;gap:18px}.badgewall li{display:flex;gap:18px;align-items:center}.badgewall .pin{width:56px;height:56px;flex:none}.badgewall li>span{display:grid}.badgewall small{opacity:.75}

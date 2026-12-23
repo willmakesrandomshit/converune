@@ -1,4 +1,5 @@
 // Operator CLI. Usage: node src/cli.ts reset-code <username>  (a one-time code for someone locked out)  | node src/cli.ts official <owner username>  (creates the community every account starts in)  | node src/cli.ts make-admin|remove-admin <username>  |  grant-badge|revoke-badge <username> <verified|og>   (env: DB_PATH or DATA_DIR)
+import { GRANTABLE, OG_PEOPLE, PHASES, withBadge } from './badges.ts';
 import { defaultDbPath, resetCode } from './lib.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -12,8 +13,13 @@ if (cmd === 'bridge-secret') { // lets a bot on this machine connect Discord cha
   writeFileSync(file, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' }); console.log('bridge secret written to ' + file); process.exit(0);
 }
 const path = process.env.DB_PATH ?? defaultDbPath(process.env.DATA_DIR ?? 'data');
+if (cmd === 'phase' && (PHASES as readonly string[]).includes(username ?? '') && existsSync(path)) { // which badge people get for being here now; the first time, everyone already here gets it, and the first 1,000 get OG
+  const db = new DatabaseSync(path); db.exec('PRAGMA busy_timeout=5000; BEGIN IMMEDIATE'); const first = !db.prepare("SELECT 1 FROM kv WHERE k='phase'").get(); db.prepare("INSERT OR REPLACE INTO kv (k, v) VALUES ('phase', ?)").run(username!); let n = 0;
+  if (first) for (const u of db.prepare('SELECT id, badges FROM users WHERE is_bot=0 AND deleted_at IS NULL AND ephemeral=0 ORDER BY created_at, rowid LIMIT ?').all(OG_PEOPLE) as { id: string; badges: string }[]) { db.prepare('UPDATE users SET badges=? WHERE id=?').run(withBadge(withBadge(u.badges, username!), 'og'), u.id); n++; }
+  db.exec('COMMIT'); console.log(`phase is now ${username}` + (first ? `; ${n} people got their badges` : '')); process.exit(0);
+}
 if (!['reset-code', 'official', 'make-admin', 'remove-admin', 'grant-badge', 'revoke-badge'].includes(cmd ?? '') || !username) {
-  console.error('usage: node src/cli.ts reset-code <username> | official <owner username> | make-admin|remove-admin <username> | grant-badge|revoke-badge <username> <verified|og>');
+  console.error('usage: node src/cli.ts reset-code <username> | official <owner username> | phase <early-alpha|alpha|beta> | make-admin|remove-admin <username> | grant-badge|revoke-badge <username> <verified|bughunter|contributor|og>');
   process.exit(2);
 }
 if (cmd === 'reset-code' && !process.stdout.isTTY) { console.error('run this yourself in a terminal: the code opens the account, so it is never written to a file, a pipe or a log'); process.exit(2); }
@@ -46,12 +52,12 @@ if (cmd === 'official') {
   console.log(`official community created with ${n} member(s), owned by ${username}`); process.exit(0);
 }
 if (cmd.endsWith('badge')) {
-  if (!['verified', 'og'].includes(badge ?? '')) { console.error('badge must be verified or og'); process.exit(2); }
+  if (!(GRANTABLE as readonly string[]).includes(badge ?? '')) { console.error('badge must be one of: ' + GRANTABLE.join(', ')); process.exit(2); }
   const u = db.prepare('SELECT id, badges FROM users WHERE username=? COLLATE NOCASE AND is_bot=0 AND deleted_at IS NULL').get(username) as { id: string; badges: string } | undefined;
   if (!u) { console.error(`no such user: ${username}`); process.exit(1); }
-  const set = new Set(u.badges.split(',').filter(Boolean)); if (cmd === 'grant-badge') set.add(badge!); else set.delete(badge!);
-  db.prepare('UPDATE users SET badges=? WHERE id=?').run([...set].join(','), u.id);
-  console.log(`${username}: badges now [${[...set].join(', ')}]`); process.exit(0);
+  const next = withBadge(u.badges, badge!, cmd === 'grant-badge');
+  db.prepare('UPDATE users SET badges=? WHERE id=?').run(next, u.id);
+  console.log(`${username}: badges now [${next.split(',').filter(Boolean).join(', ')}]`); process.exit(0);
 }
 const r = db.prepare('UPDATE users SET is_admin=? WHERE username=? COLLATE NOCASE AND is_bot=0 AND deleted_at IS NULL').run(cmd === 'make-admin' ? 1 : 0, username);
 if (!r.changes) { console.error(`no such user: ${username}`); process.exit(1); }

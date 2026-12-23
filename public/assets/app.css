@@ -216,7 +216,6 @@ input[type=range]{width:100%;accent-color:var(--ember)}
 
 #bootfail{max-width:30rem;margin:12vh auto;padding:28px;border-radius:20px;background:var(--panel);box-shadow:0 0 0 1px var(--line)}#bootfail[hidden]{display:none}#bootfail h1{margin-top:0}#bootdetail{font-weight:700;color:#E5484D;overflow-wrap:anywhere}.nojs{padding:2rem;text-align:center}
 
-.badge2{display:inline-grid;place-items:center;margin-left:5px;vertical-align:-.15em}.badge2 .ic{width:1.05em;height:1.05em}.badge2.verified{color:#2D8CFF}.badge2.verified .ic{fill:color-mix(in srgb,#2D8CFF 22%,transparent)}.badge2.og{color:#E8A317}.badge2.og .ic{fill:color-mix(in srgb,#E8A317 25%,transparent)}
 
 #typing{min-height:1.4em;margin:0 24px 2px;font-size:.8rem;color:var(--mute);font-style:italic}
 .pinmark{display:inline-grid;color:var(--ember);margin-left:6px;vertical-align:-.15em}.pinmark .ic{width:.95em;height:.95em}
@@ -847,3 +846,13 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
   #dlg:has(.viewer) .savePhoto{color:#fff;padding:12px 24px}#dlg:has(.viewer) #dlgForm>.row{padding:0 16px}#dlg:has(.viewer) #dlgForm>.row button{color:#fff;background:#fff2}
 }
 .pathnote{color:var(--mute);font-weight:500;font-size:.75rem}
+
+/* ---------- badges ---------- */
+.pin{display:block;width:100%;height:100%;overflow:visible}
+.badge2{display:inline-block;width:1.15em;height:1.15em;margin-left:5px;vertical-align:-.22em;flex:none}
+.pins{display:inline-flex;flex-wrap:wrap;gap:4px;padding:5px 6px;margin-top:10px;border-radius:12px;background:var(--raise);box-shadow:0 0 0 1px var(--line)}
+.pins button{width:36px;height:36px;padding:5px;border-radius:9px;background:none;box-shadow:none;transition:transform .12s}.pins button:hover{transform:translateY(-2px)}.pins button[aria-pressed=true]{background:var(--field);box-shadow:0 0 0 2px var(--ember)}
+.bsays{margin:8px 2px 0;font-size:.9rem}.bsays:empty{display:none}
+.badgelist{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:14px}.badgelist li{display:flex;gap:14px;align-items:center}.badgelist .pin{width:42px;height:42px;flex:none}.badgelist li:not(.got) .pin{filter:grayscale(1);opacity:.45}.badgelist li>span{display:grid;line-height:1.35}.badgelist small{color:var(--mute)}
+.bigpin{display:grid;justify-items:center;text-align:center}.bigpin .pin{width:96px;height:96px}
+@media(prefers-reduced-motion:reduce){.pins button{transition:none}.pins button:hover{transform:none}}[data-motion=reduce] .pins button{transition:none}
