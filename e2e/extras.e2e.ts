@@ -36,7 +36,7 @@ try {
   // join dates, on the profile card and in People
   await p.reload(); await p.waitForSelector('#conn.on'); const today = await p.evaluate(() => new Date().toLocaleDateString(undefined, { dateStyle: 'medium' }));
   await p.locator('#msgs li b[role=button], #msgs li [role=button]').filter({ hasText: 'maya' }).first().tap(); await p.waitForSelector('.psince');
-  assert.deepEqual(await p.locator('.psince > div').evaluateAll((x) => x.map((d) => [...d.children].map((c) => c.textContent))), [['Joined Converune', today], ['Joined Den', today]]); await shot('j-phone'); await p.tap('#dlgCancel');
+  assert.deepEqual(await p.locator('.psince > div').evaluateAll((x) => x.map((d) => [...d.querySelectorAll('dt,dd')].map((c) => c.textContent))), [['Converune', today], ['Den', today]]); await shot('j-phone'); await p.tap('.ptools button[aria-label=Close]');
   const w = await (await browser.newContext({ viewport: { width: 1280, height: 800 } })).newPage(); w.setDefaultTimeout(12000); await w.addInitScript((t: string) => localStorage.setItem('cc_token', t), a.token); await w.goto(base + '/app'); await w.waitForSelector('#conn.on');
   await w.click('#people'); await w.waitForSelector(`dialog .fine:has-text("Joined ${today} · account made ${today}")`); if (SHOTS) await w.screenshot({ path: `${SHOTS}/j-people.png` });
   console.log('drawing, poll, reminder, themes and join dates OK');

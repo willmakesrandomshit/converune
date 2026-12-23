@@ -49,7 +49,14 @@ async function make(o: OffsiteOptions): Promise<{ message: string; bytes: number
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
 
+/** Copies made by hand before an update (`backups-manual/pre-*.db`, next to the data) go after 14 days too: the privacy policy says no backup is kept longer. Nothing else in there is touched. */
+export function pruneManual(dataDir: string, days = 14): string[] {
+  const dir = join(dataDir, '..', 'backups-manual'); if (!existsSync(dir)) return [];
+  const old = readdirSync(dir).filter((f) => /^pre-[\w.-]+\.db$/.test(f) && statSync(join(dir, f)).isFile() && Date.now() - statSync(join(dir, f)).mtimeMs > days * 86400_000);
+  for (const f of old) rmSync(join(dir, f)); return old;
+}
 export async function runOffsite(o: OffsiteOptions): Promise<OffsiteStatus> {
+  pruneManual(o.dataDir);
   for (const x of readdirSync(o.dataDir)) if (x.startsWith('.offsite-') && Date.now() - statSync(join(o.dataDir, x)).mtimeMs > 3 * 3600_000) rmSync(join(o.dataDir, x), { recursive: true, force: true }); // left by a crash
   const before = readStatus(o.dataDir); let s: OffsiteStatus;
   if (!existsSync(passwordFile(o.dataDir))) s = { ok: false, at: Date.now(), lastGood: before?.lastGood ?? null, message: 'no backup password set yet' };

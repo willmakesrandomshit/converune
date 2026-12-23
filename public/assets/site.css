@@ -202,3 +202,5 @@ body[data-page=compare] nav a[href$="/compare"],body[data-page=docs] nav a[href$
 .cta.center{justify-content:center}
 
 .badgewall{list-style:none;padding:0;display:grid;gap:18px}.badgewall li{display:flex;gap:18px;align-items:center}.badgewall .pin{width:56px;height:56px;flex:none}.badgewall li>span{display:grid}.badgewall small{opacity:.75}
+
+.legal .short{padding:4px 22px 14px;border-radius:18px;background:color-mix(in srgb,currentColor 7%,transparent);margin:22px 0}.legal .short h2{margin-top:14px}.legal h3{margin:20px 0 6px}.legal .tablewrap{overflow-x:auto}.legal table{border-collapse:collapse;width:100%;min-width:560px}.legal :is(td,th){text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}

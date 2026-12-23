@@ -2,6 +2,7 @@
 import { createIndex } from './search-index.js';
 import { codeBlock } from './highlight.js';
 import { EMOJI_DATA } from './emoji-data.js';
+import { GROUPS, flags, groupOf } from './emoji-groups.js';
 import { prepareFile } from './photo.js';
 import { runeSvg } from './rune.js';
 import { Vault, splitPassword } from './vault.js';
@@ -43,7 +44,7 @@ const ICONS = {
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
   flag: 'M5 21V4M5 4h12l-2 4 2 4H5', smile: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01',
   up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', folder: 'M3 6h6l2 2h10v11H3z',
-  poll: 'M5 20V11M12 20V4M19 20v-6', bellOff: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-7-3.8M6.6 8.6A4.5 4.5 0 0 0 7.5 11v4L6 17M10 20a2 2 0 0 0 4 0M3 3l18 18', bell: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0',
+  poll: 'M5 20V11M12 20V4M19 20v-6', image: 'M4 5h16v14H4zM4 16l5-5 4 4 2.500-2.500L20 17M15 9.200h.1', heart: 'M12 20C5 15 4 11.500 4 9a4 4 0 0 1 8-1 4 4 0 0 1 8 1c0 2.500-1 6-8 11z', history: 'M4 12a8 8 0 1 0 2.600-5.900M4 4v4h4M12 8v4.500l3 2', adduser: 'M10 11a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7zM3.500 20a6.500 6.500 0 0 1 13 0M19 8v6M16 11h6', more: 'M6 12h.01M12 12h.01M18 12h.01', close: 'M6 6l12 12M18 6 6 18', bellOff: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-7-3.8M6.6 8.6A4.5 4.5 0 0 0 7.5 11v4L6 17M10 20a2 2 0 0 0 4 0M3 3l18 18', bell: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0',
   check: 'M5 12l5 5 9-10', chat: 'M4 5h16v11H9l-5 4z', door: 'M14 4h5v16h-5M10 8l4 4-4 4M14 12H3',
   pin: 'M9 3h6l-1 6 3 3v2H7v-2l3-3zM12 14v7', send: 'M4 12 20 4l-5 16-4-6zM11 14l4-5', horn: 'M3 11l13-6v14L3 13zM7 14v4a2 2 0 0 0 4 0v-2.4M20 10v4', lock: 'M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3', clock: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7v5l3 2',
   mic: 'M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM6 11a6 6 0 0 0 12 0M12 17v4', micoff: 'M4 4l16 16M9 9v3a3 3 0 0 0 5 2M15 10V6a3 3 0 0 0-5.5-1.7M6 11a6 6 0 0 0 9 5M12 17v4',
@@ -93,7 +94,7 @@ function download(name, text) {
 }
 
 // ---------- dialogs (native <dialog>: focus trap, Esc to close) ----------
-async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, needsOk } = {}) {
+async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, needsOk, focus } = {}) {
   // A previous dialog may still be closing; let its queued 'close' event fire first so it cannot resolve this one.
   if ($('#dlg').open) $('#dlg').close();
   await sleep(0);
@@ -108,10 +109,20 @@ async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, nee
     const done = () => { if (d.open) return; d.removeEventListener('close', done); resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('#dlgForm'))) : null); };
     d.addEventListener('close', done); d.returnValue = '';
     d.showModal(); onOpen?.();
-    (body.querySelector('input,select,textarea') ?? $('#dlgForm button:not([hidden])')).focus({ preventScroll: true }); d.scrollTop = body.scrollTop = 0; // start reading at the top
+    (focus ?? body.querySelector('input,select,textarea') ?? $('#dlgForm button:not([hidden])')).focus({ preventScroll: true }); d.scrollTop = body.scrollTop = 0; // start reading at the top
   });
 }
 const closeDlg = () => $('#dlg').close();
+/** Opens the dialog out of the button that was pressed, on screens wide enough for that; phones get a sheet from the bottom. `side` puts it next to a person instead of above a button. */
+function popFrom(anchor, side = false) {
+  const d = $('#dlg'), outside = (e) => { if (e.target === d) d.close(); }; d.classList.add('pop'); d.addEventListener('click', outside);
+  d.addEventListener('close', () => { d.classList.remove('pop', 'placed'); d.removeEventListener('click', outside); }, { once: true });
+  return () => {
+    if (innerWidth <= 700 || !anchor?.isConnected) return; const a = anchor.getBoundingClientRect(), w = d.offsetWidth, h = d.offsetHeight, fit = (v, max) => Math.round(Math.max(8, Math.min(v, max - 8)));
+    const x = side ? (a.right + 12 + w < innerWidth - 8 ? a.right + 12 : a.left - w - 12) : a.left + a.width / 2 > innerWidth / 2 ? a.right - w : a.left, y = side ? a.top - 40 : a.top - h - 10 > 8 ? a.top - h - 10 : a.bottom + 10;
+    d.style.setProperty('--mx', fit(x, innerWidth - w) + 'px'); d.style.setProperty('--my', fit(y, innerHeight - h) + 'px'); d.classList.add('placed');
+  };
+}
 const showSecret = (id, secret) => ask('App credentials', [], { content: el('div', {}, el('p', { textContent: 'The secret is shown once. Keep it on your server, never in a web page.' }), el('label', {}, 'Client ID', el('code', { className: 'blk', textContent: id })), el('label', {}, 'Client secret', el('code', { className: 'blk', textContent: secret }))) });
 const section = (title) => el('h3', { textContent: title });
 const item = (left, ...acts) => el('div', { className: 'item' }, left, el('span', { className: 'acts' }, ...acts));
@@ -123,11 +134,11 @@ const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', tex
 let lastPointer = { x: 0, y: 0, t: 0 };
 document.addEventListener('pointerdown', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
 document.addEventListener('contextmenu', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
-const MENU_ICONS = [[/^reply/i, 'reply'], [/thread/i, 'thread'], [/^forward/i, 'forward'], [/share/i, 'share'], [/link/i, 'link'], [/save|unsave/i, 'bookmark'], [/remind|^in |tomorrow|saturday/i, 'bell'], [/draw/i, 'edit'], [/poll/i, 'poll'], [/photo/i, 'share'],
+const MENU_ICONS = [[/^reply/i, 'reply'], [/thread/i, 'thread'], [/^forward/i, 'forward'], [/share/i, 'share'], [/link/i, 'link'], [/save|unsave/i, 'bookmark'], [/remind|^in |tomorrow|saturday/i, 'bell'], [/draw/i, 'edit'], [/poll/i, 'poll'], [/photo/i, 'image'], [/voice message/i, 'mic'], [/schedule/i, 'clock'], [/sticker/i, 'smile'], [/^gif/i, 'image'],
   [/^copy/i, 'copy'], [/^edit|rename/i, 'edit'], [/pin/i, 'pin'], [/delete|remove|ban|kick/i, 'trash'], [/report/i, 'flag'], [/emoji|react/i, 'smile'],
   [/move up/i, 'up'], [/move down/i, 'down'], [/folder/i, 'folder'], [/unmute/i, 'bell'], [/mute/i, 'bellOff'], [/read/i, 'check'], [/open/i, 'chat'],
   [/leave/i, 'door'], [/settings|manage/i, 'gear'], [/invite/i, 'users'], [/profile/i, 'users'], [/call/i, 'phone']];
-function menu(title, box) {
+function menu(title, box, anchor) {
   const groups = [], danger = [];
   const take = (b) => { if (b.classList.contains('danger')) danger.push(b); else return b; };
   const rows = box.matches('.row') ? [box] : [...box.querySelectorAll(':scope > .row')];
@@ -140,13 +151,18 @@ function menu(title, box) {
     return b;
   })));
   const d = $('#dlg'); d.classList.add('asMenu');
-  const recent = Date.now() - lastPointer.t < 1500 && innerWidth > 700;
+  const place = anchor ? popFrom(anchor) : null, recent = !anchor && Date.now() - lastPointer.t < 1500 && innerWidth > 700, byPointer = Date.now() - lastPointer.t < 1500;
   d.classList.toggle('at', recent);
   if (recent) { d.style.setProperty('--mx', Math.min(lastPointer.x, innerWidth - 276) + 'px'); d.style.setProperty('--my', Math.max(8, Math.min(lastPointer.y, innerHeight - 420)) + 'px'); }
   const outside = (e) => { if (e.target === d) d.close(); };
-  d.addEventListener('click', outside);
+  if (!anchor) d.addEventListener('click', outside);
   d.addEventListener('close', () => { d.classList.remove('asMenu', 'at'); d.removeEventListener('click', outside); }, { once: true });
-  return ask(title, [], { content: out, onOpen: () => { if (innerWidth > 700) out.querySelector('button')?.focus(); else document.activeElement?.blur(); } });
+  out.tabIndex = -1; out.onkeydown = (e) => { // arrow keys, as in any menu
+    const all = [...out.querySelectorAll('button')], i = all.indexOf(document.activeElement), step = { ArrowDown: 1, ArrowUp: -1 }[e.key]; if (!step) return;
+    e.preventDefault(); all[(i < 0 ? (step > 0 ? 0 : all.length - 1) : i + step + all.length) % all.length]?.focus();
+  };
+  // Opened with a mouse or finger nothing is picked yet; opened with the keyboard the first entry is.
+  return ask(title, [], { content: out, focus: byPointer ? out : out.querySelector('button'), onOpen: place ?? undefined });
 }
 
 // ---------- safe Markdown (DOM only) ----------
@@ -1112,7 +1128,7 @@ function drawMembers() {
   const sorted = [...roster.list].sort((a, b) => (rank[a.role] ?? 3) - (rank[b.role] ?? 3) || a.username.localeCompare(b.username));
   const row = (m) => {
     const pres = S.presence.get(m.id)?.status ?? m.status;
-    const b = el('button', { className: 'member' + (on(m) ? ' online' : ''), 'data-uid': m.id, title: m.id === S.me.id ? 'You' : 'Message ' + m.username, onclick: () => showProfile(m.username) },
+    const b = el('button', { className: 'member' + (on(m) ? ' online' : ''), 'data-uid': m.id, title: m.id === S.me.id ? 'You' : 'Message ' + m.username, onclick: (e) => showProfile(m.username, e.currentTarget) },
       el('span', { className: 'pav' }, avatar(m.username), el('i', { className: 'pdot ' + (m.id === S.me.id ? S.me.presence : S.presence.get(m.id)?.mode ?? m.mode ?? '') })),
       el('span', { className: 'mtext' }, el('b', {}, m.nickname || m.username, ...(m.nickname ? [el('span', { className: 'nick', textContent: m.username })] : []), ...badgeEls(m.badges)), pres ? el('small', { textContent: pres }) : null),
       m.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : m.role !== 'member' ? el('span', { className: 'rtag ' + m.role, textContent: m.role }) : null);
@@ -1159,7 +1175,7 @@ async function quickSwitch(opts = {}) {
 }
 function showShortcuts() {
   if ($('#dlg').open) return;
-  const rows = [['Ctrl/Cmd + K', 'Quick switcher'], ['Ctrl/Cmd + Shift + F', 'Search messages'], ['Ctrl/Cmd + /', 'This list'], ['Alt + Up / Down', 'Previous / next channel'], ['Esc', 'Close dialog, cancel reply or edit']];
+  const rows = [['Ctrl/Cmd + K', 'Quick switcher'], ['Ctrl/Cmd + Shift + F', 'Search messages'], ['Ctrl/Cmd + /', 'This list'], ['Alt + Up / Down', 'Previous / next channel'], ['Esc', 'Close, cancel a reply, or jump to the newest message'], ['Any letter', 'Start writing a message'], ['Ctrl/Cmd + B or I', 'Bold or italic'], ['Up', 'Edit your last message'], ['Shift + click', 'Pick several emoji']];
   ask('Keyboard shortcuts', [], { content: el('dl', { className: 'keys' }, ...rows.flatMap(([k, d]) => [el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: d })])) });
 }
 function openDm(d) { if (!d) return messageRequests(); S.cur = null; S.mode = 'dm'; S.emoji = new Map(); drawNav(); return open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
@@ -1321,23 +1337,21 @@ function msgEl(m, cont) {
     imageUrl(a.id,a.key,a.mime).then(url => { media.src = url; download.href = url; }).catch(() => { download.hidden = false; download.textContent = 'Media unavailable'; });
     return el('div',{},media,download);
   })));
-  if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }, emojiNode(r.emoji), ' ' + r.users.length))));
+  if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, title: whoReacted(r), onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }, emojiNode(r.emoji), ' ' + r.users.length))));
   li.append(avatar(m.author), col, el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
   const label = col.querySelector('.who');
   const member = S.cur && roster.id === S.cur.id && roster.list.find(u => u.id === m.authorId);
   if (label && m.author) {
-    label.tabIndex = 0; label.setAttribute('role','button'); label.onclick = () => showProfile(m.author);
+    label.tabIndex = 0; label.setAttribute('role','button'); label.onclick = () => showProfile(m.author, label);
     label.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); label.click(); } };
   }
   if (label && (member?.nickname || member?.displayName || m.displayName)) { label.title = m.author; label.textContent = member?.nickname || member?.displayName || m.displayName; }
   if (body.querySelector('.mention.me')) li.classList.add('mentioned');
-  const actions = el('div', { className:'fastActions' },
-    btn('☺', () => openEmojiPicker(e => react(m,e,true), 'React with…')),
-    btn('↩', () => setReply(m)));
-  for (const [i,name] of ['React','Reply'].entries()) {
-    actions.children[i].title = name;
-    actions.children[i].setAttribute('aria-label',name);
-  }
+  const act = (name, ic, onclick) => { const b = btn('', onclick); b.append(typeof ic === 'string' ? icon(ic) : ic); b.title = name; b.setAttribute('aria-label', name); return b; };
+  const quick = [...new Set([...oftenUsed(3), '👍', '❤️', '😂'])].slice(0, 3); // the three this person reaches for most
+  const actions = el('div', { className:'fastActions' }, ...quick.map((e) => { const b = act('React with ' + e, emojiNode(e), () => { emojiUsed(e); react(m, e, !m.reactions.find((r) => r.emoji === e)?.users.includes(S.me.id)); }); b.classList.add('quick'); return b; }),
+    act('React', 'smile', (e) => openEmojiPicker(v => react(m,v,true), 'React with…', { anchor: e.currentTarget })), act('Reply', 'reply', () => setReply(m)), m.authorId === S.me.id && !m.bot && !m.poll && !m.via ? act('Edit', 'edit', () => editMessage(m)) : null);
+  const face = li.querySelector(':scope > .av'); if (face && m.author && !m.via) { face.classList.add('tap'); face.onclick = () => showProfile(m.author, face); }
   li.append(actions);
   li.oncontextmenu = e => { if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
   for (const image of li.querySelectorAll('.atts img')) {
@@ -1347,6 +1361,7 @@ function msgEl(m, cont) {
   }
   return li;
 }
+const whoReacted = (r) => { const names = r.users.map((id) => id === S.me.id ? 'You' : S.names.get(id) ?? 'Someone'); return (names.length > 6 ? names.slice(0, 6).join(', ') + ` and ${names.length - 6} more` : names.join(', ').replace(/, ([^,]*)$/, ' and $1')) + ' reacted with ' + r.emoji; };
 function pendingEl(p) {
   const li = el('li', { className: p.status });
   li.style.setProperty('--vc', voiceOf(S.me.username));
@@ -1534,9 +1549,8 @@ function emojiMatches(q, withStickers = false) {
   q = q.toLowerCase();
   return [...[...S.emoji.keys()].filter((n) => n.includes(q) && (withStickers || !S.stickerNames.has(n))).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.filter(([n, g]) => n.includes(q) || EMOJI_LONG.get(g)?.includes(q)).map(([n, g]) => ({ value: toned(g), label: ':' + n + ':', node: () => document.createTextNode(toned(g)) }))];
 }
-async function gifPicker() {
-  const channel = S.chan; if (!channel) return;
-  const search = el('input', { type: 'search', placeholder: 'Search GIFs', 'aria-label': 'Search GIFs', maxLength: 50, autocomplete: 'off' }), grid = el('div', { className: 'gifs' }), urls = []; let timer, turn = 0;
+function gifPane() {
+  const channel = S.chan, search = el('input', { type: 'search', placeholder: 'Search GIFs', 'aria-label': 'Search GIFs', maxLength: 50, autocomplete: 'off' }), grid = el('div', { className: 'gifs' }), urls = []; let timer, turn = 0;
   const blob = (id, size) => api('GET', `/gifs/${id}${size ? '?size=' + size : ''}`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('That GIF could not be loaded'))));
   const load = async () => {
     const mine = ++turn;
@@ -1547,17 +1561,49 @@ async function gifPicker() {
     } catch (e) { grid.replaceChildren(el('p', { textContent: e.message })); }
   };
   search.oninput = () => { clearTimeout(timer); timer = setTimeout(load, 350); };
-  await ask('GIFs', [], { content: el('div', {}, search, grid, el('p', { className: 'fine', textContent: 'Powered by GIPHY. Your search goes through this server; GIPHY does not see who you are.' })), onOpen: () => { search.focus(); load(); } });
-  urls.forEach((u) => URL.revokeObjectURL(u));
+  return { search, node: el('div', { className: 'gifpane' }, search, grid, el('p', { className: 'fine', textContent: 'Powered by GIPHY. Your search goes through this server; GIPHY does not see who you are.' })), start: load, end: () => { turn++; urls.forEach((u) => URL.revokeObjectURL(u)); } };
 }
-async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = false } = {}) {
-  const search = el('input', { type: 'search', placeholder: 'Search emoji', 'aria-label': 'Search emoji', maxlength: 32, autocomplete: 'off' });
-  const grid = el('div', { className: 'egrid' });
-  const draw = () => { const q = search.value.trim().replace(/\s+/g, '_'); const items = q ? emojiMatches(q, stickers) : [...[...S.emoji.keys()].filter((n) => stickers || !S.stickerNames.has(n)).map((n) => ({ value: ':' + n + ':', label: ':' + n + ':', node: () => emojiImg(n, S.emoji.get(n)) })), ...EMOJI_SET.map(([n, g]) => ({ value: toned(g), label: ':' + n + ':', node: () => document.createTextNode(toned(g)) }))];
-    grid.replaceChildren(...(items.length ? items.map((it) => el('button', { type: 'button', title: it.label, 'aria-label': it.label, onclick: () => { closeDlg(); onPick(it.value); } }, it.node())) : [el('p', { textContent: 'No emoji match that name.' })])); };
-  const tone = el('div', { className: 'tones', role: 'group', 'aria-label': 'Skin tone' }, ...SKIN.map((t, i) => el('button', { type: 'button', textContent: '✋' + t, 'aria-label': ['Default', 'Light', 'Medium light', 'Medium', 'Medium dark', 'Dark'][i] + ' skin tone', 'aria-pressed': String((prefs.tone ?? '') === t), onclick: (e) => { prefs.tone = t; savePrefs(); for (const b of tone.children) b.setAttribute('aria-pressed', String(b === e.currentTarget)); draw(); } })));
-  search.oninput = draw; draw();
-  await ask(title, [], { content: el('div', {}, stickers && S.config.gifs ? btn('GIFs', () => { closeDlg(); gifPicker(); }) : null, search, tone, grid), onOpen: () => search.focus() });
+let ALL_EMOJI = null; // [name, glyph, group], sorted into groups the first time the picker opens
+const allEmoji = () => { if (!ALL_EMOJI) { const have = new Set(EMOJI_SET.map((e) => e[1])); ALL_EMOJI = [...EMOJI_SET.map(([n, g]) => [n, g, groupOf(g)]), ...flags().filter(([, g]) => !have.has(g)).map(([n, g]) => [n, g, 'flags'])]; } return ALL_EMOJI; };
+const emojiUsed = (value) => { const u = { ...prefs.emojiUse }; u[value] = (u[value] ?? 0) + 1; const top = Object.entries(u).sort((a, b) => b[1] - a[1]).slice(0, 60); prefs.emojiUse = Object.fromEntries(top[0][1] > 200 ? top.map(([k, v]) => [k, Math.ceil(v / 2)]) : top); savePrefs(); };
+const emojiThere = (value) => { const n = emojiName(value); return !n || S.emoji.has(n); };
+const oftenUsed = (n) => Object.entries(prefs.emojiUse ?? {}).sort((a, b) => b[1] - a[1]).map(([v]) => v).filter(emojiThere).filter((v) => !S.stickerNames.has(emojiName(v) ?? '')).slice(0, n);
+/** Emoji, stickers and GIFs in one panel that opens from the button. Shift keeps it open for the next one; a right click or a long press makes a favourite. */
+async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = false, anchor = null, tab = 'emoji' } = {}) {
+  const canAdd = S.mode === 'community' && isAdminRole(S.cur?.role), foot = el('div', { className: 'efoot', 'aria-hidden': 'true' }), pane = el('div', { className: 'epane' }), byGlyph = new Map(allEmoji().map(([n, g]) => [g, n]));
+  const nameOf = (v) => emojiName(v) ?? byGlyph.get(v) ?? byGlyph.get(v.replace(/[\u{1F3FB}-\u{1F3FF}]/u, '')) ?? byGlyph.get(v.replace(/[\u{1F3FB}-\u{1F3FF}]/u, '') + '\uFE0F') ?? '';
+  const show = (v) => { const fav = prefs.emojiFav?.includes(v); foot.replaceChildren(...(v ? [el('span', { className: 'ebig' }, emojiNode(v)), el('span', {}, el('b', { textContent: ':' + nameOf(v) + ':' }), el('small', { textContent: (fav ? '★ Favourite. ' : '') + (emojiName(v) && S.cur ? 'From ' + S.cur.name : 'Right-click to ' + (fav ? 'remove from' : 'add to') + ' favourites') }))] : [el('small', { textContent: 'Hold Shift to pick several' })])); };
+  const pick = (v, e) => { emojiUsed(v); if (!e.shiftKey) closeDlg(); onPick(v); };
+  const favourite = (v) => { const has = prefs.emojiFav?.includes(v); prefs.emojiFav = has ? prefs.emojiFav.filter((x) => x !== v) : [...(prefs.emojiFav ?? []), v].slice(-40); savePrefs(); toast(has ? 'Removed from favourites' : 'Added to favourites'); draw(); show(v); };
+  const cell = (v, label = nameOf(v)) => { const b = el('button', { type: 'button', title: ':' + label + ':', 'aria-label': ':' + label + ':', onclick: (e) => pick(v, e) }, emojiNode(v)); b.oncontextmenu = (e) => { e.preventDefault(); favourite(v); }; b.onpointerenter = b.onfocus = () => show(v); return b; };
+  const part = (id, name, values) => values.length ? el('section', { id: 'eg-' + id, className: 'epart', 'aria-label': name }, el('h3', { textContent: name }), el('div', { className: 'egrid' }, ...values.map((v) => cell(v)))) : null;
+  let draw = () => {}, gifs = null;
+  const emojiPane = () => {
+    const search = el('input', { type: 'search', placeholder: 'Find an emoji', 'aria-label': 'Search emoji', maxLength: 32, autocomplete: 'off' }), list = el('div', { className: 'elist' }), rail = el('nav', { className: 'erail', 'aria-label': 'Emoji groups' });
+    const hand = () => '👏' + (SKIN.includes(prefs.tone ?? '') ? prefs.tone ?? '' : ''), tones = el('div', { className: 'tones', role: 'group', 'aria-label': 'Skin tone', hidden: true }), toneBtn = el('button', { type: 'button', className: 'tonebtn', 'aria-label': 'Skin tone', 'aria-expanded': 'false', title: 'Skin tone', textContent: hand(), onclick: () => { tones.hidden = !tones.hidden; toneBtn.setAttribute('aria-expanded', String(!tones.hidden)); } });
+    tones.append(...SKIN.map((t, i) => el('button', { type: 'button', textContent: '👏' + t, 'aria-label': ['Default', 'Light', 'Medium light', 'Medium', 'Medium dark', 'Dark'][i] + ' skin tone', 'aria-pressed': String((prefs.tone ?? '') === t), onclick: () => { prefs.tone = t; savePrefs(); for (const [k, b] of [...tones.children].entries()) b.setAttribute('aria-pressed', String(k === i)); tones.hidden = true; toneBtn.setAttribute('aria-expanded', 'false'); toneBtn.textContent = hand(); draw(); } })));
+    draw = () => {
+      const q = search.value.trim().toLowerCase().replace(/\s+/g, '_'), own = [...S.emoji.keys()].filter((n) => !S.stickerNames.has(n)), at = list.scrollTop; rail.hidden = !!q;
+      if (q) { const hits = [...own.filter((n) => n.includes(q)).map((n) => ':' + n + ':'), ...allEmoji().filter(([n, g]) => n.includes(q) || EMOJI_LONG.get(g)?.includes(q)).map(([n, g], i) => [n === q || n === 'flag_' + q ? 0 : n.startsWith(q) || n.startsWith('flag_' + q) ? 1 : 2, i, g]).sort((x, y) => x[0] - y[0] || x[1] - y[1]).map(([, , g]) => toned(g))]; list.replaceChildren(hits.length ? el('div', { className: 'egrid' }, ...[...new Set(hits)].map((v) => cell(v))) : el('p', { className: 'enone', textContent: 'No emoji match that name.' })); return; }
+      const parts = [['fav', 'Favourites', 'bookmark', (prefs.emojiFav ?? []).filter(emojiThere)], ['often', 'Frequently used', 'history', oftenUsed(27)], ['own', S.cur?.name ?? 'This community', null, own.map((n) => ':' + n + ':')], ...GROUPS.map(([id, name, sign]) => [id, name, sign, allEmoji().filter((e) => e[2] === id).map((e) => toned(e[1]))])].filter((x) => x[3].length);
+      list.replaceChildren(...parts.map(([id, name, , values]) => part(id, name, values))); list.scrollTop = at;
+      rail.replaceChildren(...parts.map(([id, name, sign]) => el('button', { type: 'button', title: name, 'aria-label': name, onclick: () => { const t = list.querySelector('#eg-' + id); list.scrollTop = t.offsetTop - list.offsetTop; } }, sign === null ? el('span', { className: 'eini', textContent: initials(name) }) : ICONS[sign] ? icon(sign) : sign)));
+      mark();
+    };
+    const mark = () => { const top = list.scrollTop + list.offsetTop + 30; let now = 0; [...list.children].forEach((c, i) => { if (c.offsetTop <= top) now = i; }); [...rail.children].forEach((b, i) => b.setAttribute('aria-current', String(i === now))); };
+    list.onscroll = mark; search.oninput = () => { list.scrollTop = 0; draw(); };
+    search.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); list.querySelector('.egrid button')?.click(); } else if (e.key === 'ArrowDown') { e.preventDefault(); list.querySelector('.egrid button')?.focus(); } };
+    list.onkeydown = (e) => { const g = document.activeElement?.closest('.egrid'); if (!g) return; const all = [...list.querySelectorAll('.egrid button')], i = all.indexOf(document.activeElement), wide = Math.max(1, Math.round(g.clientWidth / document.activeElement.offsetWidth)), step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: wide, ArrowUp: -wide }[e.key]; if (!step) return; e.preventDefault(); if (i + step < 0) return search.focus(); all[Math.min(all.length - 1, i + step)]?.focus(); };
+    pane.replaceChildren(el('div', { className: 'esearch' }, search, toneBtn, canAdd && stickers ? el('button', { type: 'button', className: 'ghost', textContent: 'Add emoji', onclick: () => { closeDlg(); $('#manage').click(); } }) : null), tones, el('div', { className: 'ebody' }, rail, list), foot); draw(); show(''); return search;
+  };
+  const stickerPane = () => { draw = () => {}; const all = [...S.emoji.keys()].filter((n) => S.stickerNames.has(n)); pane.replaceChildren(all.length ? el('div', { className: 'stickergrid' }, ...all.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => { closeDlg(); onPick(':' + n + ':'); } }, emojiImg(n, S.emoji.get(n))))) : el('div', { className: 'enone' }, el('p', { textContent: S.mode === 'community' ? 'No stickers in this community yet.' : 'Stickers belong to communities. Open one to use its stickers.' }), canAdd ? btn('Add a sticker', () => { closeDlg(); $('#manage').click(); }) : null)); return null; };
+  const gifsPane = () => { draw = () => {}; gifs = gifPane(); pane.replaceChildren(gifs.node); gifs.start(); return gifs.search; };
+  const panes = { gifs: gifsPane, stickers: stickerPane, emoji: emojiPane }, tabs = el('div', { className: 'etabs', role: 'tablist' });
+  const go = (id) => { gifs?.end(); gifs = null; for (const b of tabs.children) if (b.dataset.tab) b.setAttribute('aria-selected', String(b.dataset.tab === id)); const f = panes[id](); if (innerWidth > 700) f?.focus({ preventScroll: true }); return f; };
+  if (stickers) tabs.append(...[['gifs', 'GIFs'], ['stickers', 'Stickers'], ['emoji', 'Emoji']].filter(([id]) => id !== 'gifs' || S.config.gifs).map(([id, name]) => el('button', { type: 'button', role: 'tab', 'data-tab': id, textContent: name, onclick: () => go(id) })));
+  tabs.append(el('button', { type: 'button', className: 'exit', 'aria-label': 'Close', onclick: closeDlg }, icon('close')));
+  const d = $('#dlg'), place = popFrom(anchor); d.classList.add('picker'); d.addEventListener('close', () => { d.classList.remove('picker'); gifs?.end(); }, { once: true });
+  await ask(title, [], { content: el('div', { className: 'epick' }, tabs, pane), focus: pane, onOpen: () => { place(); go(tab); } });
 }
 // :name autocomplete in the composer
 (() => {
@@ -1596,8 +1642,27 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     else if (e.key === 'Escape') { e.stopPropagation(); hide(); }
   }, true);
   input.addEventListener('blur', () => setTimeout(hide, 100));
-  $('#emobtn').onclick = () => openEmojiPicker((v) => { if (S.stickerNames.has(emojiName(v) ?? '')) { input.value = v; $('#composer').requestSubmit(); return; } input.setRangeText(v + ' ', input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end'); input.focus(); }, 'Pick an emoji or sticker', { stickers: true });
 })();
+/** The panel for the message box: emoji go in where the cursor is, a sticker is sent straight away. */
+function composePick(tab = 'emoji') {
+  const input = $('#text'); if (input.disabled) return;
+  openEmojiPicker((v) => { if (S.stickerNames.has(emojiName(v) ?? '')) { const kept = input.value; input.value = v; $('#composer').requestSubmit(); if (kept) { input.value = kept; sizeField(); } return; } input.setRangeText(v + (emojiName(v) ? ' ' : ''), input.selectionStart ?? input.value.length, input.selectionEnd ?? input.value.length, 'end'); input.dispatchEvent(new Event('input')); if (!$('#dlg').open) input.focus(); }, 'Emoji, stickers and GIFs', { stickers: true, anchor: $('#emobtn'), tab });
+}
+$('#emobtn').onclick = () => composePick();
+// A press on @somebody opens their profile.
+timeline.addEventListener('click', (e) => { const t = e.target.closest?.('.mention'), name = t && !t.classList.contains('role') && t.tagName === 'SPAN' ? /^@([A-Za-z0-9_]{3,32})$/.exec(t.textContent)?.[1] : null; if (name && !['everyone', 'here'].includes(name) && !getSelection().toString()) showProfile(name, t); });
+$('#text').addEventListener('keydown', (e) => { // bold and italic, as everywhere else
+  const mark = (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey ? { b: '**', i: '*' }[e.key.toLowerCase()] : null; if (!mark) return; e.preventDefault();
+  const f = e.target, [a, b] = [f.selectionStart, f.selectionEnd], inside = f.value.slice(a, b); f.setRangeText(mark + inside + mark, a, b, 'end'); if (!inside) f.selectionStart = f.selectionEnd = a + mark.length; f.dispatchEvent(new Event('input'));
+});
+$('#text').addEventListener('input', () => { const left = 4000 - $('#text').value.length, c = $('#count'); c.hidden = left > 300; c.textContent = left; c.classList.toggle('low', left < 50); });
+/** Once somebody is really using this, offer to tell them about new messages. Asked quietly, and not again for a month after a no. */
+async function offerPush() {
+  const bar = $('#notifybar'); if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'default' || Date.now() < Number(localStorage.getItem('cc_notify_later') || 0)) return void (bar.hidden = true);
+  if (sentHere < 1 && !S.dms.length || !$('#keepbar').hidden || !$('#unlockbar').hidden) return; bar.hidden = false;
+}
+$('#notifynow').onclick = async () => { $('#notifybar').hidden = true; await pushEnable(); if (Notification.permission === 'default') localStorage.setItem('cc_notify_later', Date.now() + 7 * 86400_000); };
+$('#notifylater').onclick = () => { localStorage.setItem('cc_notify_later', Date.now() + 30 * 86400_000); $('#notifybar').hidden = true; };
 
 // ---------- slash commands, polls, stickers, link previews ----------
 async function loadCommands() { S.commands = []; if (S.mode === 'community' && S.cur) { try { S.commands = (await api('GET', `/communities/${S.cur.id}/commands`)).commands; } catch { /* none */ } } }
@@ -1699,6 +1764,10 @@ function openThread(id) {
   const ch = S.cur?.channels.find((c) => c.id === id); if (!ch) return toast('That thread is not available');
   const parent = S.cur.channels.find((c) => c.id === ch.parentChannelId);
   return open(ch, `↳ ${ch.name}` + (parent ? ` · #${parent.name}` : ''));
+}
+async function newThread() { // a thread hangs on a message, so its first words are posted in the channel
+  const channel = S.chan, v = await ask('Start a thread', [{ name: 'body', label: 'What is it about?', max: 2000 }], { ok: 'Start' }); if (!v?.body.trim()) return;
+  try { await startThread(await api('POST', `/channels/${channel.id}/messages`, { content: v.body.trim(), nonce: crypto.randomUUID() })); } catch (e) { toast(e.message); }
 }
 async function startThread(m) {
   try {
@@ -1978,7 +2047,7 @@ async function messageActions(m) {
   const mine = m.authorId === S.me.id, canMod = hasPerm('delete_messages'), canPin = S.mode === 'dm' || hasPerm('pin');
   const box = el('div', {},
     el('div', { className: 'emojis' }, ...EMOJI.map((e) => el('button', { type: 'button', 'aria-label': 'React ' + e, textContent: e, onclick: () => { closeDlg(); react(m, e, !m.reactions.find((r) => r.emoji === e)?.users.includes(S.me.id)); } }))),
-    el('div', { className: 'row' }, btn('More emoji…', () => { closeDlg(); openEmojiPicker((e) => react(m, e, true), 'React with…'); })),
+    el('div', { className: 'row' }, btn('More emoji…', () => { closeDlg(); openEmojiPicker((e) => react(m, e, true), 'React with…', { anchor: [...timeline.children].find((n) => n.dataset.id === m.id)?.querySelector('.more') }); })),
     el('div', { className: 'row' },
       btn('Reply', () => { closeDlg(); setReply(m); }),
       !m.deleted && S.mode === 'community' && S.chan?.kind !== 'thread' ? btn(m.thread ? 'Open thread' : 'Start thread', () => { closeDlg(); m.thread ? openThread(m.thread.id) : startThread(m); }) : null,
@@ -2050,7 +2119,9 @@ function drawStaged() {
 }
 $('#attach').onclick = () => {
   if ($('#text').disabled) return;
-  menu('Add', el('div', { className: 'row' }, btn('Photo or file', () => { closeDlg(); $('#file').click(); }), btn('Draw something', () => { closeDlg(); draw(); }), btn('Start a poll', () => { closeDlg(); newPoll(); })));
+  const b = $('#attach'), go = (label, fn) => btn(label, () => { closeDlg(); fn(); }), plain = S.mode === 'community' && !S.chan?.e2ee;
+  menu('Add', el('div', {}, el('div', { className: 'row' }, go('Photo or file', () => $('#file').click()), S.config.gifs ? go('GIF', () => composePick('gifs')) : null, go('Draw something', draw), go('Voice message', () => $('#recordNote').click())),
+    el('div', { className: 'row' }, go('Start a poll', newPoll), plain && !S.chan?.parentChannelId && S.chan?.kind === 'text' ? go('Start a thread', newThread) : null, plain && !$('#schedbtn').hidden ? go('Schedule a message', () => $('#schedbtn').click()) : null)), b);
 };
 async function newPoll() {
   const v = await ask('New poll', [{ name: 'question', label: 'Question', max: 200 }, ...[1, 2, 3, 4].map((n) => ({ name: 'o' + n, label: 'Choice ' + n, max: 80, required: n < 3 }))], { ok: 'Post poll' }); if (!v) return;
@@ -2176,8 +2247,10 @@ async function stageFiles(files) {
 }
 $('#file').onchange = ev => { const files = [...ev.target.files]; ev.target.value = ''; stageFiles(files); };
 field.addEventListener('paste', e => { if (e.clipboardData.files.length) { e.preventDefault(); stageFiles([...e.clipboardData.files]); } });
-$('#chat').ondragover = e => { if (e.dataTransfer.types.includes('Files')) e.preventDefault(); };
-$('#chat').ondrop = e => { if (e.dataTransfer.files.length) { e.preventDefault(); if (!$('#composer').hidden) stageFiles([...e.dataTransfer.files]); } };
+// Files dragged over the chat: say where they will go.
+$('#chat').ondragover = e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!$('#composer').hidden) { $('#chat').dataset.drop = 'Drop to add to ' + $('#chtitle').textContent.trim(); $('#chat').classList.add('dropping'); } } };
+$('#chat').addEventListener('dragleave', (e) => { if (!$('#chat').contains(e.relatedTarget)) $('#chat').classList.remove('dropping'); });
+$('#chat').ondrop = e => { $('#chat').classList.remove('dropping'); if (e.dataTransfer.files.length) { e.preventDefault(); if (!$('#composer').hidden) stageFiles([...e.dataTransfer.files]); } };
 async function uploadTo(f, channel) { // encrypted here, before it leaves the browser, when the conversation is
   const limit = S.config.limits?.upload ?? 5e6;
   f = await prepareFile(f, f.type.startsWith('image/') ? Math.min(limit, 10e6) : limit); // pictures stay quick to load on a phone
@@ -2378,7 +2451,7 @@ async function installApp() {
   await ask('Put Converune on your phone', [], { cancel: 'Close', content: el('ol', { className: 'steps' }, ...(APPLE_TOUCH ? ['Open this page in Safari', 'Tap the Share button', 'Choose Add to Home Screen, then Add', 'Open it from there: it fills the screen and can send notifications'] : ['Open your browser menu', 'Choose Install app or Add to Home screen']).map((t) => el('li', { textContent: t }))) });
 }
 let sentHere = 0;
-function maybeInstall() { if (++sentHere === 3 && onPhone.matches && !installed() && !localStorage.getItem('cc_install_shown')) { localStorage.setItem('cc_install_shown', '1'); setTimeout(() => { if (!$('#dlg').open) installApp(); }, 1200); } }
+function maybeInstall() { setTimeout(offerPush, 1500); if (++sentHere === 3 && onPhone.matches && !installed() && !localStorage.getItem('cc_install_shown')) { localStorage.setItem('cc_install_shown', '1'); setTimeout(() => { if (!$('#dlg').open) installApp(); }, 1200); } }
 $('#phoneJump').onclick = () => quickSwitch();
 $('#phoneInbox').onclick = () => $('#inbox').click();
 const closeDrawer = () => { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); };
@@ -2515,9 +2588,9 @@ async function openFriends() {
 const dayOf = (t) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' });
 // ---------- badges and getting verified ----------
 /** The row of pins on a profile. Pressing one says what it is; on a computer the name also shows on hover. */
-function badgeRow(list) {
+function badgeRow(list, og) {
   const ids = known(list); if (!ids.length) return null; const says = el('p', { className: 'bsays', role: 'status' });
-  const row = el('div', { className: 'pins' }, ...ids.map((id) => { const b = el('button', { type: 'button', title: BADGES[id][0], 'aria-label': BADGES[id][0], 'aria-pressed': 'false', onclick: () => { const on = b.getAttribute('aria-pressed') !== 'true'; for (const x of row.children) x.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-pressed', String(on)); says.replaceChildren(...(on ? [el('b', { textContent: BADGES[id][0] }), ' ' + BADGES[id][1]] : [])); } }, pin(id)); return b; }));
+  const row = el('div', { className: 'pins' }, ...ids.map((id) => { const b = el('button', { type: 'button', title: BADGES[id][0], 'aria-label': BADGES[id][0], 'aria-pressed': 'false', onclick: () => { const on = b.getAttribute('aria-pressed') !== 'true'; for (const x of row.children) x.setAttribute('aria-pressed', 'false'); b.setAttribute('aria-pressed', String(on)); says.replaceChildren(...(on ? [el('b', { textContent: BADGES[id][0] }), ' ' + (id === 'og' && og ? `Number ${og} of the first 1,000 people on Converune.` : BADGES[id][1])] : [])); } }, pin(id)); return b; }));
   return el('div', {}, row, says);
 }
 async function allBadges() {
@@ -2541,37 +2614,63 @@ function newBadges() {
   const now = known(S.me.badges), before = recalled('badges', 'seen'); remember('badges', 'seen', now.join(',') || '-'); if (before === null) return;
   const fresh = now.filter((id) => !before.split(',').includes(id)); if (fresh.length) toast(`New badge${fresh.length > 1 ? 's' : ''}: ${fresh.map((id) => BADGES[id][0]).join(', ')}`);
 }
-async function showProfile(username) {
+async function showProfile(username, anchor = null) {
   const here = S.mode === 'community' && S.cur ? '?community=' + S.cur.id : '';
   let u; try { u = await api('GET', `/users/${encodeURIComponent(username)}${here}`); } catch (e) { return toast(e.message); }
   if (u.avatar) avatars.set(u.username, { id: u.id, ver: u.avatar });
-  const banner = el('div', { className: 'pbanner' }); banner.style.setProperty('--vc', voiceOf(u.username));
-  if (u.banner) api('GET', `/users/${u.id}/image?kind=banner`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('x')))).then((b) => banner.append(el('img', { src: URL.createObjectURL(b), alt: '' })), () => {});
-  const mine = u.id === S.me.id, acts = [];
-  if (!mine && !u.bot) {
-    acts.push(btn('Message', () => startDmWith(u.username)));
-    acts.push(btn('Add friend', async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); } catch (e) { toast(e.message); } }));
-  }
-  if (S.mode === 'community' && S.cur && isAdminRole(S.cur.role) && !u.bot) {
-    acts.push(btn('Roles', async () => {
-      closeDlg();
-      const [{ roles }] = await Promise.all([api('GET', `/communities/${S.cur.id}/roles`)]); const mem = roster.list.find((x) => x.id === u.id);
-      if (!roles.length) return toast('Create a role first in Manage community');
-      const v = await ask('Roles: ' + u.username, [], { ok: 'Save', needsOk: true, content: el('fieldset', {}, ...roles.map((ro) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'r_' + ro.id, checked: !!mem?.roleIds?.includes(ro.id) }), ' ' + ro.name))) });
-      if (v) try { await api('PUT', `/communities/${S.cur.id}/members/${u.id}/roles`, { roles: roles.filter((ro) => v['r_' + ro.id] === 'on').map((ro) => ro.id) }); refreshMembersSoon(true); toast('Roles updated'); } catch (e) { toast(e.message); }
-    }));
-  }
-  if (!mine && !u.bot) acts.push(btn('Block', () => { closeDlg(); blockUser(u); }), btn('Report', () => { closeDlg(); reportUser(u); }, 'danger'));
+  const mine = u.id === S.me.id, name = u.displayName || u.username, again = () => showProfile(username, anchor), then = (fn) => async () => { closeDlg(); await fn(); };
+  const banner = el('div', { className: 'pbanner' }); if (u.banner) api('GET', `/users/${u.id}/image?kind=banner`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('x')))).then((b) => banner.prepend(el('img', { src: URL.createObjectURL(b), alt: '' })), () => {});
+  const round = (ic, label, onclick) => { const b = el('button', { type: 'button', title: label, 'aria-label': label, onclick }); b.append(icon(ic)); return b; };
+  const setRoles = async () => {
+    const { roles } = await api('GET', `/communities/${S.cur.id}/roles`), mem = roster.list.find((x) => x.id === u.id); if (!roles.length) return toast('Create a role first in Manage community');
+    const v = await ask('Roles: ' + u.username, [], { ok: 'Save', needsOk: true, content: el('fieldset', {}, ...roles.map((ro) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'r_' + ro.id, checked: !!mem?.roleIds?.includes(ro.id) }), ' ' + ro.name))) });
+    if (v) try { await api('PUT', `/communities/${S.cur.id}/members/${u.id}/roles`, { roles: roles.filter((ro) => v['r_' + ro.id] === 'on').map((ro) => ro.id) }); refreshMembersSoon(true); toast('Roles updated'); } catch (e) { toast(e.message); }
+  };
+  const canRole = here && isAdminRole(S.cur.role) && !u.bot, tools = el('div', { className: 'ptools' });
+  if (!u.bot || mine) tools.append(round('more', 'More', (e) => { const from = anchor ?? e.currentTarget; closeDlg(); menu(name, el('div', {}, el('div', { className: 'row' }, btn('Copy username', () => { closeDlg(); copyText(u.username); }), canRole ? btn('Manage roles', then(setRoles)) : null, u.friend === 'yes' ? btn('Remove friend', then(async () => { try { await api('DELETE', '/friends/' + u.id); toast('Removed'); } catch (x) { toast(x.message); } })) : null), mine ? null : el('div', { className: 'row' }, btn('Block', then(() => blockUser(u)), 'danger'), btn('Report', then(() => reportUser(u)), 'danger'))), from); }));
+  tools.append(round('close', 'Close', closeDlg));
+  const befriend = async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); again(); } catch (e) { toast(e.message); } };
+  const acts = mine ? [btn('Edit profile', then(editProfile), 'btn'), u.og ? btn('Share my OG card', then(() => ogCard(u)), 'ghost') : null] : u.bot ? [] : [btn('Message', () => startDmWith(u.username), 'btn'), u.friend === 'yes' ? null : u.friend === 'asked' ? el('button', { type: 'button', className: 'ghost', disabled: true, textContent: 'Request sent' }) : btn(u.friend === 'asks' ? 'Accept friend' : 'Add friend', befriend)];
   let noteBox = null;
   if (!mine) {
-    const note = el('textarea', { rows: 2, maxLength: 500, placeholder: 'Only you can see this', 'aria-label': 'Private note about ' + u.username, disabled: true }); let saved = '';
-    api('GET', `/users/${u.id}/note`).then((r) => { note.value = saved = r.note; note.disabled = false; }, () => {});
+    const note = el('textarea', { rows: 1, maxLength: 500, placeholder: 'Add a note only you can see', 'aria-label': 'Private note about ' + u.username, disabled: true }); let saved = ''; const grow = () => { note.rows = Math.min(5, note.value.split('\n').length + Math.floor(note.value.length / 42)); };
+    api('GET', `/users/${u.id}/note`).then((r) => { note.value = saved = r.note; note.disabled = false; grow(); }, () => {}); note.oninput = grow;
     note.onchange = async () => { if (note.value.trim() === saved) return; try { saved = (await api('PUT', `/users/${u.id}/note`, { note: note.value.trim() })).note; toast('Note saved'); } catch (e) { toast(e.message); } };
-    noteBox = el('label', { className: 'pnote' }, 'Private note', note);
+    noteBox = el('label', { className: 'pnote' }, el('h4', { textContent: 'Note' }), note);
   }
-  const date = (label, t) => el('div', {}, el('dt', { textContent: label }), el('dd', { textContent: dayOf(t), title: new Date(t).toLocaleString() }));
-  const since = el('dl', { className: 'psince' }, date('Joined Converune', u.createdAt), u.joined ? date('Joined ' + u.joined.name, u.joined.at) : null);
-  await ask(u.username, [], { content: el('div', { className: 'pcard' }, banner, el('div', { className: 'phead' }, avatar(u.username), el('b', {}, u.displayName || u.username, ...badgeEls(u.badges)), u.displayName && el('small',{textContent:'@'+u.username}), u.pronouns && el('small',{textContent:u.pronouns}), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), badgeRow(u.badges), u.bio || mine ? el('p', { className: 'pbio', textContent: u.bio ?? 'You have not written a bio yet.' }) : null, since, noteBox, el('div', { className: 'row' }, ...acts)) });
+  const part = (title, ...kids) => el('section', {}, el('h4', { textContent: title }), ...kids), date = (label, t, mark) => el('div', {}, mark, el('span', {}, el('dt', { textContent: label }), el('dd', { textContent: dayOf(t), title: new Date(t).toLocaleString() })));
+  const head = avatar(u.username); head.append(el('i', { className: 'pdot ' + (u.online ? u.mode === 'online' ? 'on' : u.mode : ''), role: 'img', 'aria-label': u.online ? ({ idle: 'Idle', dnd: 'Do not disturb' })[u.mode] ?? 'Online' : 'Offline' }));
+  const card = el('div', { className: 'pcard' }, banner, tools, el('div', { className: 'phead' }, head, u.status ? el('p', { className: 'pstatus', textContent: u.status }) : null),
+    el('div', { className: 'pname' }, el('b', {}, name, ...badgeEls(u.badges), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', {}, '@' + u.username, u.pronouns ? el('span', { textContent: u.pronouns }) : null)), badgeRow(u.badges, u.og), acts.length ? el('div', { className: 'pacts' }, ...acts) : null,
+    el('div', { className: 'pbody' }, u.bio ? part('About me', el('p', { className: 'pbio', textContent: u.bio })) : mine ? part('About me', el('p', { className: 'pbio fine', textContent: 'Nothing here yet. Tell people what you are into.' })) : null,
+      part('Member since', el('dl', { className: 'psince' }, date('Converune', u.createdAt, el('img', { src: BASE + '/assets/brand/icon-48.png', alt: '', width: 22, height: 22 })), u.joined ? date(u.joined.name === 'Converune' ? 'This community' : u.joined.name, u.joined.at, el('span', { className: 'cini', textContent: initials(u.joined.name) })) : null)),
+      u.roles.length || canRole ? part('Roles', el('div', { className: 'proles' }, ...u.roles.map((r) => { const s = el('span', {}, el('i'), r.name); if (r.color) s.style.setProperty('--role', r.color); return s; }), canRole ? el('button', { type: 'button', textContent: '+', title: 'Manage roles', 'aria-label': 'Manage roles', onclick: then(setRoles) }) : null)) : null,
+      u.both.filter((n) => n !== u.joined?.name).length ? part('You are both in', el('p', { className: 'pbio', textContent: u.both.filter((n) => n !== u.joined?.name).join(', ') })) : null, noteBox));
+  card.style.setProperty('--vc', voiceOf(u.username)); const place = anchor ? popFrom(anchor, true) : null;
+  await ask(name, [], { content: card, focus: card.querySelector('.pacts button') && Date.now() - lastPointer.t > 1500 ? card.querySelector('.pacts button') : (card.tabIndex = -1, card), onOpen: place ?? undefined });
+}
+/** Everything people see about you, in one place. */
+async function editProfile() {
+  const pics = el('div', { className: 'row' }, btn('Change picture', () => pickImage('avatar')), btn('Change banner', () => pickImage('banner')), btn('Remove both', async () => { try { await api('DELETE', '/me/image?kind=avatar'); await api('DELETE', '/me/image?kind=banner'); toast('Removed'); } catch (e) { toast(e.message); } }));
+  const v = await ask('Edit profile', [{ name: 'displayName', label: 'Display name', value: S.me.displayName ?? '', required: false, max: 40 }, { name: 'pronouns', label: 'Pronouns', value: S.me.pronouns ?? '', required: false, max: 40 }, { name: 'body', label: 'About me', value: S.me.bio ?? '', max: 300, required: false }], { ok: 'Save', content: pics }); if (!v) return;
+  try { Object.assign(S.me, await api('PUT', '/me/profile', { displayName: v.displayName, pronouns: v.pronouns, bio: v.body })); toast('Profile saved'); showProfile(S.me.username); } catch (e) { toast(e.message); }
+}
+/** A picture to post somewhere: your number among the first 1,000 and your rune. It never shows your name. */
+async function ogCard(u) {
+  const W = 1080, H = 1350, cv = el('canvas', { width: W, height: H, className: 'ogcard', role: 'img', 'aria-label': `Card that says: I am number ${u.og} of the first 1,000 people on Converune` }), x = cv.getContext('2d'), css = getComputedStyle(document.documentElement), color = getComputedStyle($('#meav .av') ?? document.body).backgroundColor;
+  const picture = (node, size) => new Promise((ok, no) => { const n = node.cloneNode(true); n.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); n.setAttribute('width', size); n.setAttribute('height', size); const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(n)); });
+  await document.fonts?.ready; const font = (px, w = 800) => `${w} ${px}px ${css.getPropertyValue('--display') || 'sans-serif'}`;
+  const sky = x.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#061B2B'); sky.addColorStop(.55, '#0A3B33'); sky.addColorStop(1, '#04110F'); x.fillStyle = sky; x.fillRect(0, 0, W, H);
+  x.globalCompositeOperation = 'screen'; let seed = u.og * 97; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648; // every number gets its own sky
+  for (let k = 0; k < 5; k++) { const y0 = 220 + rnd() * 420, hue = ['#3DF5A5', '#38C9E8', '#8B7BFF', '#5CF2B8', '#FFB46B'][Math.floor(rnd() * 5)], a = 60 + rnd() * 110, f = .003 + rnd() * .004, ph = rnd() * 7; for (let i = 0; i <= W; i += 6) { const y = y0 + Math.sin(i * f + ph) * a, g = x.createLinearGradient(0, y - 260, 0, y + 60); g.addColorStop(0, 'transparent'); g.addColorStop(.75, hue + '2E'); g.addColorStop(1, 'transparent'); x.fillStyle = g; x.fillRect(i, y - 260, 6, 320); } }
+  x.globalCompositeOperation = 'source-over'; x.fillStyle = '#fff'; for (let i = 0; i < 90; i++) { x.globalAlpha = .2 + rnd() * .6; x.fillRect(rnd() * W, rnd() * 620, 3, 3); } x.globalAlpha = 1;
+  x.fillStyle = '#03110E'; x.beginPath(); x.moveTo(0, H); for (let i = 0; i <= W; i += 36) { const t = 1120 - Math.abs(Math.sin(i * .02 + u.og)) * 70; x.lineTo(i, t + 60); x.lineTo(i + 18, t - rnd() * 60); x.lineTo(i + 36, t + 60); } x.lineTo(W, H); x.fill();
+  try { x.drawImage(await picture(pin('og'), 330), W / 2 - 165, 150, 330, 330); } catch { /* the words are enough */ }
+  x.textAlign = 'center'; x.fillStyle = '#EAFBF4'; x.font = font(64, 700); x.fillText("I'm OG", W / 2, 590); x.font = font(300, 900); x.fillStyle = '#FFE28A'; x.fillText('#' + u.og, W / 2, 860); x.fillStyle = '#EAFBF4'; x.font = font(54, 700); x.fillText('of the first 1,000 on Converune', W / 2, 960);
+  x.font = '600 40px system-ui,sans-serif'; x.fillStyle = '#9FD8C4'; x.fillText(location.host + BASE, W / 2, 1270);
+  const file = await new Promise((ok) => cv.toBlob((b) => ok(new File([b], `converune-og-${u.og}.png`, { type: 'image/png' })), 'image/png')), words = `I'm OG #${u.og} of the first 1,000 people on Converune. Get your number before they run out: ${location.origin}${BASE}/`;
+  const canShare = navigator.canShare?.({ files: [file] }), href = URL.createObjectURL(file);
+  await ask('Your OG card', [], { content: el('div', { className: 'ogbox' }, cv, el('p', { className: 'fine', textContent: 'Your name is not on it, so it is safe to post.' }), el('div', { className: 'row' }, canShare ? btn('Share', () => navigator.share({ files: [file], text: words }).catch(() => {}), 'btn') : null, el('a', { className: canShare ? 'ghost linkbtn' : 'btn linkbtn', href, download: file.name, textContent: 'Save picture' }), btn('Copy words', () => copyText(words)))) }); URL.revokeObjectURL(href);
 }
 function pickImage(kind) {
   const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
@@ -2892,9 +2991,8 @@ $('#settings').onclick = async () => {
       section('Account · ' + user.username),
       el('div', { className: 'row' }, lab('Presence', (() => { const sl = el('select', { onchange: async (e) => { try { await api('PUT', '/me/presence', { mode: e.target.value }); S.me.presence = e.target.value; drawMembers(); toast('Presence updated'); } catch (x) { toast(x.message); } } }, ...[['online', 'Online'], ['idle', 'Idle'], ['dnd', 'Do not disturb'], ['invisible', 'Invisible']].map(([v, t]) => el('option', { value: v, textContent: t, selected: (user.presence ?? 'online') === v }))); return sl; })()),
         btn('Badges', () => { closeDlg(); allBadges(); }), S.me.badges.includes('verified') ? null : btn('Get verified', () => { closeDlg(); getVerified(); }),
-        btn('Edit bio', async () => { closeDlg(); const v = await ask('About you', [{name:'displayName',label:'Display name',value:user.displayName ?? '',required:false,max:40},{name:'pronouns',label:'Pronouns',value:user.pronouns ?? '',required:false,max:40},{ name: 'bio', label: 'Short bio (blank to clear)', value: user.bio ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { try { Object.assign(S.me, await api('PUT', '/me/profile', v)); toast('Bio saved'); } catch (x) { toast(x.message); } } }),
+        btn('Edit profile', () => { closeDlg(); editProfile(); }), btn('View my profile', () => { closeDlg(); showProfile(S.me.username); }),
         S.cur && S.mode === 'community' ? btn('Nickname here', async () => { closeDlg(); const cur = roster.list.find((m) => m.id === S.me.id)?.nickname ?? ''; const v = await ask('Nickname in ' + S.cur.name, [{ name: 'nickname', label: 'Nickname (blank to clear)', value: cur, max: 32, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', `/communities/${S.cur.id}/nickname`, { nickname: v.nickname || null }); toast('Nickname saved'); } catch (x) { toast(x.message); } } }) : null),
-      el('div', { className: 'row' }, btn('Upload avatar', () => pickImage('avatar')), btn('Upload banner', () => pickImage('banner')), btn('Remove images', async () => { try { await api('DELETE', '/me/image?kind=avatar'); await api('DELETE', '/me/image?kind=banner'); avatars.delete(S.me.username); drawMe(); toast('Images removed'); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Set status', async () => { closeDlg(); const v = await ask('Status', [{ name: 'status', label: 'What are you up to? (blank to clear)', value: user.status ?? '', max: 80, required: false }], { ok: 'Save' }); if (v) await api('PUT', '/me/status', v).catch((e) => toast(e.message)); }),
         S.e2ee ? btn('Back up history',() => historyBackup(false)) : null,
         S.e2ee ? btn('Restore history',() => historyBackup(true)) : null,
@@ -3471,10 +3569,12 @@ document.addEventListener('keydown', (e) => {
     const i = ids.indexOf(S.chan?.id), n = i + (e.key === 'ArrowDown' ? 1 : -1);
     if (n >= 0 && n < list.length) { e.preventDefault(); list[n](); }
   } else if (e.key === '/' && !typing && !$('#dlg').open) { e.preventDefault(); $('#text').focus(); }
+  // Just start typing: the letter lands in the message box, wherever the last click was.
+  else if (e.key.length === 1 && e.key !== ' ' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && !$('#dlg').open && !$('#app').hidden && !$('#text').disabled && !document.activeElement?.isContentEditable && !(S.voice && prefs.ptt && e.code === prefs.pttKey)) $('#text').focus();
   else if (e.key === 'Escape') {
     if ($('#channels').classList.contains('open')) {
       $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded','false'); $('#menu').focus();
-    } else clearReply();
+    } else if (S.replyTo) clearReply(); else if (!$('#dlg').open && !$('#present').hidden) $('#present').click();
   }
 });
 window.addEventListener('pagehide', () => { if (S.voice) leaveVoice(); });

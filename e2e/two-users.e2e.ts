@@ -166,7 +166,7 @@ try {
   await A.click('#manage'); await A.waitForSelector('dialog[open] h3:has-text("Roles (0/25)")'); await A.click('dialog[open] button:has-text("New role")');
   await A.waitForSelector('dialog[open] h2:has-text("New role")'); await A.fill('dialog[open] [name=name]', 'Staff'); await A.fill('dialog[open] [name=color]', '#ff8800'); await A.check('dialog[open] [name=perm_pin]'); await A.click('dialog[open] button:has-text("Save")');
   await A.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(() => {});
-  const giveRole = async (on: boolean) => { await A.click('#members .member:has-text("bob")'); await A.click('dialog[open] button:has-text("Roles")'); await A.waitForSelector('dialog[open] h2:has-text("Roles: bob")'); if (on) await A.check('dialog[open] input[name^=r_]'); else await A.uncheck('dialog[open] input[name^=r_]'); await A.click('dialog[open] button:has-text("Save")'); await A.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(() => {}); };
+  const giveRole = async (on: boolean) => { await A.click('#members .member:has-text("bob")'); await A.click('dialog[open] .proles button'); await A.waitForSelector('dialog[open] h2:has-text("Roles: bob")'); if (on) await A.check('dialog[open] input[name^=r_]'); else await A.uncheck('dialog[open] input[name^=r_]'); await A.click('dialog[open] button:has-text("Save")'); await A.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }).catch(() => {}); };
   await giveRole(true);
   await B.waitForFunction(() => { const b = [...document.querySelectorAll('#members .member')].find((x) => x.textContent?.includes('bob'))?.querySelector('.mtext b') as HTMLElement | null; return !!b && b.style.getPropertyValue('--rc').toLowerCase() === '#ff8800' && getComputedStyle(b).color !== getComputedStyle(document.body).color; }, null, { timeout: 8000 });
   await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'vault' }, 'Create'); await A.click('#clist button:has-text("vault")');
@@ -207,8 +207,8 @@ try {
   console.log('forum: post created with a first message, listed and readable for the other member');
   await A.click('#clist button:has-text("random")'); await B.click('#clist button:has-text("random")');
   // avatar upload shows up for the other person live
-  await A.click('#settings'); await A.waitForSelector('dialog[open] button:has-text("Upload avatar")');
-  const [fc] = await Promise.all([A.waitForEvent('filechooser'), A.click('dialog[open] button:has-text("Upload avatar")')]); await fc.setFiles(join(tmpdir(), 'cv-emoji.png'));
+  await A.click('#settings'); await A.click('dialog[open] button:text-is("Edit profile")'); await A.waitForSelector('dialog[open] button:has-text("Change picture")');
+  const [fc] = await Promise.all([A.waitForEvent('filechooser'), A.click('dialog[open] button:has-text("Change picture")')]); await fc.setFiles(join(tmpdir(), 'cv-emoji.png'));
   await B.waitForSelector('#members .member:has-text("alice") .av img', { timeout: 10000 });
   await A.keyboard.press('Escape'); await A.waitForSelector('dialog[open]', { state: 'detached' }).catch(() => {});
   console.log('avatar: uploaded and rendered for the other member live');

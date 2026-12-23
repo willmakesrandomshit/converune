@@ -41,7 +41,7 @@ try {
   // emoji: search by Unicode name, skin tone applied and remembered
   await A.click('#emobtn'); await A.fill('dialog[open] input[type=search]', 'red panda'); assert.equal(await A.locator('.egrid button').count(), 0);
   await A.fill('dialog[open] input[type=search]', 'otter'); await A.click('.egrid button'); assert.match(await A.inputValue('#text'), /🦦/); await A.fill('#text', '');
-  await A.click('#emobtn'); await A.click('.tones button[aria-label="Medium skin tone"]'); await A.fill('dialog[open] input[type=search]', 'thumbsup'); await A.click('.egrid button >> nth=0');
+  await A.click('#emobtn'); await A.click('.tonebtn'); await A.click('.tones button[aria-label="Medium skin tone"]'); await A.fill('dialog[open] input[type=search]', 'thumbsup'); await A.click('.egrid button >> nth=0');
   assert.match(await A.inputValue('#text'), /👍🏽/); await A.fill('#text', '');
 
   // alerts: bob is looking elsewhere; @here alerts, @silent never does, and a per-channel level overrides the default

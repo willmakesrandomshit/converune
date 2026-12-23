@@ -94,7 +94,7 @@ try {
   // ---- stickers: admin uploads, member sends via the picker, others see it
   await A.click('#manage'); await upload(A, 'dialog[open] button:has-text("Add sticker")', pngFile);
   await dialog(A, 'Sticker name', { name: 'wow' }, 'Add'); await A.waitForSelector('#toast.show:has-text("Sticker added")'); await A.keyboard.press('Escape').catch(() => {});
-  await B.reload(); await B.waitForSelector('#conn.on'); await B.click('#emobtn'); await B.fill('dialog[open] input[type=search]', 'wow'); await B.click('dialog[open] .egrid button');
+  await B.reload(); await B.waitForSelector('#conn.on'); await B.click('#emobtn'); await B.click('.etabs [data-tab=stickers]'); await B.click('.stickergrid button[title=wow]');
   await msg(A, '').last().locator('img.sticker').waitFor({ timeout: 8000 }); await B.waitForSelector('#msgs img.sticker');
   console.log('stickers: uploaded, picked from the emoji picker, rendered large for the other member');
 

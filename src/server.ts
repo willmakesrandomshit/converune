@@ -336,7 +336,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run("INSERT OR REPLACE INTO kv (k, v) VALUES ('og_closed', ?)", String(now())); return false; // for good, even when people leave again
   };
   const setBadge = (uid: string, badge: string, on = true) => { const had = one<any>('SELECT badges FROM users WHERE id = ?', uid)?.badges ?? '', next = withBadge(had, badge, on); if (next !== had) run('UPDATE users SET badges = ? WHERE id = ?', next, uid); return next !== had; };
-  const newcomerBadges = (uid: string) => { const p = phase(); if (!p) return; setBadge(uid, p); if (ogOpen()) setBadge(uid, 'og'); };
+  const newcomerBadges = (uid: string) => { const p = phase(); if (!p) return; setBadge(uid, p); if (ogOpen() && setBadge(uid, 'og')) numberOgs(); };
+  const numberOgs = () => { for (const x of all<any>("SELECT id FROM users WHERE og_no IS NULL AND is_bot = 0 AND deleted_at IS NULL AND ',' || badges || ',' LIKE '%,og,%' ORDER BY created_at, rowid")) run('UPDATE users SET og_no = (SELECT COALESCE(MAX(og_no), 0) + 1 FROM users) WHERE id = ?', x.id); };
+  numberOgs();
   for (const a of all<any>("SELECT id, is_admin FROM users WHERE is_bot = 0 AND (is_admin = 1) != (',' || badges || ',' LIKE '%,staff,%')")) setBadge(a.id, 'staff', !!a.is_admin);
   function joinOfficial(uid: string) {
     newcomerBadges(uid);
@@ -707,7 +709,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   };
   const signin = createSignin({ one, all, run, tx, lim, str, jbody, audit, authUser, checkPassword, newSession, freeName, joinOfficial, file: join(dataDir, 'signin.json'), base, publicUrl, callbackUrl: movedFrom, send: opts.sendMail, fetchBase: opts.signinBase,
     signOutEverywhere: (id) => { run('DELETE FROM sessions WHERE user_id = ?', id); dropUserSockets(id); },
-    canRegister: (ip) => { if (registration === 'closed') throw new HttpError(403, 'registration is closed'); lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 200, 3600_000); } });
+    canRegister: (ip) => { if (registration === 'closed') throw new HttpError(403, 'registration is closed'); lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 5000, 3600_000); } });
   async function api(req: IncomingMessage, url: URL, ip: string): Promise<readonly [number, unknown] | Raw> {
     const method = req.method!; const path = url.pathname;
     let r = null as RegExpMatchArray | null;
@@ -722,7 +724,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const b = await jbody(req);
       // Guests often arrive together from one school, home or phone network, so they get more room than full accounts.
       if (b.quick === true) lim(`guest:${ip}`, regPerHour * 5, 3600_000); else lim(`reg:${ip}`, regPerHour, 3600_000);
-      lim('reg:all', 200, 3600_000);
+      lim('reg:all', 5000, 3600_000);
       if (b.quick === true) {
         // A guest: a name is enough. There is no password until the person sets one, so nobody can sign in to it elsewhere.
         if (b.invite !== undefined && !findInvite(String(b.invite))) throw new HttpError(404, 'invalid invite');
@@ -1626,11 +1628,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { ok: true }];
     }
     if (method === 'GET' && m('/users/([A-Za-z0-9_]{3,32})')) {
-      const u = one<any>('SELECT id, username, is_bot, bio, badges, display_name, pronouns, created_at FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
+      const u = one<any>('SELECT id, username, is_bot, bio, badges, display_name, pronouns, created_at, og_no, status, presence FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
       if (!u) throw new HttpError(404, 'not found');
       // When they joined a community is only told to its members; anyone else gets nothing, not even that it exists.
       const at = url.searchParams.get('community'), shared = at ? one<any>("SELECT c.name, t.joined_at FROM communities c JOIN members t ON t.community_id = c.id AND t.user_id = ? JOIN members mine ON mine.community_id = c.id AND mine.user_id = ? WHERE c.id = ? AND c.kind = 'community'", u.id, user.id, at) : null;
-      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
+      const f = u.id === user.id ? null : one<any>('SELECT requester, status, hidden FROM friendships WHERE user_a = ? AND user_b = ?', ...pair(user.id, u.id));
+      const friend = !f ? null : f.status === 'accepted' ? 'yes' : f.requester === user.id ? 'asked' : f.hidden ? null : 'asks'; // a request that is kept from them stays kept from them here too
+      const both = u.id === user.id ? [] : all<any>("SELECT c.name FROM communities c JOIN members x ON x.community_id = c.id AND x.user_id = ? JOIN members y ON y.community_id = c.id AND y.user_id = ? WHERE c.kind = 'community' AND c.id != ? ORDER BY c.name LIMIT 6", user.id, u.id, officialId() ?? '').map((c) => c.name), near = u.id === user.id || shares(user.id, u.id);
+      const roles = shared ? all<any>('SELECT r.name, r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? ORDER BY r.position, r.rowid LIMIT 12', at, u.id) : [];
+      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, og: badgeList(u.badges).includes('og') ? u.og_no : null, friend, both, roles, online: near && u.presence !== 'invisible' && online.has(u.id), mode: near && u.presence !== 'invisible' ? u.presence : 'online', status: near ? u.status : null, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
     }
     // ---- badges and verification ----
     if (method === 'GET' && path === '/badges') return [200, { phase: phase(), og: ogOpen() }];
@@ -2843,7 +2849,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (method === 'POST' && m('/admin/users/([A-Za-z0-9_]{3,32})/badges')) {
         const b = await jbody(req), t = one<any>('SELECT id, badges FROM users WHERE username = ? AND is_bot = 0 AND deleted_at IS NULL', r![1]); if (!t) throw new HttpError(404, 'not found');
         if (!(GRANTABLE as readonly string[]).includes(b.badge)) throw new HttpError(400, 'that badge cannot be given by hand');
-        if (setBadge(t.id, b.badge, b.on !== false)) { audit(null, user.id, b.on !== false ? 'badge.give' : 'badge.take', r![1], b.badge); if (b.on !== false) notifyUser(t.id, { type: 'badges' }); }
+        if (setBadge(t.id, b.badge, b.on !== false)) { numberOgs(); audit(null, user.id, b.on !== false ? 'badge.give' : 'badge.take', r![1], b.badge); if (b.on !== false) notifyUser(t.id, { type: 'badges' }); }
         return [200, { badges: badgeList(one<any>('SELECT badges FROM users WHERE id = ?', t.id).badges) }];
       }
       if (path === '/admin/turn') { // write-only as well
@@ -3016,7 +3022,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const ip = clientIp(req, trustProxy);
     const c: Entry = { ws, userId: null, tokenHash: null, ip, alive: true, voiceChannel: null, voiceCommunity: null, msgCount: 0, media: { camera: false, screen: false, muted: false, deaf: false } };
     let perIp = 0; for (const s of sockets) if (s.ip === ip) perIp++;
-    if (limited && perIp >= 30) return void ws.close(4429, 'too many connections');
+    if (limited && perIp >= 200) return void ws.close(4429, 'too many connections');
     sockets.add(c);
     const timer = setTimeout(() => { if (!c.userId) ws.close(4401, 'auth timeout'); }, 5000);
     const rate = setInterval(() => { c.msgCount = 0; c.frames = 0; }, 10_000);
