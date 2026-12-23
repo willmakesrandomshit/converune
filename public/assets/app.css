@@ -828,3 +828,21 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 .inks button{width:34px;height:34px;padding:0;border-radius:50%;background:var(--ink-now);box-shadow:0 0 0 1px var(--line)}.inks button[aria-pressed=true]{box-shadow:0 0 0 3px var(--panel),0 0 0 6px var(--ember)}
 .sizes{flex:1}.sizes button{width:38px;height:38px;padding:0;border-radius:11px;display:grid;place-items:center;background:var(--field)}.sizes button[aria-pressed=true]{background:var(--ember)}.sizes i{width:var(--dot);height:var(--dot);border-radius:50%;background:var(--ink)}.sizes button[aria-pressed=true] i{background:var(--onink)}
 @media(max-width:700px){.inks button{width:36px;height:36px}#dlg:has(.pad) .pad{max-height:52dvh}}
+
+/* ---------- first visit on a phone: calls, photos and history ---------- */
+#callbar{display:none}
+#msgs .lostnote{display:block;text-align:center;color:var(--mute);font-size:.86rem;padding:8px 16px}#msgs .lostnote:hover{background:none}
+#staged>span{display:inline-flex;align-items:center;gap:6px}#staged .thumb{position:relative;display:grid;width:76px}
+#staged .thumb img{width:76px;height:76px;border-radius:12px;object-fit:cover}#staged .thumb>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:.72rem}
+#staged .thumb button{position:absolute;top:-6px;right:-6px;width:28px;height:28px;padding:0;border-radius:50%;background:var(--ink);color:var(--bg);text-decoration:none;font-size:.8rem}
+.viewing{display:grid;justify-items:center;gap:10px}.savePhoto{font-weight:650}
+@media(max-width:700px){
+  #callbar{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:2}#callbar .vtxt{flex:1}#callbar button.icon{width:48px;height:44px;border-radius:12px;background:var(--raise);box-shadow:0 0 0 1px var(--line)}#callbar button.icon.on{background:var(--ink);color:var(--bg)}#callbar #cleave{min-height:44px;padding:0 18px;border-radius:12px}
+  #stage{padding:10px 14px 0;flex:none}#stage #voicepeople{padding-bottom:10px}
+  #present{bottom:calc(142px + env(safe-area-inset-bottom));right:12px}.keyboard #present{bottom:84px}
+  #toast{top:calc(62px + env(safe-area-inset-top));bottom:auto}
+  #dlg:not(.settingsDlg):has(.viewer){height:100dvh;max-height:none;border-radius:0;background:#000;color:#fff;padding:calc(12px + env(safe-area-inset-top)) 0 calc(14px + env(safe-area-inset-bottom))}#dlg:has(.viewer)::before{display:none}
+  #dlg:has(.viewer) #dlgForm{height:100%;display:flex;flex-direction:column}#dlg:has(.viewer) #dlgTitle{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #dlg:has(.viewer) #dlgBody{flex:1;min-height:0;max-height:none}#dlg:has(.viewer) .viewing{height:100%;grid-template-rows:1fr auto}.viewing .viewer{width:100%;height:100%;max-height:none;min-height:0}
+  #dlg:has(.viewer) .savePhoto{color:#fff;padding:12px 24px}#dlg:has(.viewer) #dlgForm>.row{padding:0 16px}#dlg:has(.viewer) #dlgForm>.row button{color:#fff;background:#fff2}
+}

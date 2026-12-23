@@ -42,7 +42,7 @@ const ICONS = {
   copy: 'M9 9h11v11H9zM5 15H4V4h11v1', edit: 'M4 20h4L19 9l-4-4L4 16zM14 6l4 4', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6',
   flag: 'M5 21V4M5 4h12l-2 4 2 4H5', smile: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM8.5 14a4 4 0 0 0 7 0M9 9.5h.01M15 9.5h.01',
   up: 'M12 19V5M6 11l6-6 6 6', down: 'M12 5v14M6 13l6 6 6-6', folder: 'M3 6h6l2 2h10v11H3z',
-  bellOff: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-7-3.8M6.6 8.6A4.5 4.5 0 0 0 7.5 11v4L6 17M10 20a2 2 0 0 0 4 0M3 3l18 18', bell: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0',
+  poll: 'M5 20V11M12 20V4M19 20v-6', bellOff: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-7-3.8M6.6 8.6A4.5 4.5 0 0 0 7.5 11v4L6 17M10 20a2 2 0 0 0 4 0M3 3l18 18', bell: 'M6 17h12l-1.5-2V11a4.5 4.5 0 0 0-9 0v4zM10 20a2 2 0 0 0 4 0',
   check: 'M5 12l5 5 9-10', chat: 'M4 5h16v11H9l-5 4z', door: 'M14 4h5v16h-5M10 8l4 4-4 4M14 12H3',
   verified: 'M12 2l2.4 2 3.1-.3 1 3 2.7 1.7-1 3 1 3-2.7 1.7-1 3-3.1-.3L12 22l-2.4-2-3.1.3-1-3L2.8 15.6l1-3-1-3 2.7-1.7 1-3 3.1.3z M8.5 12.2l2.4 2.4 4.6-5',
   og: 'M4 4h8l8 8-8 8-8-8z M8.5 8.5h.01',
@@ -88,7 +88,7 @@ async function api(method, path, body, raw) {
   return d;
 }
 let toastTimer;
-function toast(t) { const n = $('#toast'); n.textContent = t; n.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => n.classList.remove('show'), 4000); }
+function toast(t, ms) { const n = $('#toast'); n.textContent = t; n.classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(() => n.classList.remove('show'), ms ?? Math.min(7000, 2000 + String(t).length * 45)); } // longer messages stay longer
 function download(name, text) {
   const a = el('a', { href: URL.createObjectURL(new Blob([text], { type: 'application/json' })), download: name });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href),30000);
@@ -125,7 +125,7 @@ const btn = (text, onclick, cls = 'ghost') => el('button', { type: 'button', tex
 let lastPointer = { x: 0, y: 0, t: 0 };
 document.addEventListener('pointerdown', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
 document.addEventListener('contextmenu', (e) => { lastPointer = { x: e.clientX, y: e.clientY, t: Date.now() }; }, true);
-const MENU_ICONS = [[/^reply/i, 'reply'], [/thread/i, 'thread'], [/^forward/i, 'forward'], [/share/i, 'share'], [/link/i, 'link'], [/save|unsave/i, 'bookmark'], [/remind|^in |tomorrow|saturday/i, 'bell'], [/draw/i, 'edit'], [/photo/i, 'share'],
+const MENU_ICONS = [[/^reply/i, 'reply'], [/thread/i, 'thread'], [/^forward/i, 'forward'], [/share/i, 'share'], [/link/i, 'link'], [/save|unsave/i, 'bookmark'], [/remind|^in |tomorrow|saturday/i, 'bell'], [/draw/i, 'edit'], [/poll/i, 'poll'], [/photo/i, 'share'],
   [/^copy/i, 'copy'], [/^edit|rename/i, 'edit'], [/pin/i, 'pin'], [/delete|remove|ban|kick/i, 'trash'], [/report/i, 'flag'], [/emoji|react/i, 'smile'],
   [/move up/i, 'up'], [/move down/i, 'down'], [/folder/i, 'folder'], [/unmute/i, 'bell'], [/mute/i, 'bellOff'], [/read/i, 'check'], [/open/i, 'chat'],
   [/leave/i, 'door'], [/settings|manage/i, 'gear'], [/invite/i, 'users'], [/profile/i, 'users'], [/call/i, 'phone']];
@@ -1266,6 +1266,7 @@ function msgEl(m, cont) {
   if (m.via) m = { ...m, author: m.via.name, badges: [], bot: false };
   const li = el('li', { 'data-id': m.id, className: cont ? 'cont' : '' });
   li.style.setProperty('--vc', voiceOf(m.author));
+  if (m.lost) { li.className = 'lostnote'; li.textContent = /before you joined/.test(m.content) ? '🔒 Messages from before you joined are private.' : m.content; return li; } // nobody's words, so nobody's name
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
   col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
@@ -1283,7 +1284,8 @@ function msgEl(m, cont) {
     const media = kind === 'image' ? el('img',{alt:a.name,loading:'lazy'}) :
       el(kind === 'video' ? 'video' : 'audio',{controls:true,preload:'metadata',playsInline:true,'aria-label':a.name});
     const download = el('a',{download:a.name,textContent:'Download '+a.name,className:'mediaDownload'});
-    imageUrl(a.id,a.key,a.mime).then(url => { media.src = url; download.href = url; }).catch(() => { download.textContent = 'Media unavailable'; });
+    if (kind === 'image') download.hidden = true; // opening the picture has a Save button
+    imageUrl(a.id,a.key,a.mime).then(url => { media.src = url; download.href = url; }).catch(() => { download.hidden = false; download.textContent = 'Media unavailable'; });
     return el('div',{},media,download);
   })));
   if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }, emojiNode(r.emoji), ' ' + r.users.length))));
@@ -1307,7 +1309,7 @@ function msgEl(m, cont) {
   li.oncontextmenu = e => { if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
   for (const image of li.querySelectorAll('.atts img')) {
     image.tabIndex = 0; image.setAttribute('role','button');
-    image.onclick = () => ask(image.alt || 'Image', [], { content: el('img',{src:image.src, alt:image.alt,className:'viewer'}) });
+    image.onclick = () => ask(image.alt || 'Image', [], { content: el('div', { className: 'viewing' }, el('img',{src:image.src, alt:image.alt,className:'viewer'}), el('a', { href: image.src, download: image.alt || 'image', className: 'savePhoto', textContent: 'Save' })) });
     image.onkeydown = e => { if (e.key === 'Enter') image.click(); };
   }
   return li;
@@ -1348,7 +1350,7 @@ function render() {
   for (let i = start; i < Math.min(start + windowSize, all.length); i++) {
     const m = all[i], prev = all[i-1], boundary = !prev || day(prev) !== day(m);
     const unread = S.chan?.unread && m.seq > S.chan.lastRead && (!prev || prev.seq <= S.chan.lastRead);
-    const cont = !boundary && !unread && !prev.deleted && !m.deleted && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
+    const cont = !boundary && !unread && !prev.deleted && !m.deleted && !prev.lost && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
     let row = old.get(m.id);
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
     const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color].join(':');
@@ -2002,7 +2004,17 @@ async function forwardTo(t, m) {
 function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: m.content.slice(0, 80) }; $('#replytext').textContent = `Replying to ${m.author}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
 function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
 $('#replycancel').onclick = clearReply;
-function drawStaged() { $('#staged').replaceChildren(...S.staged.map((s, i) => el('span', {}, s.name + ' ', btn('✕', () => { S.staged.splice(i, 1); drawStaged(); }, 'link')))); }
+const thumbs = new WeakMap(); // small previews of pictures about to be sent; they never leave this page
+async function thumbOf(f) {
+  const b = await createImageBitmap(f), k = 144 / Math.min(b.width, b.height), c = el('canvas', { width: 144, height: 144 });
+  c.getContext('2d').drawImage(b, (144 - b.width * k) / 2, (144 - b.height * k) / 2, b.width * k, b.height * k); b.close(); return c.toDataURL('image/jpeg', .8);
+}
+function drawStaged() {
+  $('#staged').replaceChildren(...S.staged.map((s, i) => {
+    const off = btn('✕', () => { S.staged.splice(i, 1); drawStaged(); }, 'link'); off.setAttribute('aria-label', 'Remove ' + s.name);
+    return el('span', { className: thumbs.has(s) ? 'thumb' : '' }, thumbs.has(s) ? el('img', { src: thumbs.get(s), alt: '' }) : null, el('span', { textContent: s.name + ' ' }), off);
+  }), ...(uploadCount ? [el('span', { className: 'adding', role: 'status', textContent: 'Adding…' })] : []));
+}
 $('#attach').onclick = () => {
   if ($('#text').disabled) return;
   menu('Add', el('div', { className: 'row' }, btn('Photo or file', () => { closeDlg(); $('#file').click(); }), btn('Draw something', () => { closeDlg(); draw(); }), btn('Start a poll', () => { closeDlg(); newPoll(); })));
@@ -2120,14 +2132,14 @@ field.addEventListener('keydown', e => {
 async function stageFiles(files) {
   const channel = S.chan;
   if (!channel || field.disabled || uploadCount) return;
-  uploadCount++;
+  uploadCount++; drawStaged();
   try {
     for (const file of files) {
       if (channel !== S.chan) break;
       if (S.staged.length >= 4) { toast('Up to four files per message'); break; }
       await stageFile(file, channel);
     }
-  } finally { uploadCount--; }
+  } finally { uploadCount--; drawStaged(); }
 }
 $('#file').onchange = ev => { const files = [...ev.target.files]; ev.target.value = ''; stageFiles(files); };
 field.addEventListener('paste', e => { if (e.clipboardData.files.length) { e.preventDefault(); stageFiles([...e.clipboardData.files]); } });
@@ -2144,7 +2156,7 @@ async function uploadTo(f, channel) { // encrypted here, before it leaves the br
   return { id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size };
 }
 async function stageFile(f, channel) {
-  try { const a = await uploadTo(f, channel); if (S.chan === channel) { S.staged.push(a); drawStaged(); } } catch (e) { toast(e.message); }
+  try { const a = await uploadTo(f, channel); if (f.type.startsWith('image/')) await thumbOf(f).then((t) => thumbs.set(a, t), () => {}); if (S.chan === channel) { S.staged.push(a); drawStaged(); } } catch (e) { toast(e.message); }
 }
 let pollText = null;
 $('#composer').addEventListener('submit', async (ev) => {
@@ -3079,11 +3091,13 @@ async function joinVoice(ch) {
   }
   if (prefs.route === 'relay' && !S.config.iceServers.some(s => [s.urls].flat().some(url => /^turns?:/i.test(url)))) return toast('No TURN relay configured. Change Voice route in Settings.');
   await leaveVoice();
-  let stream;
-  try { stream = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
+  if (S.joiningCall) return; S.joiningCall = true; // the phone may be asking about the microphone: a second tap must not start a second call
+  let stream; toast(`Joining ${ch.name}…`, 60_000);
+  try { stream = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); } finally { S.joiningCall = false; }
+  $('#toast').classList.remove('show');
   if (S.ws?.readyState !== WebSocket.OPEN) { stream.getTracks().forEach(t => t.stop()); return toast('Reconnect before joining a call'); }
   S.voice = { stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
-  $('#voicebar').hidden = false; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : ' · peer to peer');
+  $('#voicebar').hidden = false; $('#callname').textContent = ch.name; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : ' · peer to peer');
   $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
   watch(S.me.id, stream); applyMic();
   wsSend({ type: 'voice.join', channelId: ch.id }); announceMedia();
@@ -3139,6 +3153,7 @@ function updateMicUI() {
   const um = $('#umute'), ud = $('#udeaf');
   setIcon(um, off ? 'micoff' : 'mic', off ? 'Unmute microphone' : 'Mute microphone'); um.setAttribute('aria-pressed', String(off)); um.classList.toggle('on', off);
   setIcon(ud, S.mic.deaf ? 'headphonesoff' : 'headphones', S.mic.deaf ? 'Undeafen' : 'Deafen'); ud.setAttribute('aria-pressed', String(S.mic.deaf)); ud.classList.toggle('on', S.mic.deaf);
+  const cm = $('#cmute'); setIcon(cm, off ? 'micoff' : 'mic', off ? 'Unmute' : 'Mute'); cm.setAttribute('aria-pressed', String(off)); cm.classList.toggle('on', off);
   $('#vptt').hidden = !(v && prefs.ptt); $('#vptt').classList.toggle('active', !!v?.pttDown);
   drawMe();
 }
@@ -3247,7 +3262,7 @@ function stopLocal(kind, only) {
 function announceMedia() { const v = S.voice; if (!v) return; wsSend({ type: 'voice.media', camera: !!v.local.camera, screen: !!v.local.screen, muted: S.mic.muted, deaf: S.mic.deaf }); syncMediaButtons(); }
 function syncMediaButtons() {
   const v = S.voice;
-  for (const [id, kind, on, off, ic] of [['#vcam', 'camera', 'Stop camera', 'Turn on camera', 'video'], ['#vscreen', 'screen', 'Stop sharing', 'Share your screen', 'screen']]) { const b = $(id), live = !!v?.local[kind]; setIcon(b, ic, live ? on : off); b.setAttribute('aria-pressed', String(live)); b.classList.toggle('on', live); }
+  for (const [id, kind, on, off, ic] of [['#vcam', 'camera', 'Stop camera', 'Turn on camera', 'video'], ['#ccam', 'camera', 'Stop camera', 'Turn on camera', 'video'], ['#vscreen', 'screen', 'Stop sharing', 'Share your screen', 'screen']]) { const b = $(id), live = !!v?.local[kind]; setIcon(b, ic, live ? on : off); b.setAttribute('aria-pressed', String(live)); b.classList.toggle('on', live); }
 }
 async function toggleCamera() {
   const v = S.voice; if (!v) return;
@@ -3293,7 +3308,8 @@ function addTile(userId, name, kind, stream, local) {
 function removeTile(streamId) { const t = S.voice?.tiles.get(streamId); if (!t) return; t.el.remove(); S.voice.tiles.delete(streamId); $('#stage .grid').classList.toggle('has-focus', !!$('#stage .tile.focus')); drawStage(); }
 function drawStage() { $('#stage').hidden = !S.voice; $('#stage .grid').hidden = !S.voice || S.voice.tiles.size === 0; }
 $('#vcam').onclick = toggleCamera; $('#vscreen').onclick = toggleScreen;
-$('#vleave').onclick = () => leaveVoice();
+$('#vleave').onclick = $('#cleave').onclick = () => leaveVoice();
+$('#ccam').onclick = toggleCamera; $('#cmute').onclick = () => $('#umute').click(); // the same controls, where a thumb can find them on a phone
 // Diagnostic hook used by the automated end-to-end test to prove real audio and video flow between browsers.
 window.__converune = { historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
 
