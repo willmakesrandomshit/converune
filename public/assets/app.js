@@ -3,6 +3,8 @@ import { createIndex } from './search-index.js';
 import { codeBlock } from './highlight.js';
 import { EMOJI_DATA } from './emoji-data.js';
 import { prepareFile } from './photo.js';
+import { runeSvg } from './rune.js';
+import { aurora } from './aurora.js';
 let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
@@ -99,7 +101,7 @@ async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, nee
     $('#dlgTitle').textContent = title; $('#dlgOk').textContent = ok; $('#dlgOk').hidden = !fields.length && !needsOk && !content?.dataset?.needsOk;
     $('#dlgCancel').textContent = cancel ?? (fields.length ? 'Cancel' : 'Close');
     body.replaceChildren(...fields.map((f) => el('label', {}, f.label, f.type === 'select'
-      ? el('select', { name: f.name }, ...f.options.map(([v, t]) => el('option', { value: v, textContent: t })))
+      ? el('select', { name: f.name }, ...f.options.map(([v, t]) => el('option', { value: v, textContent: t, selected: f.value !== undefined && String(f.value) === String(v) })))
       : el(f.name === 'content' || f.name === 'body' ? 'textarea' : 'input', { name: f.name, ...(f.name === 'content' || f.name === 'body' ? { rows: 4 } : { type: f.type ?? 'text' }), required: f.required !== false, maxLength: f.max ?? 200, placeholder: f.placeholder ?? '', value: f.value ?? '', autocomplete: 'off' }))));
     if (content) body.append(content);
     const done = () => { if (d.open) return; d.removeEventListener('close', done); resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('#dlgForm'))) : null); };
@@ -277,6 +279,7 @@ $('#authForm').addEventListener('submit', async (ev) => {
 });
 // Opened from an invite without an account: the place you are joining comes first, and a name is enough to go in.
 const hashInvite = () => location.hash.match(/^#\/invite\/([\w-]+)/)?.[1];
+$('#guestBtn').onclick = () => { $('#joinTag').textContent = 'Come on in'; $('#joinName').textContent = 'What is your name?'; $('#joinAbout').textContent = 'You start in the official Converune community.'; $('#joinGo').textContent = 'Go in'; $('#joinForm').hidden = false; $('#authForm').hidden = $('#authTag').hidden = true; $('#joinForm input').focus(); };
 async function showInvite() {
   const code = hashInvite(); if (!code || S.token) return;
   let card; try { card = await api('GET', '/invites/' + code); } catch (e) { $('#authErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message; return; }
@@ -287,15 +290,34 @@ async function showInvite() {
   if (!quick) $('#authTag').textContent = 'Sign in to join ' + card.name + '.';
   document.title = 'Join ' + card.name;
 }
-$('#joinSignIn').onclick = () => { $('#joinForm').hidden = true; $('#authForm').hidden = $('#authTag').hidden = false; $('#authTag').textContent = 'Sign in to join ' + $('#joinName').textContent + '.'; $('#authForm input').focus(); };
+$('#joinSignIn').onclick = () => { $('#joinForm').hidden = true; $('#authForm').hidden = $('#authTag').hidden = false; $('#authTag').textContent = hashInvite() ? 'Sign in to join ' + $('#joinName').textContent + '.' : 'Welcome back.'; $('#authForm input').focus(); };
 $('#joinForm').addEventListener('submit', async (ev) => {
   ev.preventDefault(); const code = hashInvite(), go = $('#joinGo'); go.disabled = true; $('#joinErr').textContent = '';
   try {
-    const d = await api('POST', '/register', { quick: true, name: new FormData(ev.target).get('name'), invite: code });
+    const d = await api('POST', '/register', { quick: true, name: new FormData(ev.target).get('name'), ...(code ? { invite: code } : {}) });
     S.token = d.token; localStorage.setItem('cc_token', d.token); S.joining = code; await boot();
   } catch (e) { $('#joinErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message; }
   finally { go.disabled = false; }
 });
+async function openOnPhone() {
+  if ($('#dlg').open) closeDlg();
+  let d; try { d = await api('POST', '/me/device-links'); } catch (e) { return toast(e.message); }
+  const link = location.origin + BASE + '/app#/device/' + d.code, { encode } = await import('./qr.js'), { data, size } = encode(link, { ecc: 'M', border: 2 });
+  const NS = 'http://www.w3.org/2000/svg', svg = document.createElementNS(NS, 'svg'), path = document.createElementNS(NS, 'path');
+  svg.setAttribute('viewBox', `0 0 ${size} ${size}`); svg.setAttribute('role', 'img'); svg.setAttribute('aria-label', 'Code to scan with your other device'); svg.setAttribute('class', 'qr'); path.setAttribute('d', data.flatMap((row, y) => row.map((on, x) => on ? `M${x} ${y}h1v1h-1z` : '')).join('')); svg.append(path);
+  const left = el('b', { textContent: '2:00' }), end = Date.now() + d.seconds * 1000, tick = setInterval(() => { const s = Math.max(0, Math.round((end - Date.now()) / 1000)); left.textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); if (!s) { clearInterval(tick); if ($('#dlg').contains(svg)) closeDlg(); } }, 500);
+  await ask('Open on another device', [], { cancel: 'Done', content: el('div', {}, el('p', { textContent: 'Point your phone camera at this and open the link. It signs you in there as ' + S.me.username + '.' }), svg, el('p', {}, 'Works once, for ', left, '. Do not show it to anyone: whoever opens it is signed in as you.'), btn('Copy the link instead', () => copyText(link))) });
+  clearInterval(tick);
+}
+async function takeDevice() {
+  const code = location.hash.match(/^#\/device\/([\w-]+)/)?.[1]; if (!code) return false;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const { username } = await api('GET', '/device-links/' + code);
+    if (!await ask(`Sign in here as ${username}?`, [], { needsOk: true, ok: 'Sign in', content: el('p', { textContent: 'Your servers and direct messages open on this device too.' }) })) return false;
+    const d = await api('POST', '/device-links/' + code); localStorage.setItem('cc_token', d.token); location.reload(); return true;
+  } catch (e) { toast(e.message); return false; }
+}
 async function keepAccount() {
   if ($('#dlg').open) closeDlg();
   const v = await ask('Keep your account', [{ name: 'newPassword', label: 'Choose a password (10+ characters)', type: 'password' }], { ok: 'Save', content: el('p', {}, 'You sign in as ', el('b', { textContent: S.me.username }), '. Without a password you lose this account if you sign out, clear your browser or change phone.') });
@@ -495,7 +517,7 @@ async function sendEvent(payload) { const msg = await e2eeSend(S.chan, payload);
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out')), ms))]);
 async function boot() {
   if (!S.token) {
-    $('#auth').hidden = false; window.__converuneReady = true; showInvite();
+    $('#auth').hidden = false; $('#night').hidden = false; if (!$('#night').classList.contains('on')) aurora($('#night')); window.__converuneReady = true; showInvite(); takeDevice();
     if (location.hash === '#/discord') $('#authTag').textContent = 'Create an account or sign in, then paste your Discord template link.';
     const saved = savedAccounts();
     if (saved.length && !$('#savedAccounts')) $('#auth').append(el('div', { id: 'savedAccounts' }, el('p', { className: 'fine', textContent: 'Signed in on this device' }),
@@ -506,8 +528,8 @@ async function boot() {
   catch (e) { if (S.token) { window.__converuneFail?.('Could not reach the server: ' + (e.message || e)); } return; }
   S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
-  $('#auth').hidden = true; $('#app').hidden = false; drawKeep();
-  try { await refresh(); if (/^#\/(chat|invite|template|discord)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
+  $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
+  try { await refresh(); if (/^#\/(chat|invite|template|discord|device)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); window.__converuneReady = true; }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
@@ -540,18 +562,32 @@ async function channelPermissions(ch) {
   const list = rows.map((r) => ({ roleId: r.id, view: Number(v['v_' + r.id] ?? 0), send: Number(v['s_' + r.id] ?? 0) }));
   try { await api('PUT', `/channels/${ch.id}/overrides`, { overrides: list.filter(o => o.view || o.send) }); toast('Permissions saved'); } catch (e) { toast(e.message); }
 }
+const EXPIRY = [['0', 'Never'], ['1', 'After 1 hour'], ['24', 'After 1 day'], ['168', 'After 1 week'], ['720', 'After 30 days']];
+const expiryText = (h) => ({ 1: '1 hour', 24: '1 day', 168: '1 week', 720: '30 days' })[h];
+async function dmExpiry() {
+  const d = S.dms.find((x) => x.id === S.chan?.dmId); if (!d) return;
+  const v = await ask('Disappearing messages', [{ name: 'hours', label: 'Messages here disappear', type: 'select', value: d.expireHours, options: EXPIRY }], { ok: 'Save', content: el('p', { className: 'fine', textContent: 'Applies to everyone in this chat, older messages included. They are deleted from the server and from open apps. Someone can still have copied or photographed them.' }) });
+  if (v) try { await api('PUT', `/dms/${d.id}/expiry`, { hours: Number(v.hours) }); } catch (e) { toast(e.message); }
+}
+function drawExpiry() { const h = S.chan?.expireHours, b = $('#expirybar'); b.hidden = !h; if (h) b.textContent = `Messages here disappear after ${expiryText(h)}`; }
+function dropExpired(channelId, before) {
+  if (S.chan?.id !== channelId) return;
+  for (const map of [S.raw, S.msgs]) for (const [id, m] of map) if (m.createdAt < before) { map.delete(id); S.e2ee?.store.del('pt:' + id); }
+  render();
+}
 $('#chanset').onclick = async () => {
   const ch = S.chan; if (!ch || !S.cur) return;
   const v = await ask('Channel settings', [
     { name: 'name', label: 'Name', value: ch.name, max: 64 },
     { name: 'topic', label: 'Topic (shown in the header)', value: ch.topic ?? '', max: 256, required: false },
     { name: 'slowmode', label: 'Slowmode, seconds between messages per member (0 = off)', value: String(ch.slowmode ?? 0), max: 5 },
+    { name: 'expire', label: 'Messages disappear', type: 'select', value: ch.expireHours, options: EXPIRY },
     { name: 'nsfw', label: 'Age-restricted content', type: 'select', options: [['no', 'No'], ['yes', 'Yes, mark as NSFW']] },
     { name: 'perms', label: 'Open the permissions editor after saving?', type: 'select', options: [['no', 'No'], ['yes', 'Yes']] },
     ...((S.cur.categories ?? []).length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...S.cur.categories.map((k) => [k.id, k.name])] }] : [])], { ok: 'Save' });
   if (!v) return;
   if (v.categoryId !== undefined && (v.categoryId || null) !== (ch.categoryId ?? null)) await moveChannel(ch.id, null, v.categoryId || null);
-  try { await api('PATCH', `/channels/${ch.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes' }); toast('Channel updated'); }
+  try { await api('PATCH', `/channels/${ch.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes', expireHours: Number(v.expire) }); toast('Channel updated'); }
   catch (e) { toast(e.message); }
   if (v.perms === 'yes') channelPermissions(ch).catch((e) => toast(e.message));
 };
@@ -747,7 +783,7 @@ function drawNav() {
     [...b.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove()); b.prepend(name === 'mail' ? el('img',{className:'homeMark',alt:'',src:BASE+'/assets/brand/icon-48.png'}) : icon(name));
   }
 }
-function drawMe() { if (!S.me) return; if (S.me.avatar) avatars.set(S.me.username, { id: S.me.id, ver: S.me.avatar }); else avatars.delete(S.me.username); $('#meav').replaceChildren(avatar(S.me.username)); $('#mename').textContent = S.me.username; $('#mestatus').textContent = S.voice ? 'In voice · ' + S.voice.name : (S.mic.deaf ? 'Deafened' : S.me.status || 'Online'); }
+function drawMe() { if (!S.me) return; if (S.me.avatar) avatars.set(S.me.username, { id: S.me.id, ver: S.me.avatar }); else avatars.delete(S.me.username); $('#meav').replaceChildren(avatar(S.me.username)); $('#phoneMe .tabicon').replaceChildren(avatar(S.me.username)); $('#mename').textContent = S.me.username; $('#mestatus').textContent = S.voice ? 'In voice · ' + S.voice.name : (S.mic.deaf ? 'Deafened' : S.me.status || 'Online'); }
 // ---------- categories and drag-to-reorder ----------
 let drag = null;
 function currentLayout() {
@@ -836,8 +872,10 @@ function drawSidebar() {
   } else $('#cname').textContent = '';
 }
 const dmName = (d) => { const o = d.members.filter((m) => m.id !== S.me.id); for (const m of d.members) S.names.set(m.id, m.username); return o.length ? o.map((m) => m.username).join(', ') : 'just you'; };
+function tabBadge(id, n, loud) { const b = $('#' + id), old = b.querySelector('.tabdot'); if (!n) return void old?.remove(); const d = old ?? b.querySelector('.tabicon').appendChild(el('span', { className: 'tabdot' })); d.classList.toggle('loud', !!loud); d.textContent = loud ? num(n) : ''; }
 function updateTitle() {
-  const t = S.communities.reduce((a, c) => a + commCounts(c).u, 0) + S.dms.reduce((a, d) => a + (isMuted(d.channelId) ? 0 : d.unread), 0);
+  const dms = S.dms.reduce((a, d) => a + (isMuted(d.channelId) ? 0 : d.unread), 0), rooms = S.communities.reduce((a, c) => a + commCounts(c).u, 0), calls = S.communities.reduce((a, c) => a + commCounts(c).m, 0), t = rooms + dms;
+  tabBadge('phoneChannels', calls || rooms, calls); tabBadge('phoneDms', dms, true);
   document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
@@ -951,7 +989,7 @@ async function open(ch, title, dmId) {
   if (!dmId && S.cur?.e2ee) ch = { ...ch, e2ee: true, ready: S.cur.ready, owner: S.cur.role === 'owner', cid: S.cur.id };
   S.chan = { ...ch, dmId }; refreshMembersSoon(); drawTyping(); $('#pinsbtn').hidden = false; S.msgs.clear(); S.raw.clear(); S.maxRev = 0; S.minSeq = Infinity;
   headTitle = title ?? '# ' + ch.name; $('#chtitle').replaceChildren(...(headTitle.startsWith('🔒') ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock')), headTitle.replace(/^🔒\s*/u, '')] : [headTitle]));
-  $('#chtopic').textContent = !dmId && ch.topic ? ch.topic : ''; $('#chtopic').title = $('#chtopic').textContent;
+  drawExpiry(); $('#chtopic').textContent = !dmId && ch.topic ? ch.topic : ''; $('#chtopic').title = $('#chtopic').textContent;
   $('#chanset').hidden = !!dmId || !hasPerm('manage_channels');
   $('#composer').hidden = false;
   $('#eventsbtn').hidden = !!dmId || !S.cur; $('#callbtn').hidden = !dmId;
@@ -1037,7 +1075,7 @@ function avatarUrl(id, ver) {
   return avatarUrls.get(k);
 }
 function avatar(name) {
-  const a = el('span', { className: 'av', textContent: initials(name), 'aria-hidden': 'true' }); a.style.setProperty('--vc', voiceOf(name));
+  const a = el('span', { className: 'av', 'aria-hidden': 'true' }, runeSvg(name ?? '?')); a.style.setProperty('--vc', voiceOf(name));
   const i = avatars.get(name); if (i) avatarUrl(i.id, i.ver).then((u) => a.replaceChildren(el('img', { src: u, alt: '' })), () => {});
   return a;
 }
@@ -1082,19 +1120,7 @@ function msgEl(m, cont) {
     actions.children[i].setAttribute('aria-label',name);
   }
   li.append(actions);
-  let swipe;
-  li.onpointerdown = e => {
-    swipe = e.isPrimary && e.pointerType === 'touch' && !e.target.closest('a,button,img,input,video,audio,[role=button]')
-      ? {x:e.clientX,y:e.clientY,id:e.pointerId} : null;
-  };
-  li.onpointercancel = () => { swipe = null; };
-  li.onpointerup = e => {
-    const start = swipe;
-    swipe = null;
-    if (start?.id !== e.pointerId || $('#text').disabled || window.getSelection().toString()) return;
-    if (e.clientX-start.x >= 60 && Math.abs(e.clientY-start.y) < 32) setReply(m);
-  };
-  li.oncontextmenu = e => { swipe = null; if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
+  li.oncontextmenu = e => { if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
   for (const image of li.querySelectorAll('.atts img')) {
     image.tabIndex = 0; image.setAttribute('role','button');
     image.onclick = () => ask(image.alt || 'Image', [], { content: el('img',{src:image.src, alt:image.alt,className:'viewer'}) });
@@ -1613,6 +1639,7 @@ async function navigate(channelId, messageId) {
 async function followLink() {
   const [, ,channel, message] = location.hash.split('/');
   if (location.hash.startsWith('#/chat/')) return navigate(channel,message);
+  if (location.hash.startsWith('#/device/')) { await takeDevice(); return; }
   if (location.hash === '#/discord' && S.me) { history.replaceState(null, '', location.pathname); await copyDiscord(); return; }
   if (location.hash.startsWith('#/template/') && S.me) {
     const code = decodeURIComponent(channel ?? ''); history.replaceState(null, '', location.pathname);
@@ -1628,7 +1655,7 @@ async function followLink() {
     if (await ask(`Join ${card.name}?`, [], { needsOk: true, ok: 'Join', content: el('p', { textContent: `${card.members} ${card.members === 1 ? 'member' : 'members'}. You opened an invite link. Joining shows you its channels and lets its members see you in the member list.` }) })) await joinByCode(code);
   }
 }
-window.addEventListener('hashchange',() => S.token ? followLink() : showInvite());
+window.addEventListener('hashchange',() => S.token ? followLink() : (showInvite(), takeDevice()));
 async function copyLink(channel,message='') {
   try { await navigator.clipboard.writeText(location.origin + location.pathname + '#/chat/' + channel + '/' + message); toast('Link copied'); }
   catch { toast('Clipboard unavailable'); }
@@ -1911,6 +1938,9 @@ $('#composer').addEventListener('submit', async (ev) => {
     const parts = question.split('|').map((x) => x.trim()).filter(Boolean);
     if (parts.length < 3 || parts.length > 11) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('Use /poll Question | option | option (2 to 10 options)'); }
     pollText = ['📊 ' + parts[0], ...parts.slice(1).map((o, i) => `${POLL_NUM[i]} ${o}`)].join('\n'); // the input strips newlines, so carry the poll text separately
+  } else if (/^\/(roll|flip|choose|shrug)\b/i.test(raw) && !S.commands.some((c) => c.name === raw.slice(1).split(/\s/)[0].toLowerCase())) {
+    const text = quickCommand(raw); if (!text) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast(/^\/roll/i.test(raw) ? 'Use /roll 2d20, or just /roll' : 'Use /choose pizza | tacos | sushi'); }
+    pollText = text;
   } else if (raw.startsWith('/') && S.mode === 'community' && S.chan && !isVoice(S.chan.kind)) {
     const [name, ...rest] = raw.slice(1).split(/\s+/), cmd = S.commands.find((c) => c.name === name.toLowerCase() && (!c.channelId || c.channelId === S.chan.id));
     if (cmd) {
@@ -1938,8 +1968,18 @@ $('#composer').addEventListener('submit', async (ev) => {
   if ((!content && !S.staged.length) || !S.chan) return;
   const p = { nonce: crypto.randomUUID(), content, poll:pollOptions, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
   S.pending.set(p.nonce, p); $('#text').value = ''; sizeField(); saveDrafts(); $('#ac').hidden = true; clearReply(); S.staged = []; drawStaged(); render();
-  await trySend(p);
+  await trySend(p); maybeInstall();
 });
+const fair = (n) => { const max = Math.floor(2 ** 32 / n) * n; let x; do x = crypto.getRandomValues(new Uint32Array(1))[0]; while (x >= max); return x % n; };
+function quickCommand(raw) {
+  const [cmd, ...rest] = raw.slice(1).split(/\s+/), arg = rest.join(' ').trim();
+  switch (cmd.toLowerCase()) {
+    case 'flip': return '🪙 ' + (fair(2) ? 'Heads' : 'Tails');
+    case 'shrug': return (arg ? arg + ' ' : '') + '¯\\_(ツ)_/¯';
+    case 'choose': { const o = arg.split('|').map((x) => x.trim()).filter(Boolean); return o.length < 2 ? null : `🎯 ${o[fair(o.length)]} (from ${o.join(', ')})`; }
+    case 'roll': { const m = (arg || '1d6').match(/^(\d{1,2})?d?(\d{1,4})?$/i); if (!m) return null; const [n, sides] = /d/i.test(arg || 'd') ? [Number(m[1] ?? 1), Number(m[2] ?? 6)] : [1, Number(arg)]; if (n < 1 || n > 20 || sides < 2) return null; const r = Array.from({ length: n }, () => 1 + fair(sides)); return `🎲 ${n}d${sides}: ` + (n > 1 ? `${r.join(' + ')} = **${r.reduce((a, b) => a + b)}**` : `**${r[0]}**`); }
+  }
+}
 async function trySend(p) {
   if (p.e2ee) {
     try { const m = await e2eeSend(p.chObj, { t: 'm', text: p.content, reply: p.reply, files: p.files }, p.attachmentIds); if (S.chan?.id === p.chan) { ingest(m,true); await rebuild(); } S.pending.delete(p.nonce); render(); }
@@ -2014,7 +2054,59 @@ $('#searchForm').addEventListener('submit', async (ev) => {
   } else await page();
   if (channel === S.chan) await ask(`Results for “${q}”`, [], {content:box});
 });
-$('#phoneChannels').onclick = () => $('#menu').click();
+for (const [id, name] of [['phoneChannels', 'hash'], ['phoneDms', 'chat'], ['phoneJump', 'search'], ['phoneInbox', 'mail']]) { const b = $('#' + id); b.replaceChildren(el('span', { className: 'tabicon' }, icon(name)), el('span', { textContent: b.textContent })); }
+$('#phoneMe').replaceChildren(el('span', { className: 'tabicon' }), el('span', { textContent: 'You' }));
+const onPhone = matchMedia('(max-width:700px)');
+$('#phoneChannels').onclick = () => { if (S.mode === 'dm' && S.communities.length) { S.mode = 'community'; S.cur = S.communities.find((c) => c.id === recalled('last', 'community')) ?? S.communities[0]; drawNav(); drawSidebar(); if (!$('#channels').classList.contains('open')) $('#menu').click(); } else $('#menu').click(); };
+$('#phoneDms').onclick = () => { S.mode = 'dm'; S.cur = null; drawNav(); drawSidebar(); if (!$('#channels').classList.contains('open')) $('#menu').click(); };
+$('#phoneMe').onclick = () => $('#settings').click();
+// The conversation's name opens everything the small screen has no room for.
+$('#chtitle').onclick = () => {
+  if (!S.chan || !(onPhone.matches || S.chan.dmId)) return;
+  const via = (label, sel) => { const b = $(sel); return b.hidden ? null : btn(label, () => { closeDlg(); b.click(); }); };
+  menu($('#chtitle').textContent, el('div', {}, el('div', { className: 'row' }, via('Pinned messages', '#pinsbtn'), via('Events', '#eventsbtn'), via('Scheduled messages', '#schedbtn'), btn('People', () => { closeDlg(); $('#people').click(); }), S.chan.dmId ? btn('Disappearing messages', () => { closeDlg(); dmExpiry(); }) : null),
+    el('div', { className: 'row' }, via('Invite people', '#invitebtn'), via('Channel settings', '#chanset'))));
+};
+// Thumbs: drag right anywhere in a conversation to pull the servers in, left to put them away, and pull a message left to reply to it.
+{
+  const shell = $('#app'), side = $('#channels'); let g = null;
+  const width = () => 58 + Math.min(290, innerWidth * .82);
+  document.addEventListener('touchstart', (e) => {
+    g = null; if (!onPhone.matches || e.touches.length !== 1 || $('#dlg').open || shell.hidden || e.target.closest('input,textarea,video,audio,pre,.emojis,#phoneNav')) return;
+    g = { x: e.touches[0].clientX, y: e.touches[0].clientY, t: e.timeStamp, open: side.classList.contains('open'), li: e.target.closest('#msgs li[data-id]'), kind: '' };
+  }, { passive: true });
+  document.addEventListener('touchmove', (e) => {
+    if (!g) return; const dx = e.touches[0].clientX - g.x, dy = e.touches[0].clientY - g.y;
+    if (!g.kind) {
+      if (Math.hypot(dx, dy) < 9) return;
+      if (Math.abs(dx) < Math.abs(dy) * 1.4) { g = null; return; }
+      g.kind = g.open === dx < 0 ? 'drawer' : !g.open && g.li && !$('#text').disabled && !g.li.querySelector('.del') ? 'reply' : 'none';
+      if (g.kind === 'drawer') shell.classList.add('dragging'); if (g.kind === 'reply') g.li.classList.add('pull');
+    }
+    g.dx = dx;
+    if (g.kind === 'drawer') shell.style.setProperty('--drag', Math.max(-width(), Math.min(0, (g.open ? 0 : -width()) + dx)) + 'px');
+    if (g.kind === 'reply') { const p = Math.max(-84, Math.min(0, dx * .6)), ready = p <= -44; if (ready && !g.ready) navigator.vibrate?.(8); g.ready = ready; g.li.classList.toggle('ready', ready); g.li.style.setProperty('--pull', p + 'px'); }
+  }, { passive: true });
+  const done = (e) => {
+    const q = g; g = null; if (!q?.kind) return;
+    if (q.kind === 'drawer') {
+      const fast = Math.abs(q.dx) / Math.max(1, e.timeStamp - q.t) > .45, go = e.type !== 'touchcancel' && (fast || Math.abs(q.dx) > width() * .38), open = go ? !q.open : q.open;
+      shell.classList.remove('dragging'); side.classList.toggle('open', open); $('#menu').setAttribute('aria-expanded', String(open)); if (open && !q.open) document.activeElement?.blur();
+    }
+    if (q.kind === 'reply') { q.li.classList.remove('pull', 'ready'); q.li.style.removeProperty('--pull'); const m = S.msgs.get(q.li.dataset.id); if (q.ready && m && e.type !== 'touchcancel') setReply(m); }
+  };
+  document.addEventListener('touchend', done); document.addEventListener('touchcancel', done);
+}
+// Installing: Android offers it itself, an iPhone needs to be told where the button is.
+let installer = null; addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installer = e; });
+const installed = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+async function installApp() {
+  if ($('#dlg').open) closeDlg();
+  if (installer) { installer.prompt(); installer = null; return; }
+  await ask('Put Converune on your phone', [], { cancel: 'Close', content: el('ol', { className: 'steps' }, ...(APPLE_TOUCH ? ['Open this page in Safari', 'Tap the Share button', 'Choose Add to Home Screen, then Add', 'Open it from there: it fills the screen and can send notifications'] : ['Open your browser menu', 'Choose Install app or Add to Home screen']).map((t) => el('li', { textContent: t }))) });
+}
+let sentHere = 0;
+function maybeInstall() { if (++sentHere === 3 && onPhone.matches && !installed() && !localStorage.getItem('cc_install_shown')) { localStorage.setItem('cc_install_shown', '1'); setTimeout(() => { if (!$('#dlg').open) installApp(); }, 1200); } }
 $('#phoneJump').onclick = () => quickSwitch();
 $('#phoneInbox').onclick = () => $('#inbox').click();
 const closeDrawer = () => { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); };
@@ -2072,7 +2164,7 @@ const inviteLink = (code) => location.origin + BASE + '/i/' + encodeURIComponent
 const inviteCode = (v) => { const t = String(v).trim(); const m = t.match(/#\/invite\/([\w-]+)/); return m ? decodeURIComponent(m[1]) : t.replace(/^.*\//, ''); };
 // Refresh and land in one community. Setting S.cur first makes refresh() pick it, so no second pick races it.
 async function goToCommunity(id) { S.mode = 'community'; S.cur = { id }; S.chan = null; await refresh(); if (S.cur?.id !== id) pick(id); }
-async function joinByCode(code) { try { const c = await api('POST', `/invites/${encodeURIComponent(code)}/join`); S.e2ee?.gone.delete(c.id); await goToCommunity(c.id); toast('Joined ' + c.name); } catch (e) { if (e.message === 'banned' && e.data?.communityId) return appealDialog(e.data.communityId); toast(e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message); } }
+async function joinByCode(code) { try { const c = await api('POST', `/invites/${encodeURIComponent(code)}/join`); S.e2ee?.gone.delete(c.id); await goToCommunity(c.id); toast('Joined ' + c.name); } catch (e) { if (e.message === 'banned' && e.data?.communityId) return appealDialog(e.data.communityId); if (e.data?.guest) { toast(e.message); await keepAccount(); if (S.me.passwordSet) return joinByCode(code); return; } toast(e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message); } }
 // A banned person can ask the community's admins to lift the ban. Shows an earlier answer instead of a second form while one is waiting.
 async function appealDialog(communityId) {
   let mine = []; try { mine = (await api('GET', '/appeals')).appeals.filter((a) => a.communityId === communityId); } catch {}
@@ -2487,6 +2579,8 @@ $('#settings').onclick = async () => {
       el('p', { className: 'fine', textContent: 'Push notifications tell you something new happened while Converune is closed. They never include message text or names. They need a browser that supports Web Push and a push service chosen by your browser, which learns only that a notification was sent.' }),
       lab('Alert me for', sel('notify', [['all', 'Every message'], ['mentions', 'Mentions and direct messages only'], ['none', 'Nothing']], prefs.notify)),
       el('div', { className: 'row' }, lab('Quiet hours from', quiet('quietFrom')), lab('until', quiet('quietTo'))),
+      btn('Open on my phone or another device', openOnPhone),
+      installed() ? null : btn('Install Converune on this device', installApp),
       btn('Enable desktop notifications', async () => toast(('Notification' in window ? await Notification.requestPermission() : 'unsupported') === 'granted' ? 'Enabled' : 'Not enabled')),
       el('details', {}, el('summary', { textContent: 'Muted channels' }), ...allChans.map(([id, name]) => el('label', {}, el('input', { type: 'checkbox', checked: prefs.muted.includes(id), onchange: (e) => { prefs.muted = e.target.checked ? [...prefs.muted, id] : prefs.muted.filter((x) => x !== id); savePrefs(); drawNav(); drawSidebar(); updateTitle(); } }), ' ' + name))),
       section('Account · ' + user.username),
@@ -2629,10 +2723,14 @@ function connect() {
         if (e.type === 'message.create' && e.message.quiet === 2) { heard.set(e.message.channelId, e.message.seq); runE2ee(); }
         break;
       case 'channel.update': {
+        const dm = S.dms.find((x) => x.id === e.communityId);
+        if (dm) { dm.expireHours = e.channel.expireHours; if (S.chan?.dmId === dm.id) { S.chan.expireHours = dm.expireHours; drawExpiry(); } toast(`${e.by === S.me.id ? 'You' : S.names.get(e.by) ?? 'Someone'} set messages with ${dmName(dm)} to ${dm.expireHours ? 'disappear after ' + expiryText(dm.expireHours) : 'stay'}`); break; }
         const c = S.communities.find((x) => x.id === e.communityId), ch = c?.channels.find((x) => x.id === e.channel.id);
-        if (ch) { Object.assign(ch, e.channel); if (S.chan?.id === ch.id) { Object.assign(S.chan, e.channel); $('#chtitle').textContent = '# ' + ch.name; $('#chtopic').textContent = ch.topic ?? ''; } drawSidebar(); }
+        if (ch) { Object.assign(ch, e.channel); if (S.chan?.id === ch.id) { Object.assign(S.chan, e.channel); $('#chtitle').textContent = '# ' + ch.name; $('#chtopic').textContent = ch.topic ?? ''; drawExpiry(); } drawSidebar(); }
         break;
       }
+      case 'channel.expire': dropExpired(e.channelId, e.before); localIndex?.forget(e.channelId).catch(() => {}); break;
+      case 'device.signin': toast('You signed in on another device'); break;
       case 'avatar': refreshMembersSoon(true); break;
       case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else toast('Your friends list changed'); break;
       case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); if (S.chan) render(); } break; }

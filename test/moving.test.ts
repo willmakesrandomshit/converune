@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { createApp } from '../src/server.ts';
 import { layoutFrom, templateCode } from '../src/discord.ts';
@@ -88,4 +92,29 @@ test('joining from an invite needs only a name, and the account can be kept', as
     assert.equal((await call(base, 'POST', '/login', null, { username: 'Sam', password: 'a-long-password' })).status, 200);
     assert.equal((await call(base, 'GET', '/me', sam.token)).data.user.passwordSet, true);
   } finally { await app.close(); }
+});
+
+test('guests: a name is enough, two communities at a time, and everyone starts in the official one', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-official-')), dbPath = join(dir, 'c.db');
+  let app = await createApp({ rateLimit: false, dbPath }), base = `http://localhost:${app.port}`;
+  try {
+    const boss = await reg(base, 'boss'), early = await reg(base, 'early'); await app.close();
+    const cli = () => execFileSync(process.execPath, [join(import.meta.dirname, '../src/cli.ts'), 'official', 'boss'], { env: { ...process.env, DB_PATH: dbPath }, stdio: 'pipe' }).toString();
+    assert.match(cli(), /with 2 member/); assert.throws(cli);
+    app = await createApp({ rateLimit: false, dbPath }); base = `http://localhost:${app.port}`;
+    const list = async (t: string) => (await call(base, 'GET', '/communities', t)).data.communities;
+    assert.deepEqual((await list(early.token)).map((c: any) => [c.name, c.official]), [['Converune', true]]);
+    const guest = (await call(base, 'POST', '/register', null, { quick: true, name: 'Wren' })).data, home = (await list(guest.token))[0];
+    assert.equal(home.name, 'Converune'); const lobby = home.channels.find((c: any) => c.name === 'lobby'), news = home.channels.find((c: any) => c.name === 'news');
+    assert.equal((await call(base, 'POST', `/channels/${lobby.id}/messages`, guest.token, { content: 'hello' })).status, 201);
+    assert.equal((await call(base, 'POST', `/channels/${news.id}/messages`, guest.token, { content: 'hello' })).status, 403);
+    const codes: string[][] = []; for (const name of ['A', 'B', 'C']) { const c = (await call(base, 'POST', '/communities', boss.token, { name, encrypted: false })).data; codes.push([c.id, (await call(base, 'POST', `/communities/${c.id}/invites`, boss.token, {})).data.code]); }
+    const go = (i: number) => call(base, 'POST', `/invites/${codes[i][1]}/join`, guest.token);
+    assert.equal((await go(0)).status, 200); assert.equal((await go(1)).status, 200); assert.equal((await go(0)).status, 200, 'already in it');
+    const full = await go(2); assert.equal(full.status, 403); assert.equal(full.data.guest, true);
+    assert.equal((await call(base, 'POST', '/communities', guest.token, { name: 'Mine' })).status, 403);
+    await call(base, 'POST', `/communities/${codes[0][0]}/leave`, guest.token, {}); assert.equal((await go(2)).status, 200);
+    await call(base, 'POST', '/me/password', guest.token, { newPassword: 'a-long-password' }); assert.equal((await go(0)).status, 200, 'no limit with a password');
+    await call(base, 'POST', `/communities/${home.id}/leave`, early.token, {}); assert.equal((await list(early.token)).length, 0, 'anyone can leave');
+  } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });

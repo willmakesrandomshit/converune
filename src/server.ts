@@ -246,13 +246,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const esc = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
   function channelsOf(cid: string, uid: string) {
     const uname = one<{ username: string }>('SELECT username FROM users WHERE id = ?', uid)!.username;
-    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null }>('SELECT id, name, kind, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
+    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null; expire_hours: number }>('SELECT id, name, kind, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id, expire_hours FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND quiet = 0', ch.id, last, uid)!.n;
       const roleLikes = roleIdsOf(cid, uid).map((id) => `%<@&${esc(id)}>%`);
       const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')})`, ch.id, last, uid, `%@${esc(uname)}%`, ...roleLikes)!.n : 0;
-      return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, autoArchiveDays: ch.auto_archive_days, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
+      return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, autoArchiveDays: ch.auto_archive_days, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, expireHours: ch.expire_hours, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
     });
   }
   function dmRequest(cid:string, uid:string): string | null {
@@ -262,7 +262,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const ch = one<{ id: string }>("SELECT id FROM channels WHERE community_id = ? AND kind = 'text'", c.id)!;
     const cs = channelsOf(c.id, uid).find((x) => x.id === ch.id);
     const row = one<any>('SELECT owner_id, e2ee, mls_ready, mls_epoch FROM communities WHERE id = ?', c.id);
-    return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
+    return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, expireHours: cs?.expireHours ?? 0, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
   const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
@@ -271,6 +271,39 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const token = randomBytes(32).toString('base64url');
     run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent) VALUES (?,?,?,?,?)', sha(token), uid, now(), ttl ? now() + ttl : null, ua?.slice(0, 200) ?? null);
     return token;
+  }
+  // Disappearing messages: after this many hours the rows and files are gone from the server, and open apps drop them too.
+  const EXPIRY = [0, 1, 24, 168, 720];
+  function setExpiry(chId: string, hours: unknown) {
+    if (!EXPIRY.includes(hours as number)) throw new HttpError(400, 'choose 1 hour, 1 day, 1 week, 30 days or off');
+    run('UPDATE channels SET expire_hours = ? WHERE id = ?', hours, chId); expireMessages();
+  }
+  function expireMessages() {
+    for (const ch of all<any>('SELECT id, community_id, expire_hours FROM channels WHERE expire_hours > 0')) {
+      const before = now() - ch.expire_hours * 3600_000;
+      if (!one('SELECT 1 FROM messages WHERE channel_id = ? AND created_at < ? LIMIT 1', ch.id, before)) continue;
+      const files = all<{ id: string }>('SELECT a.id FROM attachments a JOIN messages m ON m.id = a.message_id WHERE m.channel_id = ? AND m.created_at < ?', ch.id, before);
+      run('DELETE FROM messages WHERE channel_id = ? AND created_at < ?', ch.id, before);
+      for (const f of files) rmFile(f.id);
+      broadcast(ch.community_id, { type: 'channel.expire', channelId: ch.id, before });
+    }
+  }
+  // One-time links that sign the same account in on another device. Kept in memory only, for two minutes.
+  const deviceLinks = new Map<string, { uid: string; until: number }>();
+  const linkOwner = (code: string) => { const l = deviceLinks.get(sha(code)); return l && l.until > now() ? one<any>('SELECT id, username FROM users WHERE id = ? AND deleted_at IS NULL AND suspended = 0', l.uid) : null; };
+  // The server's own community (set by the operator CLI). Every new account starts in it; anyone may leave.
+  const officialId = () => one<{ v: string }>("SELECT v FROM kv WHERE k = 'official' AND v IN (SELECT id FROM communities)")?.v ?? null;
+  function joinOfficial(uid: string) {
+    const cid = officialId(); if (!cid) return;
+    run("INSERT OR IGNORE INTO members (community_id, user_id, role, joined_at) VALUES (?,?,'member',?)", cid, uid, now());
+    broadcast(cid, { type: 'member.join', communityId: cid, user: one('SELECT id, username FROM users WHERE id = ?', uid) });
+  }
+  // Guests (no password yet) can be in two communities at a time, not counting the official one.
+  const GUEST_COMMUNITIES = 2;
+  function checkGuest(uid: string) {
+    if (!one('SELECT 1 FROM users WHERE id = ? AND pw_unset = 1', uid)) return;
+    const n = one<{ n: number }>("SELECT COUNT(*) AS n FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.kind = 'community' AND c.id != ?", uid, officialId() ?? '')!.n;
+    if (n >= GUEST_COMMUNITIES) throw new HttpError(403, `Guests can be in ${GUEST_COMMUNITIES} communities at a time. Set a password to join more, or leave one first`, { guest: true });
   }
   function findInvite(code: string): { community_id: string; code_hash: string | null } | null {
     const inv = one<any>('SELECT * FROM invites WHERE code_hash = ?', sha(code));
@@ -599,14 +632,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 100, 3600_000);
       const b = await jbody(req);
       if (b.quick === true) {
-        // Straight in from an invite: a name is enough. There is no password until the person sets one, so nobody can sign in to it elsewhere.
-        if (!findInvite(String(b.invite ?? ''))) throw new HttpError(404, 'invalid invite');
+        // A guest: a name is enough. There is no password until the person sets one, so nobody can sign in to it elsewhere.
+        if (b.invite !== undefined && !findInvite(String(b.invite))) throw new HttpError(404, 'invalid invite');
         const shown = str(b.name, 1, 40, 'name'), plain = shown.normalize('NFKD').replace(/[^A-Za-z0-9_]+/g, '').slice(0, 26);
         const free = (n: string) => n.length >= 3 && !RESERVED.has(n.toLowerCase()) && !/^(deleted_|wh_|demo_)/i.test(n) && !one('SELECT 1 FROM users WHERE username = ?', n);
         const stem = plain.length >= 3 && !/^(deleted_|wh_|demo_)/i.test(plain) ? plain : 'guest';
         let username = plain; while (!free(username)) username = stem + randomInt(100, 100_000);
         const id = randomUUID();
         run('INSERT INTO users (id, username, pw_hash, created_at, display_name, pw_unset) VALUES (?,?,?,?,?,1)', id, username, 'unset', now(), shown === username ? null : shown);
+        joinOfficial(id);
         return [201, { token: newSession(id, req.headers['user-agent']), user: { id, username } }];
       }
       const username = validName(b.username);
@@ -616,7 +650,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (one('SELECT 1 FROM users WHERE username = ?', username)) throw new HttpError(409, 'username taken');
       const id = randomUUID(), recoveryCode = newRecoveryCode();
       run('INSERT INTO users (id, username, pw_hash, created_at, recovery_hash, ephemeral) VALUES (?,?,?,?,?,?)', id, username, await hashPassword(pw), now(), sha(recoveryCode.replace(/-/g, '')), demo ? 1 : 0);
+      if (!demo) joinOfficial(id);
       return [201, { token: newSession(id, req.headers['user-agent']), user: { id, username }, recoveryCode }];
+    }
+    if ((method === 'GET' || method === 'POST') && m(`/device-links/${ID}`)) {
+      lim(`auth:${ip}`, 20, 60_000);
+      const u = linkOwner(r![1]); if (!u) throw new HttpError(404, 'This code has run out. Make a new one on your other device');
+      if (method === 'GET') return [200, { username: u.username }];
+      deviceLinks.delete(sha(r![1]));
+      const token = newSession(u.id, req.headers['user-agent']);
+      notifyUser(u.id, { type: 'device.signin' });
+      return [201, { token, user: { id: u.id, username: u.username } }];
     }
     if (method === 'GET' && m(`/invites/${ID}`)) {
       lim(`invite:${ip}`, 60, 60_000);
@@ -770,7 +814,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const nsfw = b.nsfw === undefined ? cur.nsfw : (b.nsfw ? 1 : 0);
       run('UPDATE channels SET name = ?, topic = ?, slowmode = ?, nsfw = ? WHERE id = ?', name, topic, slowmode, nsfw, ch.id);
       audit(ch.community_id, user.id, 'channel.update', ch.id, name);
-      const channel = { id: ch.id, name, topic, slowmode, nsfw: !!nsfw };
+      if (b.expireHours !== undefined) setExpiry(ch.id, b.expireHours);
+      const channel = { id: ch.id, name, topic, slowmode, nsfw: !!nsfw, expireHours: one<any>('SELECT expire_hours AS h FROM channels WHERE id = ?', ch.id).h };
       broadcast(ch.community_id, { type: 'channel.update', communityId: ch.community_id, channel });
       return [200, channel];
     }
@@ -1386,6 +1431,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       run('UPDATE users SET totp_enabled = 0, totp_secret = NULL WHERE id = ?', user.id);
       return [200, { ok: true }];
     }
+    if (method === 'POST' && path === '/me/device-links') {
+      if (user.is_bot) throw new HttpError(403, 'not for bots');
+      lim(`devlink:${user.id}`, 10, 600_000);
+      for (const [k, l] of deviceLinks) if (l.until <= now() || l.uid === user.id) deviceLinks.delete(k);
+      const code = randomBytes(24).toString('base64url'); deviceLinks.set(sha(code), { uid: user.id, until: now() + 120_000 });
+      return [201, { code, seconds: 120 }];
+    }
     if (method === 'POST' && path === '/me/password') {
       lim(`pw:${user.id}`, 10, 600_000);
       const b = await jbody(req), u = fullUser();
@@ -1501,7 +1553,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- communities ----
     if (method === 'GET' && path === '/communities') {
       const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
-      return [200, { communities: cs.map((c) => ({ ...c, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, hasInfo: !c.e2ee || !!one('SELECT 1 FROM mls_info i JOIN communities k ON k.id=i.community_id WHERE i.community_id=? AND i.epoch=k.mls_epoch', c.id), channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)), roleIds: roleIdsOf(c.id, user.id), roles: all('SELECT id, name, color FROM roles WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
+      const official = officialId();
+      return [200, { communities: cs.map((c) => ({ ...c, official: c.id === official || undefined, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, hasInfo: !c.e2ee || !!one('SELECT 1 FROM mls_info i JOIN communities k ON k.id=i.community_id WHERE i.community_id=? AND i.epoch=k.mls_epoch', c.id), channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)), roleIds: roleIdsOf(c.id, user.id), roles: all('SELECT id, name, color FROM roles WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
     }
     if (method === 'GET' && path === '/community-templates') {
       return [200, { templates: COMMUNITY_TEMPLATES }];
@@ -1513,7 +1566,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { code, name: layout.name, sections: layout.sections.map((x) => ({ category: x.category, channels: x.channels.map(([name, kind, extra]) => ({ name, kind, private: !!extra?.overrides?.some((o) => o[0] === 'everyone' && o[1] === -1) })) })), roles: layout.roles.map((x) => ({ name: x.name, color: x.color })), channels: chans.length, skipped: layout.skipped }];
     }
     if (method === 'POST' && path === '/communities') {
-      lim(`mk:${user.id}`, 10, 3600_000);
+      lim(`mk:${user.id}`, 10, 3600_000); checkGuest(user.id);
       const b = await jbody(req);
       const name = str(b.name, 1, 64, 'name');
       const cid = randomUUID(), chid = randomUUID(), t = now();
@@ -1570,7 +1623,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { code, sections, roles }];
     }
     if (method === 'POST' && path === '/communities/import') {
-      lim(`mk:${user.id}`, 10, 3600_000);
+      lim(`mk:${user.id}`, 10, 3600_000); checkGuest(user.id);
       const b = await jbody(req);
       if (b.format !== 'converune-structure-v1' && b.format !== 'concord-structure-v1') throw new HttpError(400, 'unsupported format');
       const name = str(b.name, 1, 64, 'name');
@@ -1600,7 +1653,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!c) throw new HttpError(404, 'not found');
       if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', c.id, user.id)) throw new HttpError(403, 'banned', { communityId: c.id });
       if (!role(c.id, user.id)) {
-        checkJoin(c.id);
+        checkGuest(user.id); checkJoin(c.id);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', c.id, user.id, 'member', now());
         mlsJoined(c.id, user.id);
         broadcast(c.id, { type: 'member.join', communityId: c.id, user: { id: user.id, username: user.username } });
@@ -1746,7 +1799,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!inv) throw new HttpError(404, 'invalid invite');
       if (one('SELECT 1 FROM bans WHERE community_id = ? AND user_id = ?', inv.community_id, user.id)) throw new HttpError(403, 'banned', { communityId: inv.community_id });
       if (!role(inv.community_id, user.id)) {
-        checkJoin(inv.community_id);
+        checkGuest(user.id); checkJoin(inv.community_id);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', inv.community_id, user.id, 'member', now());
         if (inv.code_hash) run('UPDATE invites SET uses = uses + 1 WHERE code_hash = ?', inv.code_hash);
         mlsJoined(inv.community_id, user.id);
@@ -2148,6 +2201,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         members:all('SELECT user_id AS id FROM members WHERE community_id=?',cid),
         messages:rows.map(row => ({id:row.id,seq:row.seq,authorId:row.author_id,ciphertext:Buffer.from(row.ciphertext).toString('base64')})),
         change:change && {deviceChange:JSON.parse(change.device_change),author:change.author_id,data:Buffer.from(change.data).toString('base64')}}];
+    }
+    if (method === 'PUT' && m(`/dms/${ID}/expiry`)) {
+      requireRole(r![1], user.id, 'member'); if (commKind(r![1]) === 'community' || dmRequest(r![1], user.id)) throw new HttpError(404, 'not found');
+      lim(`expiry:${user.id}`, 20, 600_000);
+      const ch = one<any>("SELECT id FROM channels WHERE community_id = ? AND kind = 'text'", r![1]), hours = (await jbody(req)).hours; setExpiry(ch.id, hours);
+      broadcast(r![1], { type: 'channel.update', communityId: r![1], channel: { id: ch.id, expireHours: hours }, by: user.id });
+      return [200, { expireHours: hours }];
     }
     if (method === 'POST' && m(`/dms/${ID}/changes`)) {
       const cid = r![1], b = await jbody(req);
@@ -2570,7 +2630,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }
 
   // ---------- static ----------
-  const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.webmanifest': 'application/manifest+json' };
+  const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.xml': 'application/xml; charset=utf-8', '.webmanifest': 'application/manifest+json' };
   const SEC: Record<string, string> = {
     'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'microphone=(self), camera=(self), display-capture=(self), geolocation=()',
@@ -2783,6 +2843,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   backup();
   const backupTimer = opts.backupDir ? setInterval(backup, 6 * 3600_000) : null;
   // throwaway demo accounts (website live demo) never outlive 30 minutes, even if the visitor closes the tab
+  const expiryTimer = setInterval(() => { try { expireMessages(); } catch (e) { console.error('expiry sweep failed', e); } }, 60_000);
   const sweepDemo = () => {
     run('DELETE FROM device_requests WHERE expires<=?',now());
     try { for (const u of all<{ id: string }>('SELECT id FROM users WHERE ephemeral = 1 AND deleted_at IS NULL AND created_at < ?', now() - 30 * 60_000)) tx(() => removeUserData(u.id)); }
@@ -2817,7 +2878,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     server, port,
     archiveQuietThreads, deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
     close: () => new Promise<void>((done) => {
-      media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
+      media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(expiryTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       wss.close(() => server.close(async () => { await blobs?.close(); db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),

@@ -2,10 +2,10 @@
 <html lang="en" data-theme="auto" data-density="comfortable" data-font="sans">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="base" content="%BASE%">
 <title>Converune</title>
-<link rel="manifest" href="%BASE%/manifest.webmanifest"><meta name="theme-color" content="#0A0F22"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><meta name="apple-mobile-web-app-title" content="Converune"><link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/app.css">
+<link rel="manifest" href="%BASE%/manifest.webmanifest"><meta name="theme-color" content="#061B18"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"><meta name="apple-mobile-web-app-title" content="Converune"><link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="stylesheet" href="%BASE%/assets/app.css">
 </head>
 <body>
 <a class="skip" href="#text">Skip to message box</a>
@@ -16,17 +16,18 @@
   <div class="row"><button id="bootretry">Reload</button><button id="bootreset" class="ghost">Reset local data and reload</button></div>
 </main>
 <noscript><p class="nojs">Converune needs JavaScript to run. It has no trackers and loads nothing from other sites.</p></noscript>
+<canvas id="night" hidden aria-hidden="true"></canvas>
 <main id="auth" hidden>
   <a class="back" href="%BASE%/">&larr; Converune home</a>
   <div class="logo"><svg class="mark" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 10 32 33M52 18 32 33M32 33V56"/><circle cx="32" cy="33" r="7.5"/></svg><h1>Converune</h1></div>
   <form id="joinForm" hidden>
-    <p class="tag">You are invited to</p>
+    <p class="tag" id="joinTag">You are invited to</p>
     <h2 id="joinName"></h2>
     <p id="joinAbout" class="fine"></p>
     <label>What should people call you? <input name="name" autocomplete="nickname" required maxlength="40" enterkeyhint="go"></label>
     <button id="joinGo">Join</button>
     <p id="joinErr" role="alert"></p>
-    <p class="fine">No email, phone number or password needed. You can set a password later to keep your account. By joining you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>.</p>
+    <p class="fine">No email, phone number or password needed. Guests can be in 2 communities; set a password any time to keep the account and join more. By joining you agree to the <a href="%BASE%/legal/terms">Terms</a>, <a href="%BASE%/legal/privacy">Privacy Policy</a> and <a href="%BASE%/legal/guidelines">Guidelines</a>.</p>
     <button type="button" id="joinSignIn" class="link">I already have an account</button>
   </form>
   <p class="tag" id="authTag">Public alpha. Your community, your rules. No ads, no tracking.</p>
@@ -35,6 +36,7 @@
     <label>Password <input name="password" type="password" autocomplete="current-password" required minlength="10" maxlength="200"></label>
     <label id="totpRow" hidden>Two-factor code <input name="totp" inputmode="numeric" autocomplete="one-time-code" maxlength="6"></label>
     <div class="row"><button value="login">Sign in</button><button value="register" class="ghost">Create account</button></div>
+    <button type="button" id="guestBtn" class="ghost">Just type a name instead</button>
     <button type="button" id="keyLogin" hidden>Sign in with a passkey</button>
     <p id="authErr" role="alert"></p>
     <p class="fine"><button type="button" id="forgot" class="link">Forgot password? Use a recovery code</button></p>
@@ -76,6 +78,7 @@
     <div id="forum" hidden></div>
     <ol id="msgs" aria-live="polite" aria-label="Messages"></ol>
     <button id="present" hidden>Jump to present ↓</button>
+    <div id="expirybar" hidden></div>
     <div id="replybar" hidden><span id="replytext"></span><button id="replycancel" class="ghost" aria-label="Cancel reply">&times;</button></div>
     <div id="staged"></div>
     <div id="typing" role="status" aria-live="polite"></div>
@@ -87,10 +90,12 @@
       <button id="recordNote" type="button" class="ghost icon" aria-label="Voice note"></button>
       <button id="send">Send</button>
     </form>
-    <nav id="phoneNav" aria-label="Chat shortcuts">
-      <button class="ghost" id="phoneChannels">Channels</button>
+    <nav id="phoneNav" aria-label="Main">
+      <button class="ghost" id="phoneChannels">Servers</button>
+      <button class="ghost" id="phoneDms">Messages</button>
       <button class="ghost" id="phoneJump">Jump to</button>
       <button class="ghost" id="phoneInbox">Inbox</button>
+      <button class="ghost" id="phoneMe">You</button>
     </nav>
   </section>
   <aside id="members" aria-label="Members"></aside>

@@ -85,9 +85,7 @@ try {
   await page.waitForSelector('dialog .qsi');
   await page.keyboard.press('Escape');
   const lastBody = page.locator('#msgs li[data-id] .body').last();
-  for (const [type,clientX] of [['pointerdown',90],['pointerup',175]] as const) {
-    await lastBody.dispatchEvent(type,{pointerId:3,pointerType:'touch',isPrimary:true,clientX,clientY:140});
-  }
+  await lastBody.evaluate((el) => { const fire = (type: string, x: number) => { const t = new Touch({ identifier: 3, target: el, clientX: x, clientY: 140 }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, touches: type === 'touchend' ? [] : [t], changedTouches: [t] })); }; fire('touchstart', 300); for (let x = 280; x >= 160; x -= 20) fire('touchmove', x); fire('touchend', 160); });
   await page.waitForSelector('#replybar:has-text("Midnight")');
   await page.click('#replycancel');
   await page.click('#phoneInbox');

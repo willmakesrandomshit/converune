@@ -7,6 +7,8 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Feature | Status | Notes |
 |---|---|---|
 | Register / log in / log out | Yes | Username + password (scrypt). No email required. |
+| Guests | Yes | A name is enough. No password until they set one, two communities at a time besides the official one. The account is lost if they sign out without a password. |
+| Sign in on another device by code | Yes | A QR code or link, one use, two minutes. |
 | Two-factor authentication (TOTP) + recovery code | Yes | Recovery code rotation and single-use recovery. |
 | Passkeys | Partial | Explicit server origin and browser support required. Registration and login tested with a virtual authenticator. |
 | Active sessions list + revoke | Yes | |
@@ -68,6 +70,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Mentions (@user, @everyone, @here) with unread badge | Yes | Detected on the client, so it also works for encrypted channels. `@here` alerts people who are connected when it is sent and is not counted as an unread mention later. Start a message with `@silent` to send it without alerts. |
 | Role mentions, channel links | Yes | Type @ to pick a role; holders are alerted and see it highlighted, and unread mention counts include it in unencrypted communities (in encrypted ones the mention is detected on your device). Any member can mention a role; there is no per-role "mentionable" switch yet, and auto-moderation's mention limit counts role mentions. Channel autocomplete and links for simple names. |
 | Pins | Yes | |
+| Disappearing messages | Yes | 1 hour to 30 days, per channel or direct chat. Rows and files are deleted on the server every minute, and open apps drop them. Backups keep them until rotated. Not in Discord. |
 | Typing indicators | Yes | |
 | Attachments / images (E2EE) | Yes | Up to four supported images, audio clips or videos. Encrypted in DMs and encrypted communities. JPEG photos and MP4, MOV and M4A recordings lose their location, time and device details on your device before sending, and photos over the limit are made smaller. Other files, including PNG, WebP and WebM, are sent as they are. |
 | Image previews inline | Yes | |

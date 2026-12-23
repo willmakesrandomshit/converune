@@ -22,6 +22,21 @@ try {
   await p.tap('#phoneChannels'); await p.waitForSelector('#communities button:visible');
   await p.touchscreen.tap(380, 300); await p.waitForFunction(() => !document.querySelector('#channels')!.classList.contains('open'));
   await p.tap('#searchbtn'); await p.waitForSelector('#search:focus'); await p.tap('#searchbtn');
+  // Thumbs.
+  const drag = (sel: string, dx: number, lift = true) => p.evaluate(([sel, dx, lift]) => {
+    const t = document.querySelector(sel as string)!, r = t.getBoundingClientRect(), x = r.x + r.width / 2, y = Math.max(80, r.y + 8);
+    const fire = (type: string, at: number) => { const touch = new Touch({ identifier: 1, target: t, clientX: at, clientY: y }); t.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [touch], changedTouches: [touch] })); };
+    fire('touchstart', x); for (let i = 1; i <= 8; i++) fire('touchmove', x + (dx as number) * i / 8); if (lift) fire('touchend', x + (dx as number));
+  }, [sel, dx, lift] as const);
+  const open = () => p.evaluate(() => document.querySelector('#channels')!.classList.contains('open'));
+  await drag('#msgs li[data-id]:last-child .body', 30); assert.equal(await open(), true, 'a quick flick right opens the servers');
+  await drag('#clist', -260); assert.equal(await open(), false, 'and left closes them'); await p.waitForTimeout(250);
+  await drag('#msgs li[data-id]:last-child .body', -120); await p.waitForSelector('#replybar:not([hidden])'); await p.tap('#replycancel');
+  await drag('#msgs li[data-id]:last-child .body', -30); assert.equal(await p.isVisible('#replybar'), false, 'a small pull does nothing');
+  await p.tap('#chtitle'); await p.waitForSelector('dialog[open].asMenu :text("Pinned messages")'); await p.tap('#dlgCancel');
+  await p.tap('#phoneDms'); await p.waitForSelector('#cname:has-text("Direct messages")'); await p.tap('#phoneMe', { force: true }).catch(() => {}); await p.evaluate(() => (document.querySelector('#dlg') as HTMLDialogElement).open && (document.querySelector('#dlg') as HTMLDialogElement).close());
+  await p.evaluate(() => (document.querySelector('#phoneChannels') as HTMLElement).click()); await p.waitForSelector('#cname:has-text("Lantern Club")'); if (await open()) await p.touchscreen.tap(380, 300);
+  if (process.env.SHOTS) { await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/ph1.png' }); await p.tap('#chtitle'); await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/ph2.png' }); await p.tap('#dlgCancel'); await p.tap('#phoneChannels'); await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/ph3.png' }); await p.touchscreen.tap(380, 300); }
   // A sideways photo over the 10 MB limit for pictures, with a place and a phone model inside.
   const raw = Buffer.from(await p.evaluate(async () => {
     const cv = document.createElement('canvas'); cv.width = 4800; cv.height = 3600; const x = cv.getContext('2d')!, d = x.createImageData(4800, 3600);

@@ -54,4 +54,5 @@ if (process.env.EXTRA) {
   await p.keyboard.press('Escape');
   await shot('mobile-settings', 'dark', 390, 760, async (pg) => { await pg.evaluate(() => (document.querySelector('#settings') as HTMLElement).click()); await pg.waitForSelector('dialog[open] .setnav'); });
 }
+{ const o = await browser.newPage({ viewport: { width: 1200, height: 630 }, colorScheme: 'dark' }); await o.goto(`${base}/converune/`); await o.fill('#enterName', 'Otis'); await o.waitForTimeout(1500); await o.screenshot({ path: 'public/assets/brand/og.png' }); }
 await browser.close(); await app.close(); console.log('screenshots written to', out);

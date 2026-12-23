@@ -12,12 +12,13 @@
     "start": "node src/main.ts",
     "test": "node --test --test-force-exit \"test/*.test.ts\"",
     "typecheck": "tsc -p .",
-    "e2e": "node e2e/two-users.e2e.ts && node e2e/features.e2e.ts && node e2e/workspace.e2e.ts && node e2e/forward.e2e.ts && node e2e/passkeys.e2e.ts && node e2e/accessibility.e2e.ts && node e2e/background.e2e.ts && node e2e/device.e2e.ts && node e2e/dm-devices.e2e.ts && node e2e/phone.e2e.ts && node e2e/moving.e2e.ts && node e2e/safari.e2e.ts && node e2e/admin.e2e.ts && node e2e/parity.e2e.ts && node e2e/platform.e2e.ts",
+    "e2e": "node e2e/front.e2e.ts && node e2e/two-users.e2e.ts && node e2e/features.e2e.ts && node e2e/workspace.e2e.ts && node e2e/forward.e2e.ts && node e2e/passkeys.e2e.ts && node e2e/accessibility.e2e.ts && node e2e/background.e2e.ts && node e2e/device.e2e.ts && node e2e/dm-devices.e2e.ts && node e2e/phone.e2e.ts && node e2e/moving.e2e.ts && node e2e/safari.e2e.ts && node e2e/admin.e2e.ts && node e2e/parity.e2e.ts && node e2e/platform.e2e.ts",
     "bench:phone": "node scripts/bench-phone.ts",
     "bench": "node scripts/bench.ts",
     "shots": "node scripts/shots.ts",
     "build:media": "esbuild client/forward.js --bundle --format=esm --minify --target=es2022 --legal-comments=inline --outfile=public/assets/forward.js",
     "build:e2ee": "esbuild client/e2ee.js --bundle --format=esm --minify --target=es2022 --legal-comments=none --outfile=public/assets/e2ee.js",
+    "build:qr": "esbuild client/qr.js --bundle --format=esm --minify --target=es2022 --legal-comments=inline --outfile=public/assets/qr.js",
     "brand": "node scripts/brand.ts",
     "pages": "python3 scripts/pages.py"
   },
@@ -40,6 +41,7 @@
     "mediasoup-client": "3.27.2",
     "playwright": "^1.66.1",
     "ts-mls": "^2.0.0",
-    "typescript": "^7.1.2"
+    "typescript": "^7.1.2",
+    "uqr": "^0.1.3"
   }
 }

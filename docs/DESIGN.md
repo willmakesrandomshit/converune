@@ -3,7 +3,7 @@
 Source of truth for the brand and the interface. The same tokens are in `public/assets/app.css` (app) and `public/assets/site.css` (website). Brand source files are in `brand/`; `npm run brand` renders the PNGs (icons, social image, avatar) with Chromium.
 
 ## Idea
-Three strokes converge on one bright point: separate voices meeting in one place. The mark is original and was drawn for this project. Tagline: **Connection without compromise.**
+A northern night: lights over a pine forest, and a rune for everyone. `public/assets/rune.js` draws a name as a few carved strokes that meet at a point, always the same for the same name. It is the default picture for people and the centre of the front page. The generator never draws a mirrored pair of branches or a shape that looks the same upside down, because the historical runes misused by hate groups all have one of those properties; `test/rune.test.ts` checks this. Keep that rule if you change it.
 
 ## Assets
 | File | Use |
@@ -20,17 +20,14 @@ Clear space: at least the width of one stroke around the mark. Minimum size 16 p
 ## Colour
 | Token | Light | Dark | Role |
 |---|---|---|---|
-| Blue (`--ember` in the app, `--blue` on the site) | `#2D5BFF` | `#5B86FF` | actions, focus, links |
-| Signal | `#0A9FC0` (site) / `#7CF2FF` (mark) | `#7CF2FF` | the meeting point, highlights |
-| Timeline / list / rail (app) | `#FFFFFF` / `#EFF2FB` / `#E1E7F7` | `#161C36` / `#0F142A` / `#090C1C` | deeper means further from the conversation |
-| Background / panel / raised (site) | `#F4F6FD` / `#E8ECFA` / `#FFFFFF` | `#0A0F22` / `#101734` / `#19224A` | surfaces |
-| Ink / muted | `#0B1233` / `#566090` | `#EEF2FF` / `#9AA6D6` | text |
-| Voices `--v1..--v6` | amber, green, rose, blue, violet, orange (darker in light mode) | `#FFB347 #3DDC97 #FF6B8B #6FA0FF #B58CFF #FF8F5E` | tell people apart in a conversation |
-
-The app also ships a high-contrast theme. Contrast has been reasoned about from the palette; a formal WCAG audit with assistive technology has **not** been done.
+| Action (`--ember` in the app, `--act` on the site) | `#0B6B4F` | `#5CF2B8` | actions, focus, links, the open channel |
+| Signal | `#0B8A66` | `#FFD166` | live, yours to notice, the point of the mark |
+| Timeline / list / rail | `#FFFFFF` / `#EDF5F0` / `#DAE9E0` | `#0E2B25` / `#0A211C` / `#051512` | deeper means further from the conversation |
+| Ink / muted | `#08211C` / `#4A6A5F` | `#EAF6EF` / `#97BDAE` | text |
+| Voices `--v1..--v6` | amber, green, rose, blue, violet, orange (darker in light mode) | `#FFD166 #5CF2B8 #FF9DBB #8ED8FF #B7A8FF #FF9B6A` | tell people apart |
 
 ## Type
-System fonts only, nothing loaded from third parties: `"Avenir Next","SF Pro Display","Segoe UI",system-ui,sans-serif`; mono for code. Headlines are heavy (800-850) with tight tracking (-0.035em); body 17 px / 1.6; measure under 70 characters.
+Two open fonts, served from this server (SIL Open Font License, texts in `public/assets/fonts`): **Anybody**, heavy and slightly condensed, for headlines and names of places; **Familjen Grotesk** for everything else. Nothing is loaded from third parties.
 
 ## App layout
 The structure is the one people know from other community chat apps: rail, channel list, timeline, members. What is ours: the navy depth order above, person colours, sentence-case labels, and the **reply stroke**, a line from the replier's avatar that ends in the signal point of the mark. Red numbers mean someone mentioned you; a small mark means something is unread. Role colours are mixed with ink in light mode so they stay readable.
