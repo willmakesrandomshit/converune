@@ -49,7 +49,7 @@ try {
     // 5. closing the app without leaving frees the place
     await B.context().close(); await A.waitForFunction(() => !document.querySelector('#voicepeople')!.textContent!.includes('otis'), undefined, { timeout: 25000 }); }
   // 6. joining while a camera is on: whichever way round, and on a slow device, it is seen every time
-  for (const [x, y] of [[a, b], [b, a]]) { const A = await open(free, x.token), B = await open(free, y.token); await B.evaluate(() => { const f = RTCPeerConnection.prototype.setRemoteDescription; RTCPeerConnection.prototype.setRemoteDescription = async function (d: any) { if (d?.type === 'answer') await new Promise((r) => setTimeout(r, 60)); return f.call(this, d); }; });
+  for (const [x, y] of [[a, b], [b, a]]) { const A = await open(free, x.token), B = await open(free, y.token); await B.evaluate(() => { const f = RTCPeerConnection.prototype.setRemoteDescription; RTCPeerConnection.prototype.setRemoteDescription = async function (d: any) { if (d?.type === 'answer') await new Promise((r) => setTimeout(r, 60)); return (f as any).call(this, d); }; });
     await join_(A); await A.click('#vcam'); await A.waitForSelector('#stage .tile.camera'); for (let i = 0; i < 4; i++) { await join_(B); await B.waitForSelector('#stage .tile.camera video', { timeout: 8000 }); await B.click('#vleave'); await B.waitForTimeout(300); } await A.context().close(); await B.context().close(); }
   console.log('calls: blocked networks, restarts, drops and lost paths OK');
 } finally { await free.close(); await walled.close(); await app.close(); rmSync(dir, { recursive: true, force: true }); }
