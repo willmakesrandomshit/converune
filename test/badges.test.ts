@@ -30,6 +30,8 @@ test('phases: nothing until an admin starts one, then everyone here gets it, OG 
     assert.equal((await call(t.base, 'PUT', '/admin/phase', old.token, { phase: 'beta' })).status, 404); assert.equal((await call(t.base, 'PUT', '/admin/phase', boss.token, { phase: 'gamma' })).status, 400);
     assert.deepEqual((await call(t.base, 'PUT', '/admin/phase', boss.token, { phase: 'early-alpha' })).data, { phase: 'early-alpha', og: true }); assert.deepEqual(await t.badges(old), ['early-alpha', 'og']);
     const guest = (await call(t.base, 'POST', '/register', null, { quick: true, name: 'visitor' })).data; assert.deepEqual(await t.badges(guest), ['early-alpha', 'og']);
+    const no = async (n: string) => (await call(t.base, 'GET', '/users/' + n, boss.token)).data.og; assert.deepEqual([await no('boss'), await no('early_e'), await no('visitor')], [1, 2, 3]);
+    const brief = await reg(t.base, 'only_a_look'); assert.equal(await no('only_a_look'), 4); await call(t.base, 'DELETE', '/me', brief.token, { password: 'correct-horse-battery' }); assert.equal(t.sql("SELECT COUNT(*) n FROM users WHERE og_no = 4")[0].n, 0, 'free again');
     // 997 more people: together exactly 1,000
     t.sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 996) INSERT INTO users (id, username, pw_hash, created_at) SELECT 'x' || i, 'filler' || i, 'x', 1 FROM n");
     const last = await reg(t.base, 'thousandth'), late = await reg(t.base, 'too_late'); assert.ok((await t.badges(last)).includes('og')); assert.deepEqual(await t.badges(late), ['early-alpha']);
