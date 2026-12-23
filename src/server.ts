@@ -36,11 +36,11 @@ export interface AppOptions {
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
   basePath?: string; legacyBasePath?: string; /** Where people reach this, as `https://chat.example.com`. Needed for movedFrom. */ publicUrl?: string; /** The full address it used to have. Pages forward, bots keep working, browsers bring their sign-in along. */ movedFrom?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
-  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; // tests only: lets link previews and push endpoints target loopback
+  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; turnBase?: string; voiceGrace?: number; // tests only: lets link previews and push endpoints target loopback
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
-type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
+type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; frames?: number; /** Set while the connection is gone but the call is held for them. */ away?: NodeJS.Timeout; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
 type Raw = { raw: true; status: number; headers: Record<string, string>; body: Buffer | string };
 
 // Starting layouts for a new community. Each section becomes a category (or uncategorised channels when it has none);
@@ -181,8 +181,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const voice = new Map<string, Map<string, Entry>>();
   const stage = new Map<string, { speakers: Set<string>; hands: Set<string> }>(); // stage channels: who may speak is tracked here, but the audio itself is peer-to-peer so it is honoured by compliant clients, not enforced by the server
   const send = (ws: WebSocket, o: unknown) => { if (ws.readyState === 1) ws.send(JSON.stringify(o)); };
-  const dropSessionSockets = (tokenHash: string) => { for (const c of sockets) if (c.tokenHash === tokenHash) c.ws.close(4401, 'session revoked'); };
-  const dropUserSockets = (uid: string) => { for (const c of sockets) if (c.userId === uid) c.ws.close(4401, 'session revoked'); };
+  const hangUp = (c: Entry) => { if (c.away) { clearTimeout(c.away); c.away = undefined; voiceLeave(c); sockets.delete(c); } }; // someone who lost their connection and did not come back
+  let closing = false;
+  const dropSessionSockets = (tokenHash: string) => { for (const c of sockets) if (c.tokenHash === tokenHash) { hangUp(c); c.ws.close(4401, 'session revoked'); } };
+  const dropUserSockets = (uid: string) => { for (const c of sockets) if (c.userId === uid) { hangUp(c); c.ws.close(4401, 'session revoked'); } };
   function broadcast(communityId: string, event: unknown) {
     if (String((event as any)?.type).startsWith('message.')) setImmediate(() => bridge.wake());
     const e = event as any, chId: string | null = e?.channelId ?? e?.message?.channelId ?? (typeof e?.type === 'string' && e.type.startsWith('channel.') ? e?.channel?.id : null) ?? null;
@@ -463,6 +465,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return p;
   }
   // The key comes from the environment, or from the admin page. The latter is kept in its own owner-only file, so it is never in database backups or exports.
+  // Cloudflare's relay for calls (optional). Browsers only ever get sign-ins for it that run out after a few hours.
+  type TurnKey = { id: string; token: string }; const turnFile = join(dataDir, 'turn.json'); let turn: TurnKey | undefined;
+  if (existsSync(turnFile)) try { turn = JSON.parse(readFileSync(turnFile, 'utf8')); } catch { console.error('the call relay settings cannot be read; the relay is off'); }
+  async function turnServers(k: TurnKey): Promise<{ status: number; servers?: unknown[] }> {
+    const r = await fetch(`${opts.turnBase ?? 'https://rtc.live.cloudflare.com'}/v1/turn/keys/${k.id}/credentials/generate-ice-servers`, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(5000), headers: { authorization: `Bearer ${k.token}`, 'content-type': 'application/json' }, body: JSON.stringify({ ttl: 6 * 3600 }) });
+    const d = await r.json().catch(() => ({})) as any; if (!r.ok) return { status: r.status };
+    const servers = [d.iceServers].flat().filter((s: any) => s?.username && s?.credential).map((s: any) => ({ urls: [s.urls].flat().filter((u: any) => /^turns?:[\w.-]+:\d+(\?|$)/.test(u) && !/:53(\?|$)/.test(u)), username: String(s.username), credential: String(s.credential) })).filter((s: any) => s.urls.length); // browsers block port 53
+    return servers.length ? { status: r.status, servers } : { status: 502 };
+  }
   const gifKeyFile = join(dataDir, 'giphy.key');
   let gifKey = opts.gifKey ?? (existsSync(gifKeyFile) ? readFileSync(gifKeyFile, 'utf8').trim() || undefined : undefined);
   async function giphy(key: string, q: string): Promise<{ status: number; data?: any[] }> {
@@ -1569,6 +1580,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       // When they joined a community is only told to its members; anyone else gets nothing, not even that it exists.
       const at = url.searchParams.get('community'), shared = at ? one<any>("SELECT c.name, t.joined_at FROM communities c JOIN members t ON t.community_id = c.id AND t.user_id = ? JOIN members mine ON mine.community_id = c.id AND mine.user_id = ? WHERE c.id = ? AND c.kind = 'community'", u.id, user.id, at) : null;
       return [200, { id: u.id, username: u.username, bot: !!u.is_bot, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
+    }
+    if (method === 'GET' && path === '/voice/ice') { // asked for just before a call: how to find a way to the others
+      lim(`ice:${user.id}`, 60, 3600_000);
+      const relay = turn ? await turnServers(turn).catch(() => null) : null;
+      return [200, { iceServers: [...iceServers, ...(relay?.servers ?? [])] }];
     }
     if (method === 'GET' && path === '/blocks')
       return [200, { blocks: all('SELECT u.id, u.username FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', user.id) }];
@@ -2706,6 +2722,18 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           gifKey = key; audit(null, user.id, 'gif-key.set'); return [200, { set: true }];
         }
       }
+      if (path === '/admin/turn') { // write-only as well
+        if (method === 'GET') return [200, { set: !!turn }];
+        lim(`turnkey:${user.id}`, 10, 600_000);
+        if (method === 'DELETE') { rmSync(turnFile, { force: true }); turn = undefined; audit(null, user.id, 'turn-key.remove'); return [200, { set: false }]; }
+        if (method === 'PUT') {
+          const b = await jbody(req), k = { id: String(b.id ?? '').trim(), token: String(b.token ?? '').trim() };
+          if (!/^[a-f0-9]{32}$/i.test(k.id) || !/^[\w-]{20,200}$/.test(k.token)) throw new HttpError(400, 'that does not look like a TURN key ID and its API token');
+          const t = await turnServers(k).catch(() => null); if (!t?.servers) throw new HttpError(422, t && [401, 403, 404].includes(t.status) ? 'Cloudflare did not accept that key ID and token' : 'could not reach Cloudflare to check the key, try again');
+          const tmp = turnFile + '.new'; rmSync(tmp, { force: true }); writeFileSync(tmp, JSON.stringify(k), { mode: 0o600 }); renameSync(tmp, turnFile);
+          turn = k; audit(null, user.id, 'turn-key.set'); return [200, { set: true }];
+        }
+      }
       if (path === '/admin/backup-password') { // write-only, like the GIF key. A separate job picks the file up; see offsite.ts
         const file = passwordFile(dataDir);
         if (method === 'GET') return [200, { set: existsSync(file), status: readStatus(dataDir) }];
@@ -2854,9 +2882,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (limited && perIp >= 30) return void ws.close(4429, 'too many connections');
     sockets.add(c);
     const timer = setTimeout(() => { if (!c.userId) ws.close(4401, 'auth timeout'); }, 5000);
-    const rate = setInterval(() => { c.msgCount = 0; }, 10_000);
+    const rate = setInterval(() => { c.msgCount = 0; c.frames = 0; }, 10_000);
     ws.on('pong', () => { c.alive = true; });
-    ws.on('message', (raw) => {
+    ws.on('message', (raw: Buffer, binary) => {
+      if (binary) { // a piece of encrypted speech for one person in the same call, when the two cannot reach each other directly. Passed on, never kept
+        if (!c.userId || !c.voiceChannel || media || raw.length < 40 || raw.length > 1500 || (c.frames = (c.frames ?? 0) + 1) > 3000) return;
+        const st = stage.get(c.voiceChannel); if (st && !st.speakers.has(c.userId)) return;
+        const h = raw.toString('hex', 0, 16), to = voice.get(c.voiceChannel)?.get(`${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`);
+        if (!to || to === c || to.ws.readyState !== 1 || to.ws.bufferedAmount > 48_000) return; // late speech is worse than missing speech
+        raw.write(c.userId.replaceAll('-', ''), 0, 16, 'hex'); to.ws.send(raw, { binary: true }); return;
+      }
       try {
         if (++c.msgCount > 200) return void ws.close(4429, 'rate limited');
         const m = JSON.parse(raw.toString());
@@ -2870,6 +2905,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           return;
         }
         if (!c.userId) return;
+        if (m.type === 'ping') return void send(ws, { type: 'pong' });
         const sfu = media?.current;
         if (m.type === 'voice.join' && media && !sfu) throw new HttpError(503,'Media server restarting. Try again shortly.');
         if (m.type === 'sfu.request' && sfu && c.voiceChannel) {
@@ -2884,8 +2920,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           if (mem?.timeout_until && mem.timeout_until > now()) throw new HttpError(403, 'you are timed out');
           const room = voice.get(ch.id) ?? new Map<string, Entry>();
           if (!room.has(c.userId) && room.size >= (ch.kind === 'stage' ? stageCap : VOICE_CAP)) throw new HttpError(409, 'voice channel is full');
+          // Coming back after a dropped connection: the same device takes its place again and nobody else notices.
+          const held = m.resume === true && !sfu ? [...sockets].find((o) => o !== c && o.userId === c.userId && o.tokenHash === c.tokenHash && o.voiceChannel === ch.id) : undefined;
+          if (held) { c.media = held.media; held.voiceChannel = held.voiceCommunity = null; if (held.away) { clearTimeout(held.away); held.away = undefined; sockets.delete(held); } else held.ws.terminate(); }
           for (const o of sockets) if (o.userId === c.userId && o.voiceChannel) voiceLeave(o);
-          const peers = [...room.keys()];
+          const peers = [...room.keys()].filter((id) => id !== c.userId);
           room.set(c.userId, c); voice.set(ch.id, room);
           c.voiceChannel = ch.id; c.voiceCommunity = ch.community_id;
           if (sfu) sfu.join(c,ch.id,c.userId,event => send(ws,event),() =>
@@ -2937,14 +2976,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         else ws.close(4400, 'bad frame');
       }
     });
-    ws.on('close', () => {
+    ws.on('close', (code) => {
       clearTimeout(timer); clearInterval(rate);
-      voiceLeave(c); sockets.delete(c);
+      // A phone that changes network is back in seconds, so its place in the call is kept. Leaving on purpose says so first.
+      if (c.voiceChannel && !media && !closing && ![1000, 1001, 4400, 4401, 4429].includes(code)) c.away = setTimeout(() => hangUp(c), opts.voiceGrace ?? 20_000).unref();
+      else { voiceLeave(c); sockets.delete(c); }
       if (c.userId) { const n = (online.get(c.userId) ?? 1) - 1; if (n <= 0) { online.delete(c.userId); presence(c.userId, false); } else online.set(c.userId, n); }
     });
   });
   const hb = setInterval(() => {
     for (const c of sockets) {
+      if (c.away) continue;
       if (c.tokenHash && !one('SELECT 1 FROM sessions WHERE token_hash = ? AND (expires_at IS NULL OR expires_at > ?)', c.tokenHash, now())) c.ws.close(4401, 'session expired');
       else if (!c.alive) c.ws.terminate(); else { c.alive = false; c.ws.ping(); }
     }
@@ -3001,7 +3043,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     server, port,
     archiveQuietThreads, deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
     close: () => new Promise<void>((done) => {
-      media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
+      closing = true; for (const c of sockets) hangUp(c); media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       wss.close(() => server.close(async () => { await blobs?.close(); db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),

@@ -85,8 +85,15 @@ $('#gifform').addEventListener('submit', async (e) => {
   button.disabled = false;
 });
 $('#gifoff').addEventListener('click', async () => { try { await api('DELETE', '/admin/gif-key'); $('#gifmsg').textContent = 'Key removed.'; await loadGif(); } catch (x) { $('#gifmsg').textContent = x.message; } });
+async function loadTurn() { const t = await api('GET', '/admin/turn'); $('#turnstate').textContent = t.set ? 'On. Calls that cannot connect directly go through Cloudflare.' : 'Off. Voice still gets through on every network; camera and screen sharing need a direct connection.'; $('#turnoff').hidden = !t.set; }
+$('#turnform').addEventListener('submit', async (e) => {
+  e.preventDefault(); const f = e.target, button = f.querySelector('button'), tell = (t, bad) => { const m = $('#turnmsg'); m.textContent = t; m.classList.toggle('bad', !!bad); m.scrollIntoView({ block: 'nearest' }); }; button.disabled = true; tell('Checking with Cloudflare…');
+  try { await api('PUT', '/admin/turn', Object.fromEntries(new FormData(f))); f.reset(); await loadTurn(); tell('Saved. New calls use it.'); } catch (x) { tell(x.message, true); }
+  button.disabled = false;
+});
+$('#turnoff').addEventListener('click', async () => { try { await api('DELETE', '/admin/turn'); $('#turnmsg').textContent = 'Turned off.'; await loadTurn(); } catch (x) { $('#turnmsg').textContent = x.message; } });
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); loadUsers(new FormData(e.target).get('q') || ''); });
 (async () => {
   try { await loadStats(); } catch { $('#denied').hidden = false; return; }
-  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup(), loadWays()]);
+  $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup(), loadWays(), loadTurn()]);
 })();

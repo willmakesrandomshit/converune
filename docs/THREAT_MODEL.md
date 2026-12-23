@@ -20,7 +20,9 @@
 
 ## Known gaps / residual risk
 - Operator can read all content; hosted instance is a single personal machine (availability, physical security, no failover).
-- Voice is peer-to-peer: **participants learn each other's IP addresses**; no TURN; mesh limits rooms to 8.
+- Voice is peer-to-peer: **participants learn each other's IP addresses**, unless someone picks "Through the server only"; mesh limits rooms to 8.
+- When two people cannot connect directly, their speech (not video) goes through the server's WebSocket, sealed with AES-GCM keys from an ephemeral ECDH exchange between the two browsers. The server sees who is speaking to whom, when and how much. As with direct calls, the exchange itself passes through the server, so a server that actively swaps keys could listen; one that only watches cannot.
+- With a Cloudflare TURN key set, blocked calls (video too) go through Cloudflare, still under WebRTC encryption. Browsers get sign-ins for it that last six hours.
 - In-memory rate limits reset on restart. No CAPTCHA or proof-of-work: determined spam bots could still register slowly.
 - No audit log tamper-proofing; no automated content scanning (e.g. CSAM hash matching). Moderation is manual.
 - Dependencies are few but unaudited; CI runs `npm audit`.

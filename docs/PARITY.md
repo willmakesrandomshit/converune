@@ -116,7 +116,8 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Soundboard, voice effects | Partial | Short clips (200 KB, 20 per community) played for everyone in your voice channel. No voice effects. Stored server-side. |
 | Go Live / stream to many viewers (SFU) | Partial | Optional forwarding, up to 25 Stage participants. Loopback only tested. |
 | Direct voice/video calls in DMs | Partial | Call button rings the other person and opens a voice channel in the DM. WebRTC transport encryption. Server forwarding is optional. |
-| TURN relay | Partial | Relay-only preference needs operator-provided TURN in ICE_SERVERS. Real network validation pending. |
+| Calls on blocked networks | Yes | Voice falls back to an encrypted relay on the server's own connection after three seconds; video needs a TURN key (Cloudflare, on the admin page, or `ICE_SERVERS`). Tested with WebRTC blocked in Chromium; validation on real mobile networks pending. |
+| Calls survive a dropped connection | Yes | Direct audio keeps running, and a place in the call is held for 20 seconds. |
 
 ## Notifications and UX
 | Feature | Status | Notes |

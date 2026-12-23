@@ -22,6 +22,7 @@ Base: `<origin><basePath>/api` (hosted alpha: `https://converune.wilbot.link/api
 | `POST /me/totp/setup`, `/enable`, `/disable`; `POST /me/password` | |
 | `GET /me/export` | full JSON export of your data |
 | `DELETE /me` `{password,totp?}` | anonymises and wipes content |
+| `GET /voice/ice` | ICE servers for the next call, with short-lived relay sign-ins when a relay is set up |
 | `GET /users/:name`, `GET /blocks`, `POST|DELETE /blocks/:id` | a profile has `createdAt`; `?community=ID` adds `joined` `{name, at}` when you are both members |
 
 ## Communities, channels, DMs

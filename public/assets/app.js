@@ -2782,7 +2782,7 @@ function voiceSettings(sel, lab) {
     lab('Screen resolution',sel('resolution',[['720','720p'],['1080','1080p'],['1440','1440p']],prefs.resolution ?? '1080')),
     lab('Screen frame rate',sel('fps',[['15','15 fps'],['30','30 fps'],['60','60 fps']],prefs.fps ?? '30')),
     lab('Screen audio',sel('shareAudio',[['yes','Include if supported'],['no','Off']],prefs.shareAudio ?? 'yes')),
-    lab('Voice route for new calls',sel('route',[['all','Automatic'],['relay','Relay only (requires TURN)']],prefs.route ?? 'all')),
+    lab('Voice route for new calls',sel('route',[['all','Automatic'],['relay','Through the server only (hides your IP address)']],prefs.route ?? 'all')),
     lab('Input mode', mode), keyRow, window.__converuneDesktop ? el('p', { className: 'fine', textContent: 'Desktop app: the global push-to-talk hotkey ' + window.__converuneDesktop.pttHotkey + ' works even when Converune is in the background.' }) : null, chk('echo', 'Echo cancellation'), chk('noise', 'Noise suppression'), chk('agc', 'Automatic gain control')];
 }
 const keyName = (c) => ({ Backquote: '` (backtick)', Space: 'Space', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', ShiftRight: 'Right Shift', AltRight: 'Right Alt', CapsLock: 'Caps Lock' })[c] ?? String(c).replace(/^Key|^Digit/, '');
@@ -2933,13 +2933,16 @@ function onIncoming(m) {
 // ---------- realtime ----------
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
-  const ws = new WebSocket(proto + location.host + BASE + '/ws'); S.ws = ws;
+  const ws = new WebSocket(proto + location.host + BASE + '/ws'); S.ws = ws; ws.binaryType = 'arraybuffer';
   ws.onopen = () => ws.send(JSON.stringify({ type: 'auth', token: S.token }));
   ws.onmessage = async (ev) => {
+    S.heard = Date.now();
+    if (typeof ev.data !== 'string') return void S.voice?.relay?.receive?.(ev.data);
     const e = JSON.parse(ev.data);
     switch (e.type) {
       case 'ready':
         S.retry = 0; $('#conn').textContent = 'live'; $('#conn').className = 'on';
+        if (S.voice?.away) wsSend({ type: 'voice.join', channelId: S.voice.ch, resume: true });
         // During first open the latest-page request already covers history.
         // A zero cursor would otherwise download the entire channel on sign-in.
         if (S.chan && !historical && S.chan.kind !== 'forum') {
@@ -3006,7 +3009,7 @@ function connect() {
       case 'voice.left': if (S.voice?.ch === e.channelId && S.voice.joined) leaveVoice(true); break;
       case 'voice.state': {
         for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) { ch.voiceUsers = e.users; ch.voiceMedia = e.media ?? {}; }
-        if (S.voice?.ch === e.channelId) for (const id of [...S.voice.peers.keys()]) if (!e.users.includes(id)) dropPeer(id);
+        if (S.voice?.ch === e.channelId && !S.voice.away) for (const id of [...S.voice.peers.keys()]) if (!e.users.includes(id) && Date.now() > S.voice.settle) dropPeer(id);
         drawSidebar(); drawPeople(); break;
       }
       case 'sfu.response': case 'sfu.event':
@@ -3016,18 +3019,21 @@ function connect() {
         if (S.voice?.ch === e.channelId) {
           S.voice.joined = true;
           if (e.sfu) startForwarding(S.voice);
+          else if (S.voice.away) backInCall(e.peers);
           else for (const id of e.peers) makePeer(id);
+          drawPeople();
         }
         break;
       case 'voice.signal': handleSignal(e.from, e.data); break;
       case 'error': toast(e.error); if (S.voice && !S.voice.joined) leaveVoice(true); break;
+      case 'pong': break;
     }
   };
   ws.onclose = (ev) => {
-    if (S.voice) { leaveVoice(true); toast('Call ended when the connection dropped. Rejoin after reconnecting.'); }
+    if (S.voice) { if (S.voice.forwarder || ev.code === 4401) { leaveVoice(true); toast('The call ended because the connection dropped.'); } else holdCall(); }
     $('#conn').className = '';
     if (ev.code === 4401) { signedOut(); return; } // session revoked, expired or suspended
-    $('#conn').textContent = 'reconnecting…'; setTimeout(connect, Math.min(15000, 500 * 2 ** S.retry++));
+    $('#conn').textContent = 'reconnecting…'; setTimeout(connect, Math.min(S.voice ? 3000 : 15000, 500 * 2 ** S.retry++));
   };
 }
 const wsSend = (o) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify(o));
@@ -3089,25 +3095,26 @@ async function joinVoice(ch) {
     if (!accepted) return;
     remember('media','consent','yes');
   }
-  if (prefs.route === 'relay' && !S.config.iceServers.some(s => [s.urls].flat().some(url => /^turns?:/i.test(url)))) return toast('No TURN relay configured. Change Voice route in Settings.');
   await leaveVoice();
   if (S.joiningCall) return; S.joiningCall = true; // the phone may be asking about the microphone: a second tap must not start a second call
   let stream; toast(`Joining ${ch.name}…`, 60_000);
-  try { stream = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); } finally { S.joiningCall = false; }
+  const ways = api('GET', '/voice/ice').then((r) => r.iceServers, () => S.config.iceServers); let iceServers;
+  try { stream = await getMic(); iceServers = await ways; } catch (e) { return toast(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this site, then join again.' : 'Microphone unavailable: ' + (e.message || e.name)); } finally { S.joiningCall = false; }
   $('#toast').classList.remove('show');
   if (S.ws?.readyState !== WebSocket.OPEN) { stream.getTracks().forEach(t => t.stop()); return toast('Reconnect before joining a call'); }
-  S.voice = { stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
+  S.voice = { iceServers, settle: 0, hard: new Set(), // people who could not be reached directly
+     stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
   $('#voicebar').hidden = false; $('#callname').textContent = ch.name; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : ' · peer to peer');
   $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
-  watch(S.me.id, stream); applyMic();
+  watch(S.me.id, stream); applyMic(); minding(stream); keepAwake();
   wsSend({ type: 'voice.join', channelId: ch.id }); announceMedia();
   drawSidebar(); drawStage(); drawPeople(); drawStageBar();
 }
 async function leaveVoice(silent) {
   const v = S.voice; if (!v) return;
-  v.forwarder?.close(); S.voice = null; clearInterval(v.meterTimer); clearTimeout(v.pttTimer);
+  v.forwarder?.close(); v.relay?.close?.(); v.lock?.release().catch(() => {}); S.voice = null; clearInterval(v.meterTimer); clearInterval(v.pulse); clearTimeout(v.awayTimer); clearTimeout(v.pttTimer);
   if (!silent) wsSend({ type: 'voice.leave' });
-  for (const p of v.peers.values()) { p.pc.close(); p.audio.remove(); }
+  for (const p of v.peers.values()) { clearTimeout(p.timer); p.pc.close(); p.audio.remove(); }
   v.stream.getTracks().forEach((t) => t.stop());
   for (const st of Object.values(v.local)) st.getTracks().forEach((t) => t.stop());
   for (const t of v.tiles.values()) t.el.remove();
@@ -3175,7 +3182,7 @@ async function switchMic() {
   let st; try { st = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
   const t = st.getAudioTracks()[0];
   for (const p of v.peers.values()) for (const snd of p.micSenders) snd.replaceTrack(t).catch(() => {});
-  v.stream.getTracks().forEach((x) => x.stop()); v.stream = st; unwatch(S.me.id); watch(S.me.id, st); applyMic();
+  v.stream.getTracks().forEach((x) => { x.onended = null; x.stop(); }); v.stream = st; v.relay?.setMic?.(st); unwatch(S.me.id); watch(S.me.id, st); applyMic(); minding(st);
 }
 function applySpeaker() { adjustForwardAudio(S.voice); for (const p of S.voice?.peers.values() ?? []) setSink(p.audio); for (const t of S.voice?.tiles.values() ?? []) { const vid = t.el.querySelector('video'); if (vid && !t.local) setSink(vid); } }
 // --- peer connections ---
@@ -3190,30 +3197,98 @@ async function volumeDialog(id) {
 function makePeer(id) {
   const v = S.voice; if (!v) return null;
   if (v.peers.has(id)) return v.peers.get(id);
-  const pc = new RTCPeerConnection({ iceServers: S.config.iceServers, iceTransportPolicy: prefs.route === 'relay' ? 'relay' : 'all' });
+  const pc = new RTCPeerConnection({ iceServers: v.iceServers, iceTransportPolicy: prefs.route === 'relay' ? 'relay' : 'all' });
   const audio = el('audio', { autoplay: true }); audio.muted = S.mic.deaf; audio.volume = userVol(id); setSink(audio); $('#audio').append(audio);
-  const peer = { pc, audio, queue: [], meta: new Map(), senders: new Map(), micSenders: [], making: false, ignore: false, polite: S.me.id < id };
+  const peer = { id, pc, audio, own: crypto.randomUUID(), tries: 0, direct: null, queue: [], meta: new Map(), senders: new Map(), micSenders: [], making: false, ignore: false, polite: S.me.id < id };
   v.peers.set(id, peer);
   peer.micSenders = v.stream.getTracks().map((t) => pc.addTrack(t, v.stream));
   for (const [kind, st] of Object.entries(v.local)) sendStream(id, peer, kind, st);
-  pc.onicecandidate = (e) => e.candidate && wsSend({ type: 'voice.signal', to: id, data: { candidate: e.candidate } });
+  pc.onicecandidate = (e) => e.candidate && wsSend({ type: 'voice.signal', to: id, data: { candidate: e.candidate, pc: peer.own } });
+  pc.onconnectionstatechange = () => pathChanged(peer);
+  peer.timer = setTimeout(() => useRelay(peer), prefs.route === 'relay' && !hasTurn(v) ? 0 : v.hard.has(id) ? 700 : 3000); // speech should not wait for a way through that may not exist
   pc.onnegotiationneeded = async () => {
-    try { peer.making = true; await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: id, data: { sdp: pc.localDescription } }); }
+    try { peer.making = true; await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: id, data: { sdp: pc.localDescription, pc: peer.own } }); }
     catch (err) { console.warn('voice negotiation error', err?.name); } finally { peer.making = false; }
   };
   pc.ontrack = (e) => {
     const stream = e.streams[0]; if (!stream) return;
     const kind = peer.meta.get(stream.id);
-    if (!kind) { audio.srcObject = stream; audio.play().catch(() => {}); watch(id, stream); return; } // the microphone
+    if (!kind) { peer.direct = stream; if (!v.relay?.has?.(id) || pc.connectionState === 'connected') hear(peer, stream); return; } // the microphone
     addTile(id, S.names.get(id) ?? 'someone', kind, stream, false);
     stream.onremovetrack = () => { if (!stream.getTracks().length) removeTile(stream.id); };
   };
   return peer;
 }
-function dropPeer(id) { const v = S.voice, p = v?.peers.get(id); if (!p) return; p.pc.close(); p.audio.remove(); v.peers.delete(id); unwatch(id); for (const [sid, t] of [...v.tiles]) if (t.userId === id) removeTile(sid); }
+// --- finding a way through: directly, or by voice through the server, and back when things get better ---
+const hasTurn = (v) => v.iceServers.some((s) => [s.urls].flat().some((u) => /^turns?:/i.test(u)));
+function hear(peer, stream) {
+  if (peer.audio.srcObject !== stream) { peer.audio.srcObject = stream; watch(peer.id, stream); }
+  peer.audio.play().catch((e) => { if (e.name !== 'NotAllowedError' || S.voice?.blocked) return; S.voice.blocked = true; toast('Tap anywhere to hear the call', 20_000); addEventListener('pointerdown', () => { if (S.voice) { S.voice.blocked = false; for (const p of S.voice.peers.values()) p.audio.play().catch(() => {}); } }, { once: true }); });
+}
+async function useRelay(peer, key) {
+  const v = S.voice; if (!v || v.peers.get(peer.id) !== peer || v.forwarder || !v.ac || (!key && peer.pc.connectionState === 'connected')) return;
+  v.hard.add(peer.id);
+  try {
+    if (!v.relay) { v.relay = import('./relay.js').then(({ Relay }) => new Relay({ me: S.me.id, ac: v.ac, stream: v.stream, post: (b) => { if (S.ws?.readyState === 1 && S.ws.bufferedAmount < 32_000) S.ws.send(b); }, signal: (to, data) => wsSend({ type: 'voice.signal', to, data }) })); v.relay = await v.relay; if (S.voice !== v) return v.relay.close(); }
+    const relay = await v.relay; if (S.voice !== v || v.peers.get(peer.id) !== peer) return;
+    const had = relay.has(peer.id), stream = relay.start(peer.id); if (key && await relay.agree(peer.id, key) && had) relay.again(peer.id); // they may have started over and not know this side's key
+    if (peer.pc.connectionState !== 'connected') hear(peer, stream);
+  } catch (e) { console.warn('voice relay unavailable', e?.message); }
+  drawPeople();
+}
+function pathChanged(peer) {
+  const v = S.voice; if (!v || v.peers.get(peer.id) !== peer) return; const now = peer.pc.connectionState; clearTimeout(peer.timer);
+  if (now === 'connected') {
+    peer.tries = 0; peer.timer = setTimeout(() => { if (v.relay?.has?.(peer.id)) { if (peer.direct) hear(peer, peer.direct); wsSend({ type: 'voice.signal', to: peer.id, data: { relay: { direct: true } } }); if (peer.theyHear) v.relay.stop(peer.id); } drawPeople(); }, 1500);
+  } else if (now === 'disconnected' || now === 'failed') peer.theyHear = false;
+  if (now === 'disconnected') { useRelay(peer); peer.timer = setTimeout(() => findPath(peer), 2500); } // the relay first, so the silence is short
+  else if (now === 'failed') findPath(peer);
+  drawPeople();
+}
+function findPath(peer) { // keep trying, less and less often, while the relay carries the voices
+  const v = S.voice; if (!v || v.peers.get(peer.id) !== peer || peer.pc.connectionState === 'connected') return;
+  useRelay(peer); if (S.ws?.readyState === 1 && !v.away) peer.pc.restartIce();
+  peer.timer = setTimeout(() => findPath(peer), Math.min(60_000, 8000 * 2 ** peer.tries++));
+}
+/** The connection to the server is gone, but the people in the call may still hear each other. Hold on for a while. */
+function holdCall() {
+  const v = S.voice; if (v.away) return; v.away = true; v.joined = false; drawPeople();
+  v.awayTimer = setTimeout(() => { leaveVoice(true); toast('The call ended: Converune could not be reached for 45 seconds.'); }, 45_000);
+}
+function backInCall(ids) {
+  const v = S.voice; v.away = false; clearTimeout(v.awayTimer); v.settle = Date.now() + 8000; // after a restart of the server everybody comes back one by one
+  setTimeout(() => { if (S.voice !== v || v.away) return; const here = voiceChan()?.voiceUsers; if (here) for (const id of [...v.peers.keys()]) if (!here.includes(id)) dropPeer(id); }, 8500);
+  for (const id of ids) {
+    const p = v.peers.get(id); if (p && p.pc.connectionState === 'connected' && p.pc.signalingState === 'stable') continue;
+    if (p) dropPeer(id); makePeer(id); // what was said while away is lost, so start this one again
+  }
+  announceMedia();
+}
+/** A phone that changed network often does not notice that its old connection is dead, so ask, and start a new one if nobody answers. */
+function rewire() { const ws = S.ws; if (!ws) return; ws.onmessage = ws.onclose = null; try { ws.close(4000); } catch { /* already gone */ } if (S.voice && !S.voice.forwarder) holdCall(); $('#conn').className = ''; $('#conn').textContent = 'reconnecting…'; S.retry = 0; connect(); }
+function stillThere(wait = 5000) { const ws = S.ws; if (ws?.readyState !== 1) return; const asked = Date.now(); wsSend({ type: 'ping' }); setTimeout(() => { if (S.ws === ws && ws.readyState === 1 && !(S.heard >= asked)) rewire(); }, wait); }
+addEventListener('online', () => stillThere(2500)); navigator.connection?.addEventListener?.('change', () => stillThere(2500));
+document.addEventListener('visibilitychange', () => { if (document.hidden) return; stillThere(); if (S.voice) { keepAwake(); S.voice.ac?.resume?.().catch(() => {}); for (const p of S.voice.peers.values()) p.audio.play().catch(() => {}); } });
+/** A phone call or unplugged headphones can take the microphone away. */
+function minding(stream) { const t = stream.getAudioTracks()[0]; if (t) t.onended = () => { if (S.voice?.stream === stream) switchMic(); }; const v = S.voice; v.pulse ??= setInterval(() => stillThere(), 10_000); }
+async function keepAwake() { const v = S.voice; if (!v || document.hidden || (v.lock && !v.lock.released)) return; try { v.lock = await navigator.wakeLock?.request('screen'); if (S.voice !== v) v.lock?.release(); } catch { /* not allowed here */ } }
+/** What to say about somebody whose voice is not simply there. */
+function pathNote(id) {
+  const v = S.voice; if (v.away) return 'reconnecting…'; const p = v.peers.get(id); if (!p || p.pc.connectionState === 'connected') return '';
+  return v.relay?.people?.get(id)?.open ? 'voice only' : 'connecting…';
+}
+function dropPeer(id) { const v = S.voice, p = v?.peers.get(id); if (!p) return; clearTimeout(p.timer); v.relay?.stop?.(id); p.pc.close(); p.audio.remove(); v.peers.delete(id); unwatch(id); for (const [sid, t] of [...v.tiles]) if (t.userId === id) removeTile(sid); }
 async function handleSignal(from, data) {
   if (!S.voice) return;
-  const peer = makePeer(from); if (!peer) return;
+  let peer = makePeer(from); if (!peer) return;
+  if (data.relay) { // they need the voice relay, or no longer do
+    if (typeof data.relay.key === 'string' && data.relay.key.length < 200) return useRelay(peer, data.relay.key);
+    peer.theyHear = data.relay.direct === true; if (peer.theyHear && peer.pc.connectionState === 'connected') { if (peer.direct) hear(peer, peer.direct); S.voice.relay?.stop?.(from); drawPeople(); } return;
+  }
+  if (typeof data.pc === 'string') {
+    if (data.sdp && peer.remote && peer.remote !== data.pc) { dropPeer(from); peer = makePeer(from); } // they started over, so this side does too
+    if (data.sdp) peer.remote = data.pc; else if (peer.remote && peer.remote !== data.pc) return;
+  }
   const pc = peer.pc;
   try {
     if (data.meta) { if (typeof data.meta.id === 'string' && ['camera', 'screen'].includes(data.meta.kind)) peer.meta.set(data.meta.id, data.meta.kind); return; }
@@ -3223,7 +3298,7 @@ async function handleSignal(from, data) {
       peer.ignore = !peer.polite && collision; if (peer.ignore) return;
       await pc.setRemoteDescription(data.sdp);
       for (const c of peer.queue.splice(0)) await pc.addIceCandidate(c);
-      if (data.sdp.type === 'offer') { await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: from, data: { sdp: pc.localDescription } }); }
+      if (data.sdp.type === 'offer') { await pc.setLocalDescription(); wsSend({ type: 'voice.signal', to: from, data: { sdp: pc.localDescription, pc: peer.own } }); }
     } else if (data.candidate) {
       if (!pc.remoteDescription) peer.queue.push(data.candidate);
       else try { await pc.addIceCandidate(data.candidate); } catch (err) { if (!peer.ignore) throw err; }
@@ -3246,6 +3321,7 @@ function startLocal(kind, stream) {
   stream.getVideoTracks()[0]?.addEventListener('ended', () => stopLocal(kind, stream)); // the browser's own "Stop sharing" button
   addTile(S.me.id, S.me.username, kind, stream, true);
   for (const [id, peer] of v.peers) sendStream(id, peer, kind, stream);
+  const blind = [...v.peers].filter(([id]) => pathNote(id) === 'voice only').map(([id]) => S.names.get(id) ?? 'someone'); if (blind.length) toast(`${blind.join(', ')} can hear you but not see this: your networks only let voice through.`);
   announceMedia();
 }
 function stopLocal(kind, only) {
@@ -3287,8 +3363,9 @@ async function toggleScreen() {
 function drawPeople() {
   const box = $('#voicepeople'), v = S.voice;
   if (!v) return box.replaceChildren();
+  $('#callbar b').textContent = v.away ? 'Reconnecting…' : v.joined ? 'In a call' : 'Joining…'; $('#voicebar .vtxt b').textContent = v.away ? 'Reconnecting…' : 'Voice connected';
   const ch = voiceChan(), ids = ch?.voiceUsers?.length ? ch.voiceUsers : [S.me.id];
-  box.replaceChildren(...ids.map((id) => el('span', { className: 'chip' + (v.speaking.has(id) ? ' speaking' : ''), 'data-uid': id, ...(id !== S.me.id ? { tabIndex: 0, role: 'button', title: 'Adjust volume', onclick: () => volumeDialog(id), onkeydown: (e) => { if (e.key === 'Enter') volumeDialog(id); } } : {}) }, avatar(S.names.get(id) ?? S.me.username), el('span', { textContent: id === S.me.id ? 'You' : (S.names.get(id) ?? 'someone') }), ...mediaBadges(ch?.voiceMedia?.[id]))));
+  box.replaceChildren(...ids.map((id) => el('span', { className: 'chip' + (v.speaking.has(id) ? ' speaking' : ''), 'data-uid': id, ...(id !== S.me.id ? { tabIndex: 0, role: 'button', title: 'Adjust volume', onclick: () => volumeDialog(id), onkeydown: (e) => { if (e.key === 'Enter') volumeDialog(id); } } : {}) }, avatar(S.names.get(id) ?? S.me.username), el('span', { textContent: id === S.me.id ? 'You' : (S.names.get(id) ?? 'someone') }), id !== S.me.id && pathNote(id) ? el('small', { className: 'pathnote', textContent: pathNote(id) }) : null, ...mediaBadges(ch?.voiceMedia?.[id]))));
 }
 function addTile(userId, name, kind, stream, local) {
   const v = S.voice; if (!v || v.tiles.has(stream.id)) return;
@@ -3311,7 +3388,7 @@ $('#vcam').onclick = toggleCamera; $('#vscreen').onclick = toggleScreen;
 $('#vleave').onclick = $('#cleave').onclick = () => leaveVoice();
 $('#ccam').onclick = toggleCamera; $('#cmute').onclick = () => $('#umute').click(); // the same controls, where a thumb can find them on a phone
 // Diagnostic hook used by the automated end-to-end test to prove real audio and video flow between browsers.
-window.__converune = { historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
+window.__converune = { cut() { S.ws.close(4000); }, historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, relayed() { return [...(S.voice?.relay?.people ?? [])].map(([id, p]) => ({ id, sent: p.sent, pieces: p.pieces, open: !!p.open })); }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {
