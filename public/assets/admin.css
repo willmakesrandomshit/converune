@@ -22,3 +22,4 @@ form#gifform{display:flex;gap:8px;align-items:end;flex-wrap:wrap}form#gifform[hi
 form#bkform{display:grid;gap:10px;max-width:420px}form#bkform input:not([type=checkbox]){width:100%;font-size:16px}label.check{display:flex;gap:8px;align-items:center;color:var(--fg)}form#bkform button{justify-self:start}
 form.ways{display:grid;gap:10px;max-width:420px;margin:8px 0 22px}form.ways input{width:100%;font-size:16px}section code{display:block;overflow-wrap:anywhere;padding:8px 10px;border-radius:8px;background:#0002;user-select:all}
 .result{margin:0;font-size:15px}.result:empty{display:none}.result:not(:empty){padding:10px 12px;border-radius:8px;background:var(--bg);border:1px solid var(--line)}.result.bad{border-color:var(--bad)}
+.alarm{border:2px solid var(--bad);border-radius:10px;padding:4px 14px;margin-bottom:12px}.alarm ul{display:block;list-style:disc;padding-left:20px}.alarm li{margin:6px 0}li.report.child{box-shadow:inset 4px 0 0 var(--bad)}

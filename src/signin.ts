@@ -117,6 +117,8 @@ export function createSignin(d: Deps) {
   const go = (hash: string): Redirect => ({ raw: true, status: 302, headers: { location: `${d.publicUrl ?? d.base}/app#/auth/${hash}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }, body: '' });
 
   return {
+    /** An email from the server to the people who run it. */
+    notice: (to: string, subject: string, lines: string[], page: string) => { if (mailOn()) post(to, subject, lines, { text: 'Open the admin page', link: `${d.publicUrl ?? conf.origin + d.base}${page}` }); },
     config: () => ({ email: mailOn(), providers: providers() }),
     /** Extra facts about the signed-in person, for themselves only. */
     mine: (u: any) => { const linked = ways(u.id); return { email: u.email ?? null, emailPending: d.one<any>("SELECT email FROM mail_codes WHERE user_id = ? AND kind = 'verify' AND expires > ?", u.id, now())?.email ?? null, linked, guest: !!u.pw_unset && !u.email && !linked.length }; },

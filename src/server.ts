@@ -36,7 +36,7 @@ export interface AppOptions {
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
   basePath?: string; legacyBasePath?: string; /** Where people reach this, as `https://chat.example.com`. Needed for movedFrom. */ publicUrl?: string; /** The full address it used to have. Pages forward, bots keep working, browsers bring their sign-in along. */ movedFrom?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
-  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; turnBase?: string; voiceGrace?: number; // tests only: lets link previews and push endpoints target loopback
+  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; turnBase?: string; voiceGrace?: number; /** Asks everybody's age, protects under-18s and turns messages from strangers into requests. Always on for real servers (main.ts); tests about other things leave it out. */ safety?: boolean; // tests only: lets link previews and push endpoints target loopback
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
@@ -146,7 +146,32 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return 'admin';
   }
   // channel access: owners/admins always pass. Otherwise start from the @everyone override, then any of your roles allowing wins, else any denying loses.
+  // ---------- keeping people safe ----------
+  const safety = !!opts.safety, pair = (a: string, b: string) => (a < b ? [a, b] : [b, a]);
+  /** Under 18, or not asked yet. Never told to anyone else, not even through an error message. */
+  const young = (uid: string) => { const u = one<any>('SELECT minor_until AS t, is_bot FROM users WHERE id = ?', uid); return !!u && !u.is_bot && (u.t === null ? safety : u.t > now()); };
+  const friends = (a: string, b: string) => !!one("SELECT 1 FROM friendships WHERE user_a = ? AND user_b = ? AND status = 'accepted'", ...pair(a, b));
+  const restricted = (chId: string) => !!one('SELECT 1 FROM channels c LEFT JOIN channels p ON p.id = c.parent_channel_id WHERE c.id = ? AND (c.nsfw = 1 OR p.nsfw = 1)', chId);
+  const isGuest = (uid: string) => !!one('SELECT 1 FROM users u WHERE id = ? AND pw_unset = 1 AND email IS NULL AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id)', uid);
+  /** People who really have something in common: a private community, not one that anybody can walk into. */
+  const together = (a: string, b: string) => !!one("SELECT 1 FROM members x JOIN members y ON y.community_id = x.community_id JOIN communities c ON c.id = x.community_id WHERE x.user_id = ? AND y.user_id = ? AND c.kind = 'community' AND c.public = 0 AND c.id != ? LIMIT 1", a, b, officialId() ?? '');
+  /** How a new conversation arrives: null opens it, 'pending' is a request, 'hidden' is never shown. The sender always sees the same thing. */
+  const arrival = (from: string, to: string) => {
+    if (friends(from, to)) return null; const s = one<any>('SELECT screen_dms AS s FROM users WHERE id = ?', to)?.s;
+    return young(to) || s === 2 ? 'hidden' : safety || s === 1 ? 'pending' : null;
+  };
+  const mayReachOut = (u: any, to: string[]) => {
+    const strangers = to.filter((i) => !friends(u.id, i)); if (!strangers.length) return;
+    if (one<any>('SELECT held FROM users WHERE id = ?', u.id)?.held) throw new HttpError(403, 'You cannot start new conversations right now');
+    if (!safety) return;
+    if (isGuest(u.id)) throw new HttpError(403, 'Guests can only message friends. Keep your account first by setting a password', { guest: true });
+    if (young(u.id)) throw new HttpError(403, 'You can message people once you are friends. Send them a friend request');
+  };
+  /** Someone in this direct conversation has not said yes. */
+  const waitingFor = (cid: string, uid: string) => !!one("SELECT 1 FROM members m JOIN communities c ON c.id = m.community_id WHERE m.community_id = ? AND m.user_id != ? AND m.request_state IS NOT NULL AND c.kind = 'dm'", cid, uid);
+  const NOT_YET = 'Wait until they accept your message request';
   function chanAccess(ch: { id: string; community_id: string }, uid: string, what: 'view' | 'send'): boolean {
+    if (restricted(ch.id) && young(uid)) return false;
     if (what === 'send' && one('SELECT 1 FROM channels WHERE id=? AND archived=1',ch.id)) return false;
     const r = role(ch.community_id, uid); if (!r) return false; if (r !== 'member') return true;
     const par = one<{ p: string | null }>('SELECT parent_channel_id AS p FROM channels WHERE id = ?', ch.id)?.p;
@@ -188,7 +213,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function broadcast(communityId: string, event: unknown) {
     if (String((event as any)?.type).startsWith('message.')) setImmediate(() => bridge.wake());
     const e = event as any, chId: string | null = e?.channelId ?? e?.message?.channelId ?? (typeof e?.type === 'string' && e.type.startsWith('channel.') ? e?.channel?.id : null) ?? null;
-    const guarded = !!chId && !!one('SELECT 1 FROM channel_overrides WHERE channel_id = ? OR channel_id = (SELECT parent_channel_id FROM channels WHERE id = ?) LIMIT 1', chId, chId);
+    const guarded = !!chId && !!one('SELECT 1 FROM channel_overrides WHERE channel_id = ? OR channel_id = (SELECT parent_channel_id FROM channels WHERE id = ?) LIMIT 1', chId, chId) || (!!chId && restricted(chId));
     for (const c of sockets) if (c.userId && role(communityId, c.userId) && (!guarded || chanAccess({ id: chId!, community_id: communityId }, c.userId, 'view'))) send(c.ws, event); // membership (and channel access) rechecked per delivery
   }
   const notifyUser = (uid: string, event: unknown) => { for (const c of sockets) if (c.userId === uid) send(c.ws, event); };
@@ -269,10 +294,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const ch = one<{ id: string }>("SELECT id FROM channels WHERE community_id = ? AND kind = 'text'", c.id)!;
     const cs = channelsOf(c.id, uid).find((x) => x.id === ch.id);
     const row = one<any>('SELECT owner_id, e2ee, mls_ready, mls_epoch FROM communities WHERE id = ?', c.id);
-    return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, expireHours: cs?.expireHours ?? 0, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
+    return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), waiting: waitingFor(c.id, uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, expireHours: cs?.expireHours ?? 0, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
-  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, ...signin.mine(u), username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
+  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, needsAge: safety && !u.is_bot && u.minor_until === null, teen: (u.minor_until ?? 0) > now(), friendsOnly: u.screen_dms === 2, ...signin.mine(u), username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
 
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
@@ -308,7 +333,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   // Guests (no password, email, Google or Discord yet) can be in two communities at a time, not counting the official one.
   const GUEST_COMMUNITIES = 2;
   function checkGuest(uid: string) {
-    if (!one('SELECT 1 FROM users u WHERE id = ? AND pw_unset = 1 AND email IS NULL AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id)', uid)) return;
+    if (!isGuest(uid)) return;
     const n = one<{ n: number }>("SELECT COUNT(*) AS n FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.kind = 'community' AND c.id != ?", uid, officialId() ?? '')!.n;
     if (n >= GUEST_COMMUNITIES) throw new HttpError(403, `Guests can be in ${GUEST_COMMUNITIES} communities at a time. Keep your account to join more, or leave one first`, { guest: true });
   }
@@ -518,8 +543,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     throw new HttpError(422, `blocked by auto-moderation: ${hit}`);
   }
   function postMessageInner(user: { id: string }, ch: { id: string; community_id: string; kind: string }, b: any) {
-
     if (ch.kind === 'forum') throw new HttpError(400, 'start a post instead of writing directly in a forum');
+    if (waitingFor(ch.community_id, user.id)) { // a request is a few words, never pictures
+      if (b.attachmentIds?.length) throw new HttpError(403, 'You can send photos and files once they accept your message request');
+      if (!b.quiet && one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND author_id = ? AND quiet = 0', ch.id, user.id).n >= 3) throw new HttpError(403, NOT_YET);
+    }
     const mem = one<{ timeout_until: number | null }>('SELECT timeout_until FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, user.id);
     if (mem?.timeout_until && mem.timeout_until > now()) throw new HttpError(403, 'you are timed out in this community');
     if (role(ch.community_id, user.id) && !chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot send messages in this channel');
@@ -863,6 +891,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const topic = b.topic === undefined ? cur.topic : (b.topic === null || b.topic === '' ? null : str(b.topic, 1, 256, 'topic'));
       const slowmode = b.slowmode === undefined ? cur.slowmode : Number(b.slowmode);
       if (!Number.isInteger(slowmode) || slowmode < 0 || slowmode > 21600) throw new HttpError(400, 'invalid slowmode (0 to 21600 seconds)');
+      if (b.nsfw && !cur.nsfw && young(user.id)) throw new HttpError(403, 'Only adults can make a channel age-restricted');
       const nsfw = b.nsfw === undefined ? cur.nsfw : (b.nsfw ? 1 : 0);
       run('UPDATE channels SET name = ?, topic = ?, slowmode = ?, nsfw = ? WHERE id = ?', name, topic, slowmode, nsfw, ch.id);
       audit(ch.community_id, user.id, 'channel.update', ch.id, name);
@@ -1321,6 +1350,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`call:${user.id}`, 10, 60_000);
       const others = all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', cid, user.id);
       if (commKind(cid) === 'dm' && others[0] && blocked(user.id, others[0].user_id)) throw new HttpError(403, 'cannot call this user');
+      if (waitingFor(cid, user.id)) throw new HttpError(403, 'You can call once they accept your message request');
       let vc = one<{ id: string }>("SELECT id FROM channels WHERE community_id = ? AND kind = 'voice'", cid);
       if (!vc) { const id = randomUUID(); run("INSERT INTO channels (id, community_id, name, created_at, kind) VALUES (?,?,'call',?,'voice')", id, cid, now()); vc = { id }; }
       const from = { id: user.id, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username };
@@ -1410,11 +1440,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { ok: true }];
     }
     // ---- friends ----
-    const pair = (a: string, b: string) => (a < b ? [a, b] : [b, a]);
     if (method === 'GET' && path === '/friends') {
-      const rows = all<any>(`SELECT f.requester, f.status, u.id, u.username FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END WHERE (f.user_a = ? OR f.user_b = ?) AND u.deleted_at IS NULL ORDER BY u.username`, user.id, user.id, user.id);
+      const rows = all<any>(`SELECT f.requester, f.status, f.hidden, u.id, u.username FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END WHERE (f.user_a = ? OR f.user_b = ?) AND u.deleted_at IS NULL ORDER BY u.username`, user.id, user.id, user.id);
       const ent = (x: any) => ({ id: x.id, username: x.username, online: online.has(x.id) });
-      return [200, { friends: rows.filter((x) => x.status === 'accepted').map(ent), incoming: rows.filter((x) => x.status === 'pending' && x.requester !== user.id).map(ent), outgoing: rows.filter((x) => x.status === 'pending' && x.requester === user.id).map(ent) }];
+      return [200, { friends: rows.filter((x) => x.status === 'accepted').map(ent), incoming: rows.filter((x) => x.status === 'pending' && x.requester !== user.id && !x.hidden).map(ent), outgoing: rows.filter((x) => x.status === 'pending' && x.requester === user.id).map(ent) }];
     }
     if (method === 'POST' && path === '/friends') {
       lim(`fr:${user.id}`, 20, 3600_000);
@@ -1424,10 +1453,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ex = one<any>('SELECT requester, status FROM friendships WHERE user_a = ? AND user_b = ?', a, b2);
       if (ex?.status === 'accepted') return [200, { status: 'accepted' }];
       if (ex && ex.requester === user.id) return [200, { status: 'pending' }];
-      if (ex) { run("UPDATE friendships SET status = 'accepted' WHERE user_a = ? AND user_b = ?", a, b2); notifyUser(target.id, { type: 'friends' }); notifyUser(user.id, { type: 'friends' }); return [200, { status: 'accepted' }]; }
+      if (ex) { run("UPDATE friendships SET status = 'accepted', hidden = 0 WHERE user_a = ? AND user_b = ?", a, b2);
+        run("UPDATE members SET request_state = NULL WHERE community_id IN (SELECT c.id FROM communities c JOIN members x ON x.community_id = c.id AND x.user_id = ? JOIN members y ON y.community_id = c.id AND y.user_id = ? WHERE c.kind = 'dm')", a, b2);
+        for (const i of [target.id, user.id]) { notifyUser(i, { type: 'friends' }); notifyUser(i, { type: 'dm.request' }); } return [200, { status: 'accepted' }]; }
+      if (one<any>('SELECT held FROM users WHERE id = ?', user.id)?.held) throw new HttpError(403, 'You cannot send friend requests right now');
+      if (safety && isGuest(user.id)) throw new HttpError(403, 'Keep your account first by setting a password, then you can add friends', { guest: true });
+      const unseen = young(target.id) && !together(user.id, target.id); // someone under 18 only sees requests from people they share a private community with; the sender is not told
       if (one<{ n: number }>("SELECT COUNT(*) AS n FROM friendships WHERE requester = ? AND status = 'pending'", user.id)!.n >= 50) throw new HttpError(400, 'too many pending requests');
-      run("INSERT INTO friendships (user_a, user_b, requester, status, created_at) VALUES (?,?,?,'pending',?)", a, b2, user.id, now());
-      notifyUser(target.id, { type: 'friends' });
+      run("INSERT INTO friendships (user_a, user_b, requester, status, created_at, hidden) VALUES (?,?,?,'pending',?,?)", a, b2, user.id, now(), unseen ? 1 : 0);
+      if (!unseen) notifyUser(target.id, { type: 'friends' });
       return [201, { status: 'pending' }];
     }
     if (method === 'DELETE' && m(`/friends/${ID}`)) {
@@ -1959,7 +1993,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/reports`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
-      return [200, { reports: all("SELECT id, message_id, author_id, snapshot, reason, created_at FROM reports WHERE community_id = ? AND status = 'open' ORDER BY created_at", r![1]) }];
+      return [200, { reports: all("SELECT id, message_id, author_id, snapshot, reason, created_at FROM reports WHERE community_id = ? AND status = 'open' AND kind != 'child' ORDER BY created_at", r![1]) }];
     }
     if (method === 'GET' && m(`/communities/${ID}/webhooks`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
@@ -2023,12 +2057,32 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { results: visible.map(x => ({ ...msgOut(x), channelName: x.channel_name })), next: rows.length === 100 ? rows[99].seq : null }];
     }
 
+    if (method === 'PUT' && path === '/me/birth') { // month and year only; asked once
+      lim(`birth:${user.id}`, 10, 3600_000);
+      const u = fullUser(), mth = String((await jbody(req)).birth ?? '').match(/^(\d{4})-(0[1-9]|1[0-2])$/);
+      if (u.minor_until !== null) throw new HttpError(409, 'Your age is already set. Ask the person who runs this server if it is wrong');
+      const y = Number(mth?.[1]), turns = (n: number) => Date.UTC(y + n, Number(mth?.[2]), 1); // counted from the month after, so nobody is taken for older than they are
+      if (!mth || y < new Date().getUTCFullYear() - 120 || Date.UTC(y, Number(mth[2]) - 1, 1) > now()) throw new HttpError(400, 'Choose the month and year you were born');
+      if (turns(13) > now()) {
+        if (u.is_admin) throw new HttpError(403, 'You need to be at least 13 to use Converune');
+        if (u.created_at > now() - 86400_000 && !ownedWithOthers(user.id).length) tx(() => { for (const c of all<{ id: string }>("SELECT id FROM communities WHERE owner_id = ? AND kind = 'community'", user.id)) deleteCommunity(c.id); removeUserData(user.id); });
+        else { run('UPDATE users SET suspended = 1 WHERE id = ?', user.id); run('DELETE FROM sessions WHERE user_id = ?', user.id); dropUserSockets(user.id); }
+        throw new HttpError(403, 'You need to be at least 13 to use Converune, so this account has been closed', { tooYoung: true });
+      }
+      run('UPDATE users SET minor_until = ? WHERE id = ?', turns(18) > now() ? turns(18) : 0, user.id);
+      if (turns(18) <= now()) { // what was kept back while the age was unknown now shows as a request
+        if (u.screen_dms !== 2) run("UPDATE members SET request_state = 'pending' WHERE user_id = ? AND request_state = 'hidden'", user.id);
+        run('UPDATE friendships SET hidden = 0 WHERE (user_a = ? OR user_b = ?) AND requester != ?', user.id, user.id, user.id);
+      }
+      return [200, { user: me(fullUser()) }];
+    }
     // Screening applies to future invitations. It does not change the encrypted group or reveal a decision to the sender.
     if (method === 'PUT' && path === '/me/dm-settings') {
-      const {screenDms} = await jbody(req);
-      if (typeof screenDms !== 'boolean') throw new HttpError(400,'expected a boolean');
-      run('UPDATE users SET screen_dms=? WHERE id=?',Number(screenDms),user.id);
-      return [200,{screenDms}];
+      const {screenDms, friendsOnly} = await jbody(req);
+      if (typeof (friendsOnly ?? screenDms) !== 'boolean') throw new HttpError(400,'expected a boolean');
+      const level = friendsOnly ? 2 : screenDms || friendsOnly === false ? 1 : 0;
+      run('UPDATE users SET screen_dms=? WHERE id=?',level,user.id);
+      return [200,{screenDms:level > 0,friendsOnly:level === 2}];
     }
     if (method === 'PUT' && m(`/dms/${ID}/request`)) {
       const cid = r![1];
@@ -2037,11 +2091,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!dmRequest(cid,user.id) || commKind(cid) === 'community') throw new HttpError(404,'request not found');
       run('UPDATE members SET request_state=? WHERE community_id=? AND user_id=?',action === 'accept' ? null : action === 'hide' ? 'hidden' : 'pending',cid,user.id);
       notifyUser(user.id,{type:'dm.request'});
+      if (action === 'accept') for (const o of all<any>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', cid, user.id)) notifyUser(o.user_id, { type: 'dm.request' });
       return [200,{ok:true}];
     }
     // ---- direct messages ----
     if (method === 'GET' && path === '/dms')
-      return [200, { dms: all("SELECT c.id, c.kind FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind != 'community' ORDER BY c.created_at", user.id).map((c) => dmShape(c, user.id)) }];
+      return [200, { dms: all(`SELECT c.id, c.kind FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind != 'community'${young(user.id) ? " AND COALESCE(m.request_state, '') != 'hidden'" : ''} ORDER BY c.created_at`, user.id).map((c) => dmShape(c, user.id)) }];
     if (method === 'POST' && path === '/dms') {
       lim(`dm:${user.id}`, 20, 3600_000);
       const names = (await jbody(req)).usernames;
@@ -2057,18 +2112,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           AND EXISTS (SELECT 1 FROM members WHERE community_id = c.id AND user_id = ?) AND EXISTS (SELECT 1 FROM members WHERE community_id = c.id AND user_id = ?)`, user.id, ids[0]);
         if (ex) return [200, dmShape(ex, user.id)];
       }
+      mayReachOut(user, ids);
       const cid = randomUUID(), t = now();
       tx(() => {
         run('INSERT INTO communities (id, name, owner_id, created_at, kind, e2ee) VALUES (?,?,?,?,?,1)', cid, kind, user.id, t, kind);
         run('INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?,?,?,?)', cid, user.id, kind === 'group' ? 'owner' : 'member', t);
         for (const i of ids) {
-          const screen = one('SELECT 1 FROM users WHERE id=? AND screen_dms=1',i) &&
-            !one("SELECT 1 FROM friendships WHERE user_a=? AND user_b=? AND status='accepted'",...pair(i,user.id));
-          run("INSERT INTO members (community_id, user_id, role, joined_at, request_state) VALUES (?,?,'member',?,?)", cid, i, t, screen ? 'pending' : null);
+          run("INSERT INTO members (community_id, user_id, role, joined_at, request_state) VALUES (?,?,'member',?,?)", cid, i, t, arrival(user.id, i));
         }
         run("INSERT INTO channels (id, community_id, name, created_at, kind) VALUES (?,?,?,?,'text')", randomUUID(), cid, 'chat', t);
       });
-      for (const i of ids) notifyUser(i, { type: 'dm.create', dm: dmShape({ id: cid, kind }, i) });
+      for (const i of ids) if (dmRequest(cid, i) !== 'hidden') notifyUser(i, { type: 'dm.create', dm: dmShape({ id: cid, kind }, i) });
       return [201, dmShape({ id: cid, kind }, user.id)];
     }
 
@@ -2502,7 +2556,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'POST' && m(`/channels/${ID}/attachments`)) {
       const ch = channelFor(r![1], user.id);
-
+      if (waitingFor(ch.community_id, user.id)) throw new HttpError(403, 'You can send photos and files once they accept your message request');
       const encrypted = commKind(ch.community_id) !== 'community' || isE2eeCommunity(ch.community_id);
       lim(`up:${user.id}`, 20, 60_000);
       // Encrypted conversations: the client encrypts the image before upload, so the server stores an opaque blob and cannot inspect it.
@@ -2674,18 +2728,27 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`report:${user.id}`, 20, 3600_000);
       if (msg.author_id === user.id) throw new HttpError(400, 'you cannot report your own message');
       const rb = await jbody(req);
-      const reason = str(rb.reason, 3, 500, 'reason');
+      const child = rb.child === true, reason = child && !String(rb.reason ?? '').trim() ? 'Child safety' : str(rb.reason, 3, 500, 'reason');
       const id = randomUUID();
       // Encrypted messages cannot be read by the server: the snapshot is whatever the reporter's client chose to disclose.
       const snapshot = msg.ciphertext != null ? '[unverified, supplied by the reporter] ' + str(rb.snapshot, 1, 4000, 'snapshot') : msg.content;
-      try { run('INSERT INTO reports (id, reporter_id, message_id, community_id, author_id, snapshot, reason, created_at) VALUES (?,?,?,?,?,?,?,?)', id, user.id, msg.id, ch.community_id, msg.author_id, snapshot, reason, now()); }
+      try { run('INSERT INTO reports (id, reporter_id, message_id, community_id, author_id, snapshot, reason, created_at, kind, author_name) VALUES (?,?,?,?,?,?,?,?,?,?)', id, user.id, msg.id, ch.community_id, msg.author_id, snapshot, reason, now(), child ? 'child' : 'other', nameOf(msg.author_id)); }
       catch { throw new HttpError(409, 'you already reported this message'); }
+      if (child) childReport(user.id, msg.author_id);
+      return [201, { id }];
+    }
+    if (method === 'POST' && m(`/users/${ID}/report`)) { // about a person, not one message
+      const who = one<any>('SELECT id FROM users WHERE id = ? AND deleted_at IS NULL', r![1]); if (!who || who.id === user.id) throw new HttpError(404, 'not found');
+      lim(`report:${user.id}`, 20, 3600_000); const b = await jbody(req), child = b.child === true, reason = child && !String(b.reason ?? '').trim() ? 'Child safety' : str(b.reason, 3, 500, 'reason'), id = randomUUID();
+      if (one("SELECT 1 FROM reports WHERE reporter_id = ? AND author_id = ? AND kind = ? AND status = 'open' AND message_id LIKE 'user:%'", user.id, who.id, child ? 'child' : 'other')) throw new HttpError(409, 'you already reported this person');
+      run('INSERT INTO reports (id, reporter_id, message_id, community_id, author_id, snapshot, reason, created_at, kind, author_name) VALUES (?,?,?,?,?,?,?,?,?,?)', id, user.id, 'user:' + id, '', who.id, '', reason, now(), child ? 'child' : 'other', nameOf(who.id));
+      if (child) childReport(user.id, who.id);
       return [201, { id }];
     }
     if (method === 'POST' && m(`/reports/${ID}/resolve`)) {
       const rep = one<any>("SELECT * FROM reports WHERE id = ? AND status = 'open'", r![1]);
-      if (!rep) throw new HttpError(404, 'not found');
-      const isComm = commKind(rep.community_id) === 'community';
+      if (!rep || ((rep.kind === 'child' || !rep.community_id) && !user.is_admin)) throw new HttpError(404, 'not found');
+      const isComm = !!rep.community_id && commKind(rep.community_id) === 'community';
       if (!user.is_admin) { if (!isComm) throw new HttpError(404, 'not found'); requireRole(rep.community_id, user.id, 'admin'); }
       const action = (await jbody(req)).action === 'delete' ? 'delete' : 'dismiss';
       if (action === 'delete') {
@@ -2697,14 +2760,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         }
       }
       run("UPDATE reports SET status = 'resolved', resolved_by = ?, resolution = ? WHERE id = ?", user.id, action, rep.id);
-      audit(rep.community_id, user.id, 'report.' + action, rep.message_id);
+      if (rep.kind === 'child' && !one("SELECT 1 FROM reports WHERE author_id = ? AND kind = 'child' AND status = 'open'", rep.author_id)) run('UPDATE users SET held = 0 WHERE id = ?', rep.author_id);
+      audit(rep.community_id || null, user.id, 'report.' + action, rep.message_id);
       return [200, { ok: true }];
     }
 
     // ---- platform admin (is_admin is set only through the server CLI) ----
     if (path.startsWith('/admin/')) {
       if (!user.is_admin) throw new HttpError(404, 'not found');
-      if (method === 'GET' && path === '/admin/reports') return [200, { reports: all("SELECT id, community_id, message_id, author_id, snapshot, reason, created_at FROM reports WHERE status = 'open' ORDER BY created_at") }];
+      if (method === 'GET' && path === '/admin/reports') return [200, { reports: all("SELECT r.id, r.community_id, r.message_id, r.author_id, r.snapshot, r.reason, r.created_at, r.kind, COALESCE(r.author_name, u.username) AS author, u.suspended, u.held FROM reports r LEFT JOIN users u ON u.id = r.author_id WHERE r.status = 'open' ORDER BY r.kind = 'child' DESC, r.created_at") }];
       if (method === 'GET' && path === '/admin/stats') return [200, {
         users: one<any>('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL AND is_bot = 0')!.n,
         communities: one<any>("SELECT COUNT(*) AS n FROM communities WHERE kind = 'community'")!.n,
@@ -2748,6 +2812,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         const q = (url.searchParams.get('q') ?? '').slice(0, 32);
         return [200, { users: all("SELECT username, is_admin, suspended, badges, created_at FROM users WHERE is_bot = 0 AND deleted_at IS NULL AND username LIKE ? ESCAPE '\\' ORDER BY created_at DESC LIMIT 50", `%${esc(q)}%`).map((u: any) => ({ username: u.username, isAdmin: !!u.is_admin, suspended: !!u.suspended, badges: badgeList(u.badges), createdAt: u.created_at })) }];
       }
+      if (method === 'POST' && m('/admin/users/([A-Za-z0-9_]{3,32})/ask-age')) { // someone chose the wrong month
+        if (!run('UPDATE users SET minor_until = NULL WHERE username = ? AND is_bot = 0 AND deleted_at IS NULL', r![1]).changes) throw new HttpError(404, 'not found');
+        audit(null, user.id, 'user.ask-age', r![1]); return [200, { ok: true }];
+      }
       if (method === 'POST' && m('/admin/users/([A-Za-z0-9_]{3,32})/suspend')) {
         const tu = one<any>('SELECT id, is_admin FROM users WHERE username = ?', r![1]);
         if (!tu || tu.is_admin) throw new HttpError(404, 'not found');
@@ -2759,6 +2827,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       }
     }
     throw new HttpError(404, 'not found');
+  }
+
+  const nameOf = (uid: string) => one<any>('SELECT username FROM users WHERE id = ?', uid)?.username ?? null;
+  /** Blocks straight away, tells the people who run this server, and stops someone reported by several people from finding new ones. */
+  function childReport(from: string, about: string) {
+    run('INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?,?,?)', from, about, now());
+    const n = one<any>("SELECT COUNT(DISTINCT r.reporter_id) AS n FROM reports r JOIN users u ON u.id = r.reporter_id WHERE r.author_id = ? AND r.kind = 'child' AND r.status = 'open' AND u.created_at < ? AND u.pw_unset = 0", about, now() - 86400_000).n;
+    if (n >= 2) run('UPDATE users SET held = 1 WHERE id = ? AND is_admin = 0', about);
+    for (const a of all<any>("SELECT username, email FROM users WHERE is_admin = 1 AND email IS NOT NULL AND deleted_at IS NULL")) try { lim(`childmail:${a.email}`, 20, 3600_000); signin.notice(a.email, 'Child safety report on Converune', [`Hi ${a.username},`, 'Someone has sent a child safety report. Please look at it as soon as you can.', 'If a child may be in danger right now, call the police (999 in the UK) first. Do not save, forward or share any pictures.'], '/admin'); } catch { /* enough emails for one hour; the report is on the admin page */ }
   }
 
   // ---------- static ----------

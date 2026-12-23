@@ -14,6 +14,7 @@ async function userPage(name: string) {
   await p.click('button[value=register]');
   await p.waitForSelector('dialog[open] #rc'); await p.click('dialog[open] button:has-text("I have saved it")');
   if ((await (await fetch(base + '/api/config')).json()).signin.email) { await p.waitForSelector('dialog[open] input[name=email]'); await p.click('#dlgCancel'); } // the optional email step
+  await p.waitForSelector('dialog[open] select[name=year]'); await p.selectOption('select[name=month]', '01'); await p.selectOption('select[name=year]', '1990'); await p.click('#dlgOk');
   await p.waitForSelector('#conn.on', { timeout: 15000 }); // WebSocket authenticated through the public edge
   return p;
 }
@@ -52,7 +53,7 @@ try {
   await A.fill('dialog[open] input[name=names]', 'sb_' + tag); await A.click('dialog[open] button:has-text("Start")');
   await A.waitForSelector('#chtitle:has-text("@ sb_")'); await A.waitForSelector('#text:not([disabled])', { timeout: 15000 });
   await A.fill('#text', 'live dm ' + tag); await A.press('#text', 'Enter');
-  await B.click('button[title="Direct messages"]');
+  await B.click('button[title="Direct messages"]'); await B.click('button:has-text("Message requests (1)")'); await B.click('dialog[open] button:has-text("Accept")'); // a stranger has to ask first
   await B.locator('#msgs li', { hasText: 'live dm ' + tag }).waitFor({ timeout: 15000 });
   const rawDm = await B.evaluate(async () => {
     const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };

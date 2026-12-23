@@ -131,6 +131,9 @@ const COLUMNS: [string, string, string][] = [
   ['channels', 'category_id', 'TEXT'], ['channels', 'position', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'rules', 'TEXT'], ['communities', 'rules_required_at', 'INTEGER'], ['communities', 'welcome', 'TEXT'], ['communities', 'automod', 'TEXT'], ['members', 'rules_accepted_at', 'INTEGER'],
   ['messages', 'components', 'TEXT'], ['emojis', 'sticker', 'INTEGER NOT NULL DEFAULT 0'], ['channels', 'parent_channel_id', 'TEXT'], ['channels', 'parent_message_id', 'TEXT'],
+  // minor_until: NULL = not asked yet, 0 = adult, otherwise when they turn 18 (nothing more exact than a month is ever stored). held: may not start new chats until an admin has looked.
+  ['users', 'minor_until', 'INTEGER'], ['users', 'held', 'INTEGER NOT NULL DEFAULT 0'], ['friendships', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
+  ['reports', 'kind', "TEXT NOT NULL DEFAULT 'other'"], ['reports', 'author_name', 'TEXT'],
   ['users', 'pw_unset', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'email', 'TEXT'], ['users', 'screen_dms', 'INTEGER NOT NULL DEFAULT 0'], ['members', 'request_state', 'TEXT'],
   ['users', 'display_name', 'TEXT'], ['users', 'pronouns', 'TEXT'], ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],

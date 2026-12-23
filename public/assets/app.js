@@ -650,7 +650,7 @@ async function syncE2ee() {
 async function composerState(ch) {
   const enc = !!ch.e2ee;
   $('#schedbtn').hidden = enc || !!S.chan?.dmId || !['text', 'announce'].includes(ch.kind ?? 'text'); // the server cannot encrypt for you, so only plaintext communities
-  $('#attach').hidden = false; $('#text').placeholder = enc ? 'Encrypted message' : 'Message #' + ch.name;
+  const asking = !!ch.dmId && !!S.dms.find((d) => d.id === ch.dmId)?.waiting; $('#attach').hidden = $('#recordNote').hidden = asking; $('#text').placeholder = asking ? 'Say who you are (3 messages until they accept)' : enc ? 'Encrypted message' : 'Message #' + ch.name;
   let ok = true, why = '';
   if (enc) {
     if (!S.e2ee) { ok = false; why = 'Encryption is unavailable in this browser: ' + (S.e2eeError ?? 'unknown error'); }
@@ -685,7 +685,40 @@ function e2eeSend(ch, payload, attachmentIds = []) { return ch.cid ? S.e2ee.send
 async function sendEvent(payload) { const msg = await e2eeSend(S.chan, payload); ingest(msg); return msg; }
 
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out')), ms))]);
+// ---------- keeping people safe ----------
+const SAFETY = BASE + '/safety', safetyLink = (text) => el('a', { href: SAFETY, target: '_blank', rel: 'noopener', textContent: text });
+/** Month and year of birth, asked once. The question does not say which answer is needed, so nobody is nudged to a false one. */
+async function askAge() {
+  window.__converuneReady = true; const year = new Date().getFullYear(), months = Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, '0'), new Date(2020, i, 1).toLocaleDateString(undefined, { month: 'long' })]);
+  for (let wrong = '', why = false, v = {};;) {
+    const got = await ask('When were you born?', [{ name: 'month', label: 'Month', type: 'select', value: v.month, options: [['', 'Choose a month'], ...months] }, { name: 'year', label: 'Year', type: 'select', value: v.year, options: [['', 'Choose a year'], ...Array.from({ length: 100 }, (_, i) => [String(year - i), String(year - i)])] }],
+      { ok: 'Continue', cancel: 'Why are you asking?', content: el('div', {}, wrong ? el('p', { role: 'alert', textContent: wrong }) : null, why ? el('p', { textContent: 'It decides who can contact you and which channels you see. Nobody else is told. For adults only "adult" is saved, and for others only the month they turn 18.' }) : null, el('p', { className: 'fine' }, 'Please answer truthfully. It is only asked once. ', safetyLink('How Converune keeps people safe'))) });
+    if (!got) { why = true; continue; } v = got; if (!v.month || !v.year) { wrong = 'Choose a month and a year.'; continue; }
+    try { S.me = (await api('PUT', '/me/birth', { birth: `${v.year}-${v.month}` })).user; return true; }
+    catch (e) { if (e.data?.tooYoung) { localStorage.setItem('cc_closed', '1'); signedOut(); return false; } if (e.status === 401) return false; wrong = e.message; }
+  }
+}
+const closedNote = () => { if (!localStorage.getItem('cc_closed')) return false; $('#auth').replaceChildren(el('h1', { textContent: 'You need to be at least 13' }), el('p', { textContent: 'Your account has been closed. You are welcome back when you are old enough.' }), el('p', {}, safetyLink('Help and advice for young people'))); return true; };
+/** Reporting somebody or something. Danger to a child comes first and does not ask for details. */
+async function report(what, name, send) {
+  const kind = { kids: false }, v = await ask('Report ' + what, [{ name: 'why', label: 'What is wrong?', type: 'select', options: [['', 'Choose one'], ['child', 'A child is in danger or shown sexually'], ['harm', 'Threats, bullying or hate'], ['sexual', 'Unwanted sexual messages or pictures'], ['scam', 'Scam, spam or pretending to be someone'], ['other', 'Something else']] }, { name: 'reason', label: 'Anything else we should know? (optional)', max: 400, required: false }],
+    { ok: 'Send report', content: el('p', { className: 'fine' }, `${name} is not told who reported them. If somebody is in danger right now, call the police first. `, safetyLink('Where to get help')) }); if (!v) return;
+  if (!v.why) { toast('Choose what is wrong first'); return report(what, name, send); }
+  const label = { harm: 'Threats, bullying or hate', sexual: 'Unwanted sexual content', scam: 'Scam, spam or impersonation', other: 'Something else' }[v.why]; kind.child = v.why === 'child';
+  try { await send(kind.child ? { child: true, reason: v.reason.trim() || undefined } : { reason: label + (v.reason.trim() ? ': ' + v.reason.trim() : '') }); }
+  catch (e) { if (e.status !== 409) return toast(e.message); if (!kind.child) return toast('You already reported this. Thank you.'); }
+  if (!kind.child) return toast('Reported. Thank you.');
+  await refresh().catch(() => {});
+  await ask('Thank you for telling us', [], { content: el('div', { className: 'help' }, el('p', { textContent: `${name} is blocked, and the person who runs this server has been told. You did the right thing.` }),
+    el('p', {}, el('b', { textContent: 'In danger right now? ' }), 'Call the police: 999 in the UK, 112 in Europe, 911 in the US.'),
+    el('p', {}, 'If you are under 18, you can talk to ', el('a', { href: 'https://www.childline.org.uk', target: '_blank', rel: 'noopener noreferrer', textContent: 'Childline' }), ' for free on 0800 1111 (UK), or to an adult you trust. It is not your fault.'),
+    el('p', {}, 'Do not save or send on any pictures. ', safetyLink('Who else can help'))) });
+}
+const reportUser = (u) => report(u.username, u.username, (b) => api('POST', `/users/${u.id}/report`, b));
+async function blockUser(u) { if (!await ask(`Block ${u.username}?`, [], { needsOk: true, ok: 'Block', cancel: 'Cancel', content: el('p', { textContent: 'You will not get messages, calls or friend requests from each other. They are not told.' }) })) return; try { await api('POST', '/blocks/' + u.id); toast('Blocked ' + u.username); await refresh(); } catch (e) { toast(e.message); } }
+
 async function boot() {
+  if (!S.token && closedNote()) { $('#auth').hidden = false; window.__converuneReady = true; return; }
   if (!S.token) {
     $('#auth').hidden = false; $('#night').hidden = false; if (!$('#night').classList.contains('on')) aurora($('#night')); window.__converuneReady = true; takeArrival().then((took) => { if (!took) { showInvite(); takeDevice(); } });
     if (location.hash === '#/discord') $('#authTag').textContent = 'Create an account or sign in, then paste your Discord template link.';
@@ -696,6 +729,7 @@ async function boot() {
   }
   try { [S.me, S.config] = await Promise.all([api('GET', '/me').then((r) => r.user), api('GET', '/config')]); }
   catch (e) { if (S.token) { window.__converuneFail?.('Could not reach the server: ' + (e.message || e)); } return; }
+  if (S.me.needsAge && !await askAge()) return;
   S.names.set(S.me.id, S.me.username); rememberAccount();
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
@@ -1028,7 +1062,7 @@ function drawSidebar() {
   if (dm) {
     $('#cname').textContent = 'Direct messages';
     ul.append(el('li', {}, el('button', { className: 'friendsbtn', onclick: openFriends }, el('span', { className: 'cn', textContent: 'Friends' }))));
-    if (S.requests.length || S.me.screenDms) ul.append(el('li',{},btn('Message requests ('+S.requests.filter(d => d.requestState === 'pending').length+')',messageRequests)));
+    if (S.requests.length) ul.append(el('li',{},btn('Message requests ('+S.requests.filter(d => d.requestState === 'pending').length+')',messageRequests)));
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, el('span', { className: 'cn dm' }, avatar(dmName(d)), dmName(d)), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
     $('#cname').replaceChildren(...(S.cur.e2ee ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock'))] : []), S.cur.name); $('#cname').title = S.cur.name + (S.cur.e2ee ? ' · end-to-end encrypted' : '');
@@ -1962,7 +1996,7 @@ async function messageActions(m) {
       mine && !m.bot && !m.poll ? btn('Edit', () => editMessage(m)) : null,
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
-      !mine ? btn('Report', async () => { closeDlg(); const v = await ask('Report message', [{ name: 'reason', label: 'What is wrong with it?', max: 500 }], { ok: 'Send report' }); if (v) api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...v, snapshot: m.content } : v).then(() => toast('Reported. Thank you.'), (e) => toast(e.message)); }) : null));
+      !mine ? btn('Report', () => { closeDlg(); report('message', m.author, (b) => api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...b, snapshot: m.content.slice(0, 4000) || '(no text)' } : b)); }) : null));
   await menu('Message', box);
 }
 const REMIND = [['20', 'In 20 minutes'], ['60', 'In 1 hour'], ['180', 'In 3 hours'], ['tomorrow', 'Tomorrow at 9'], ['weekend', 'Saturday at 10'], ['10080', 'In a week']];
@@ -2435,6 +2469,7 @@ $('#newChannel').onclick = async () => {
     try { if (v.kind === 'category') await api('POST', `/communities/${S.cur.id}/categories`, { name: v.name }); else await api('POST', `/communities/${S.cur.id}/channels`, { name: v.name, kind: v.kind, categoryId: v.categoryId || undefined }); } catch (e) { toast(e.message); }
   }
 };
+async function stranger(dm,act) { closeDlg(); try { await act(await api('GET','/users/'+encodeURIComponent(dmName(dm)))); } catch (e) { toast(e.message); } }
 async function messageRequests() {
   async function decide(dm,action) {
     try {
@@ -2444,11 +2479,11 @@ async function messageRequests() {
       else messageRequests();
     } catch (e) { toast(e.message); }
   }
-  const box = el('div',{},el('p',{className:'fine',textContent:'Requests stay out of your chat list and do not ring. Hiding keeps the conversation available here. Accept to open the chat.'}));
+  const box = el('div',{},el('p',{className:'fine'},'These people are not your friends yet. They cannot send pictures or call you unless you accept. Only accept people you know. ',safetyLink('Staying safe')));
   for (const state of ['pending','hidden']) {
     const group = S.requests.filter(d => d.requestState === state);
     box.append(section((state === 'pending' ? 'New' : 'Hidden')+' ('+group.length+')'));
-    for (const dm of group) box.append(item(dmName(dm),btn('Accept',() => decide(dm,'accept')),state === 'pending' ? btn('Hide',() => decide(dm,'hide')) : btn('Restore',() => decide(dm,'restore'))));
+    for (const dm of group) box.append(item(dmName(dm),btn('Accept',() => decide(dm,'accept')),state === 'pending' ? btn('Hide',() => decide(dm,'hide')) : btn('Restore',() => decide(dm,'restore')),...(dm.kind === 'dm' ? [btn('Block',() => stranger(dm,blockUser)),btn('Report',() => stranger(dm,reportUser))] : [])));
   }
   await ask('Message requests',[],{content:box});
 }
@@ -2499,6 +2534,7 @@ async function showProfile(username) {
       if (v) try { await api('PUT', `/communities/${S.cur.id}/members/${u.id}/roles`, { roles: roles.filter((ro) => v['r_' + ro.id] === 'on').map((ro) => ro.id) }); refreshMembersSoon(true); toast('Roles updated'); } catch (e) { toast(e.message); }
     }));
   }
+  if (!mine && !u.bot) acts.push(btn('Block', () => { closeDlg(); blockUser(u); }), btn('Report', () => { closeDlg(); reportUser(u); }, 'danger'));
   let noteBox = null;
   if (!mine) {
     const note = el('textarea', { rows: 2, maxLength: 500, placeholder: 'Only you can see this', 'aria-label': 'Private note about ' + u.username, disabled: true }); let saved = '';
@@ -2812,10 +2848,10 @@ $('#settings').onclick = async () => {
         if (!e.target.checked) await localIndex?.clear();
       }}),' Remember an encrypted search index on this browser for chats I search. The browser stores the key locally. Turn off to erase the index.'),
       btn('Clear local search index',async () => { await localIndex?.clear(); toast('Local index cleared'); }),
-      el('label',{className:'check'},el('input',{type:'checkbox',checked:!!user.screenDms,onchange:async e => {
-        try { const result = await api('PUT','/me/dm-settings',{screenDms:e.target.checked}); S.me.screenDms = result.screenDms; drawSidebar(); }
-        catch(error) { e.target.checked = !e.target.checked; toast(error.message); }
-      }}),' Send new DMs and group invites from non-friends to Message requests'),
+      user.teen ? el('p',{textContent:'Only your friends can message you or call you.'}) : el('label',{},'Who can message you',el('select',{'aria-label':'Who can message you',onchange:async e => {
+        try { const result = await api('PUT','/me/dm-settings',{friendsOnly:e.target.value === 'friends'}); S.me.friendsOnly = result.friendsOnly; toast('Saved'); } catch(error) { toast(error.message); }
+      }},el('option',{value:'ask',textContent:'Friends, and others as a request',selected:!user.friendsOnly}),el('option',{value:'friends',textContent:'Only friends',selected:!!user.friendsOnly}))),
+      el('p',{},safetyLink('Staying safe and getting help')),
       section('Notifications'),
       el('label', { className: 'chk' }, el('input', { type: 'checkbox', checked: !!prefs.linkPreviews, onchange: (e) => { prefs.linkPreviews = e.target.checked; savePrefs(); render(); } }), ' Show link previews. This sends the link to the Converune server, which fetches the page for you, even in encrypted chats. Off by default.'),
       btn('Turn on push notifications on this device', pushEnable), btn('Turn off push', pushDisable),
@@ -2994,7 +3030,7 @@ function connect() {
         toast('Encrypted chat membership changed. Compare safety codes in People.');
         await refresh();
         break;
-      case 'channel.create': case 'channel.delete': case 'dm.request': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); break;
+      case 'channel.create': case 'channel.delete': case 'dm.request': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); if (e.type === 'dm.request' && S.chan?.dmId) composerState(S.chan); break;
       case 'community.removed': for (const ch of S.communities.find(c => c.id === e.communityId)?.channels ?? []) forgetChannel(ch.id); S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'typing': onTyping(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;

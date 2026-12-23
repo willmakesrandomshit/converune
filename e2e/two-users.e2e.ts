@@ -310,7 +310,7 @@ try {
   // moderation: alice reports nothing; bob reports alice's message, alice sees it
   await msg(B, 'welcome').locator('.more').click();
   await B.click('dialog[open] button:has-text("Report")');
-  await dialog(B, 'Report message', { reason: 'e2e test report' }, 'Send report');
+  await B.waitForSelector('dialog[open] h2:has-text("Report message")'); await B.selectOption('select[name=why]', 'other'); await B.fill('dialog[open] [name=reason]', 'e2e test report'); await B.click('#dlgOk');
   await A.click('#manage');
   await A.waitForSelector('dialog[open] h3:has-text("Reports (1)")', { timeout: 8000 }).catch(async (e) => { console.log('manage dialog text:', (await A.locator('dialog[open]').innerHTML()).slice(0, 1500)); throw e; });
   await A.keyboard.press('Escape');

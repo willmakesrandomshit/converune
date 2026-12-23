@@ -11,6 +11,7 @@ if (process.env.ICE_SERVERS) {
   try { iceServers = JSON.parse(process.env.ICE_SERVERS); } catch { console.error('ICE_SERVERS is not valid JSON; using defaults'); }
 }
 const app = await createApp({
+  safety: true,
   postgresUploads: process.env.UPLOAD_BACKEND === 'postgres',
   passkeyOrigin: process.env.PASSKEY_ORIGIN,
   media: process.env.SFU_IP ? {

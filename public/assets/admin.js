@@ -23,13 +23,14 @@ async function loadStats() {
 }
 async function loadReports() {
   const { reports } = await api('GET', '/admin/reports'); const ul = $('#reports'); ul.replaceChildren();
-  $('#noreports').hidden = reports.length > 0;
+  $('#noreports').hidden = reports.length > 0; $('#childhelp').hidden = !reports.some((r) => r.kind === 'child');
   for (const r of reports) {
     const act = async (action) => { try { await api('POST', `/reports/${r.id}/resolve`, { action }); say(action === 'delete' ? 'Message deleted, report resolved.' : 'Report dismissed.'); loadReports(); } catch (e) { say(e.message); } };
-    ul.append(el('li', { className: 'report' },
-      el('div', { className: 'meta', textContent: `Reported ${when(r.created_at)}: ${r.reason}` }),
-      el('div', { className: 'snap', textContent: r.snapshot || '(no text)' }),
-      el('div', { className: 'row' }, el('button', { className: 'danger', textContent: 'Delete message', onclick: () => act('delete') }), el('button', { className: 'ghost', textContent: 'Dismiss', onclick: () => act('dismiss') }))));
+    const child = r.kind === 'child', person = r.message_id.startsWith('user:');
+    ul.append(el('li', { className: 'report' + (child ? ' child' : '') },
+      el('div', { className: 'meta', textContent: `${child ? 'CHILD SAFETY. ' : ''}About ${r.author ?? 'a deleted account'}${r.suspended ? ' (suspended)' : r.held ? ' (cannot start new chats)' : ''}. Reported ${when(r.created_at)}: ${r.reason}` }),
+      el('div', { className: 'snap', textContent: person ? 'About the person, not one message.' : r.snapshot || '(no text)' }),
+      el('div', { className: 'row' }, ...(r.author && !r.suspended ? [el('button', { className: 'danger', textContent: 'Suspend ' + r.author, onclick: async () => { if (!confirm(`Suspend ${r.author}? They are signed out everywhere.`)) return; try { await api('POST', `/admin/users/${encodeURIComponent(r.author)}/suspend`, { suspended: true }); say(r.author + ' suspended.'); loadReports(); } catch (e) { say(e.message); } } })] : []), ...(person ? [] : [el('button', { className: 'danger', textContent: 'Delete message', onclick: () => { if (!child || confirm('Have you told the police or a hotline? Deleting removes the message and its files for good.')) act('delete'); } })]), el('button', { className: 'ghost', textContent: child ? 'Close report' : 'Dismiss', onclick: () => { if (!child || confirm('Close this child safety report? Only do this once it has been dealt with.')) act('dismiss'); } }))));
   }
 }
 async function loadUsers(q = '') {
@@ -39,7 +40,7 @@ async function loadUsers(q = '') {
       onclick: async () => {
         if (!u.suspended && !confirm(`Suspend ${u.username}? They are signed out everywhere.`)) return;
         try { await api('POST', `/admin/users/${encodeURIComponent(u.username)}/suspend`, { suspended: !u.suspended }); say(`${u.username} ${u.suspended ? 'unsuspended' : 'suspended'}.`); loadUsers(q); } catch (e) { say(e.message); } } });
-    tb.append(el('tr', {}, el('td', { textContent: u.username + (u.badges.length ? ' [' + u.badges.join(', ') + ']' : '') }), el('td', { textContent: when(u.createdAt) }), el('td', { textContent: u.suspended ? 'suspended' : 'active' }), el('td', {}, btn)));
+    tb.append(el('tr', {}, el('td', { textContent: u.username + (u.badges.length ? ' [' + u.badges.join(', ') + ']' : '') }), el('td', { textContent: when(u.createdAt) }), el('td', { textContent: u.suspended ? 'suspended' : 'active' }), el('td', {}, btn, ' ', el('button', { className: 'ghost', textContent: 'Ask age again', onclick: async () => { try { await api('POST', `/admin/users/${encodeURIComponent(u.username)}/ask-age`); say(`${u.username} will be asked for their age again.`); } catch (e) { say(e.message); } } }))));
   }
   if (!users.length) tb.append(el('tr', {}, el('td', { colSpan: 4, textContent: 'No matching users.' })));
 }
