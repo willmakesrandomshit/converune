@@ -71,7 +71,7 @@ export function createBridge(d: { one: any; all: any; run: any; tx: any; str: an
         const top = d.one("SELECT v FROM meta WHERE k = 'rev'")!.v, asked = url.searchParams.get('after'), after = asked === null ? top : Number(asked) || 0, known = url.searchParams.get('links');
         let out = read(); const mark = (o: any) => sha(JSON.stringify(o.links)).slice(0, 12);
         if (!out.rows.length && known === mark(out)) {
-          await new Promise<void>((done) => { const end = () => { waiting.delete(end); clearTimeout(t); done(); }, t = setTimeout(end, 25_000); waiting.add(end); req.socket.once('close', end); });
+          await new Promise<void>((done) => { const end = () => { waiting.delete(end); clearTimeout(t); req.socket.off('close', end); done(); }, t = setTimeout(end, 25_000); waiting.add(end); req.socket.once('close', end); });
           out = read();
         }
         return [200, { cursor: out.rows.at(-1)?.rev ?? Math.max(after, asked === null ? top : after), mark: mark(out), links: out.links, messages: out.rows.map((m: any) => ({
