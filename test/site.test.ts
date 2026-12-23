@@ -58,6 +58,7 @@ test('a shared link shows the picture: every page names it with a full address, 
   const app = await createApp({ rateLimit: false }), o = `http://localhost:${app.port}`;
   try {
     for (const p of ['/', '/app', '/i/any-invite', '/badges', '/docs', '/changelog', '/safety']) { const t = await (await fetch(o + p)).text(); assert.match(t, /property="og:image" content="https?:\/\/[^"]+\/assets\/brand\/share\.jpg"/, p); }
+    const home = await (await fetch(o + '/')).text(); assert.match(home, /<img src="[^"]*\/assets\/img\/scene\.webp"/, 'the painting is on the front page'); const art = await fetch(o + '/assets/img/scene.webp'); assert.equal(art.status, 200); assert.equal(art.headers.get('content-type'), 'image/webp');
     const r = await fetch(o + '/assets/brand/share.jpg'), b = Buffer.from(await r.arrayBuffer()); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/jpeg'); assert.equal(b.readUInt16BE(0), 0xffd8); assert.ok(b.length < 600_000, 'small enough for WhatsApp');
   } finally { await app.close(); }
 });

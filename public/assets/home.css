@@ -90,3 +90,19 @@
 .lost #maybe{font-size:1.1rem;margin:0 0 20px}.lost #maybe a{color:#FFD166;font-weight:700}.lost .fine b{overflow-wrap:anywhere;color:#fff}.lost .fine a{color:inherit}
 @media(max-width:700px){.lost .arrive{align-content:start;padding-top:6vh}}
 .lost .wood.near{bottom:-14px}
+
+/* the front page: a painting, with the visitor's own rune glowing on its stone. Measurements are shares of the picture, so the rune stays put at every size. */
+.painted{background:#04130F;min-height:0}.painted .wrap{min-height:max(680px,min(100svh,54vw))}
+.scene{position:absolute;right:0;bottom:0;width:min(90vw,1780px);aspect-ratio:1672/941;z-index:-1;-webkit-mask-image:linear-gradient(90deg,#0000,#000 22%),linear-gradient(#0000,#000 20%);-webkit-mask-composite:source-in;mask-image:linear-gradient(90deg,#0000,#000 22%),linear-gradient(#0000,#000 20%);mask-composite:intersect}
+.scene img{display:block;width:100%;height:100%}
+.painted .stone{position:absolute;left:64.9%;top:26.2%;width:12.6%;aspect-ratio:1}
+.painted .stone .rune{filter:drop-shadow(0 0 3px #5CF2B8cc) drop-shadow(0 0 16px #2FD67A)}
+.painted .stone path{stroke:#7DF7B4;stroke-width:2.8}.painted .stone circle{r:2.7px;filter:drop-shadow(0 0 5px #FFB347)}
+.painted .arrive{display:block;padding:clamp(20px,5vh,64px) 0 90px}.painted .arrive h1{font-size:clamp(3.4rem,5.9vw,5.5rem);max-width:none;width:min-content;margin:0 0 22px}.painted .gate{max-width:min(440px,33vw)}.painted .lede{font-size:1.16rem}
+.painted nav.top{text-shadow:0 1px 8px #04130F}.painted nav .btn{text-shadow:none}
+.drift{position:absolute;left:0;right:0;bottom:-1px;width:100%;height:clamp(18px,3.4vw,54px);fill:var(--bg);z-index:2}
+.home .painted+main .frame{margin-top:clamp(40px,6vw,80px)}
+@media(max-width:900px){
+  .painted nav.top a:not(.brand):not(.btn){display:none}.painted .wrap{min-height:0}.scene{top:0;bottom:auto;width:max(137vw,520px);right:-3vw;-webkit-mask-image:linear-gradient(#000 62%,#0000);mask-image:linear-gradient(#000 62%,#0000);-webkit-mask-composite:source-over;mask-composite:add}
+  .painted .arrive{padding:max(56vw,205px) 0 64px}.painted .arrive h1{font-size:clamp(2.7rem,12.6vw,6rem);width:auto;max-width:9ch;margin-bottom:14px}.painted .gate{max-width:560px}.painted .lede{margin-bottom:16px}
+}
