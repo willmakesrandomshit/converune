@@ -1,4 +1,5 @@
 import { pbkdf2, randomBytes, scrypt, timingSafeEqual, createHash, createHmac } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import type { IncomingMessage } from 'node:http';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
@@ -128,3 +129,8 @@ export function totpVerify(secret: string, code: string, at = now()): number | n
 }
 export const newTotpSecret = () => b32encode(randomBytes(20));
 export const newRecoveryCode = () => { const r = randomBytes(10).toString('hex'); return `${r.slice(0, 5)}-${r.slice(5, 10)}-${r.slice(10, 15)}-${r.slice(15)}`; };
+/** For the operator, when someone has lost both their password and their recovery code. Replaces the old code; nothing else changes until the new one is used. */
+export const resetCode = (db: DatabaseSync, username: string): string | null => {
+  const code = newRecoveryCode();
+  return db.prepare('UPDATE users SET recovery_hash=? WHERE username=? COLLATE NOCASE AND is_bot=0 AND deleted_at IS NULL AND suspended=0').run(sha(code.replace(/-/g, '')), username).changes ? code : null;
+};

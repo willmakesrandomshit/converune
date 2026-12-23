@@ -1,5 +1,5 @@
-// Operator CLI. Usage: node src/cli.ts official <owner username>  (creates the community every account starts in)  | node src/cli.ts make-admin|remove-admin <username>  |  grant-badge|revoke-badge <username> <verified|og>   (env: DB_PATH or DATA_DIR)
-import { defaultDbPath } from './lib.ts';
+// Operator CLI. Usage: node src/cli.ts reset-code <username>  (a one-time code for someone locked out)  | node src/cli.ts official <owner username>  (creates the community every account starts in)  | node src/cli.ts make-admin|remove-admin <username>  |  grant-badge|revoke-badge <username> <verified|og>   (env: DB_PATH or DATA_DIR)
+import { defaultDbPath, resetCode } from './lib.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, writeFileSync } from 'node:fs';
@@ -12,11 +12,19 @@ if (cmd === 'bridge-secret') { // lets a bot on this machine connect Discord cha
   writeFileSync(file, randomBytes(32).toString('hex'), { mode: 0o600, flag: 'wx' }); console.log('bridge secret written to ' + file); process.exit(0);
 }
 const path = process.env.DB_PATH ?? defaultDbPath(process.env.DATA_DIR ?? 'data');
-if (!['official', 'make-admin', 'remove-admin', 'grant-badge', 'revoke-badge'].includes(cmd ?? '') || !username) {
-  console.error('usage: node src/cli.ts official <owner username> | make-admin|remove-admin <username> | grant-badge|revoke-badge <username> <verified|og>');
+if (!['reset-code', 'official', 'make-admin', 'remove-admin', 'grant-badge', 'revoke-badge'].includes(cmd ?? '') || !username) {
+  console.error('usage: node src/cli.ts reset-code <username> | official <owner username> | make-admin|remove-admin <username> | grant-badge|revoke-badge <username> <verified|og>');
   process.exit(2);
 }
+if (cmd === 'reset-code' && !process.stdout.isTTY) { console.error('run this yourself in a terminal: the code opens the account, so it is never written to a file, a pipe or a log'); process.exit(2); }
+if (cmd === 'reset-code' && !existsSync(path)) { console.error(`no database at ${path}: set DATA_DIR`); process.exit(1); }
 const db = new DatabaseSync(path);
+if (cmd === 'reset-code') {
+  db.exec('PRAGMA busy_timeout=5000');
+  const code = resetCode(db, username);
+  if (!code) { console.error(`no such user: ${username}`); process.exit(1); }
+  console.log(`\n  Code for ${username}:  ${code}\n\n  On the sign-in screen choose "Forgot password? Use a recovery code".\n  It works once. Any earlier recovery code has stopped working. Do not share it.\n`); process.exit(0);
+}
 if (cmd === 'official') {
   const owner = db.prepare('SELECT id FROM users WHERE username=? COLLATE NOCASE AND is_bot=0 AND deleted_at IS NULL').get(username) as { id: string } | undefined;
   if (!owner) { console.error(`no such user: ${username}`); process.exit(1); }

@@ -9,6 +9,7 @@ No secrets are stored in the repository or in these notes.
 - Old address: `LEGACY_BASE_PATH=/concord` redirects `/concord/*` to `/converune/*`, so keep the `/concord` tunnel rule.
 - Data: SQLite at `$DATA_DIR/converune.db`, backups every 6 h in `$DATA_DIR/backups` (last 14). For off-machine copies set `OFFSITE_DIR` and `OFFSITE_PASSPHRASE`. Restore with the service stopped (`launchctl bootout`), then `node src/ops.ts restore <file>`; it refuses while any process has the database open.
 - Platform admin: `cd ~/.wilbot_state/converune/app && DATA_DIR=~/.wilbot_state/converune/data node src/cli.ts make-admin <username>`.
+- Someone locked out with no recovery code: check it is really them, then in a terminal run `cd ~/.wilbot_state/converune/app && DATA_DIR=~/.wilbot_state/converune/data node src/cli.ts reset-code <username>`. The code works once, under *Forgot password?*, and signs out their other devices. It cannot unlock encrypted messages saved under the old password.
 - Close sign-ups: add `<key>REGISTRATION</key><string>closed</string>` to the plist env and re-bootstrap.
 - Smoke test: `node e2e/live-smoke.ts` (creates and deletes two throwaway accounts).
 
