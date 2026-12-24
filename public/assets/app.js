@@ -362,8 +362,13 @@ async function takeDevice() {
 async function keepAccount() {
   if ($('#dlg').open) closeDlg();
   const v = await ask('Keep your account', [{ name: 'newPassword', label: 'Choose a password (10+ characters)', type: 'password' }], { ok: 'Save', content: el('p', {}, 'You sign in as ', el('b', { textContent: S.me.username }), '. Without a password or another way in, you lose this account if you sign out, clear your browser or change phone.', S.me.guest ? otherWays() : null) });
-  if (!v || tooShort(v.newPassword)) return;
-  try { const { d, key } = await sendPassword('POST', '/me/password', v, 'newPassword'); S.me.passwordSet = true; S.me.guest = false; $('#keepbar').hidden = true; await S.vault?.relock({ password: key, recovery: d.recoveryCode }).catch(() => {}); await showRecovery(d.recoveryCode); toast('Your account is safe to keep'); } catch (e) { toast(e.message); }
+  if (!v || tooShort(v.newPassword)) return false;
+  try { const { d, key } = await sendPassword('POST', '/me/password', v, 'newPassword'); S.me.passwordSet = true; S.me.guest = false; $('#keepbar').hidden = true; await S.vault?.relock({ password: key, recovery: d.recoveryCode }).catch(() => {}); await showRecovery(d.recoveryCode); toast('Your account is safe to keep'); return true; } catch (e) { toast(e.message); return false; }
+}
+/** Guests cannot write to strangers or add them until they keep their account. Say so where they are, and carry on with what they wanted afterwards. */
+async function guestFirst(e, what, again) {
+  if (!e.data?.guest) return toast(e.message); if ($('#dlg').open) closeDlg();
+  if (await ask('One thing first', [], { needsOk: true, ok: 'Set a password', cancel: 'Not now', content: el('p', { textContent: `Set a password, then you can ${what}. It keeps this account yours, and keeps throwaway accounts from bothering people.` }) }) && await keepAccount()) await again();
 }
 const drawKeep = () => { $('#keepbar span').textContent = S.me?.guest === false ? 'Set a password to read your encrypted messages on other devices too.' : "Set a password so you don't lose this account."; $('#keepnow').textContent = S.me?.guest === false ? 'Set a password' : 'Keep my account'; $('#keepbar').hidden = S.me?.passwordSet !== false || Date.now() < Number(localStorage.getItem('cc_keep_later') || 0); };
 $('#keepnow').onclick = keepAccount;
@@ -1080,7 +1085,7 @@ function drawSidebar() {
   $('#manage').hidden = dm || !S.cur; $('#people').hidden = !S.cur && !(dm && S.chan);
   if (dm) {
     $('#cname').textContent = 'Direct messages';
-    ul.append(el('li', {}, el('button', { className: 'friendsbtn', onclick: openFriends }, el('span', { className: 'cn', textContent: 'Friends' }))));
+    ul.append(el('li', {}, el('button', { className: 'friendsbtn', onclick: openFriends }, el('span', { className: 'cn', textContent: 'Friends' }), S.asks ? el('span', { className: 'pill', textContent: num(S.asks), title: 'Friend requests' }) : null)));
     if (S.requests.length) ul.append(el('li',{},btn('Message requests ('+S.requests.filter(d => d.requestState === 'pending').length+')',messageRequests)));
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, el('span', { className: 'cn dm' }, avatar(dmName(d)), dmName(d)), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
@@ -1111,7 +1116,7 @@ const dmName = (d) => { const o = d.members.filter((m) => m.id !== S.me.id); for
 function tabBadge(id, n, loud) { const b = $('#' + id), old = b.querySelector('.tabdot'); if (!n) return void old?.remove(); const d = old ?? b.querySelector('.tabicon').appendChild(el('span', { className: 'tabdot' })); d.classList.toggle('loud', !!loud); d.textContent = loud ? num(n) : ''; }
 function updateTitle() {
   const dms = S.dms.reduce((a, d) => a + (isMuted(d.channelId) ? 0 : d.unread), 0), rooms = S.communities.reduce((a, c) => a + commCounts(c).u, 0), calls = S.communities.reduce((a, c) => a + commCounts(c).m, 0), t = rooms + dms;
-  tabBadge('phoneChannels', calls || rooms, calls); tabBadge('phoneDms', dms, true);
+  tabBadge('phoneChannels', calls || rooms, calls); tabBadge('phoneDms', dms + (S.asks ?? 0), true);
   document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
@@ -2602,17 +2607,19 @@ async function messageRequests() {
   }
   await ask('Message requests',[],{content:box});
 }
+/** How many people are waiting for an answer: shown on Friends and on the Messages tab. */
+async function loadAsks() { try { S.asks = (await api('GET', '/friends')).incoming.length; } catch { return; } updateTitle(); if (S.mode === 'dm') drawSidebar(); }
 async function openFriends() {
-  let d; try { d = await api('GET', '/friends'); } catch (e) { return toast(e.message); }
+  let d; try { d = await api('GET', '/friends'); S.asks = d.incoming.length; updateTitle(); if (S.mode === 'dm') drawSidebar(); } catch (e) { return toast(e.message); }
   const act = (fn) => async () => { try { await fn(); } catch (e) { toast(e.message); } openFriends(); };
   const row = (u, ...acts) => item(el('span', { className: 'frow' }, avatar(u.username), el('span', { textContent: u.username + (u.online ? ' · online' : '') })), ...acts);
   const box = el('div', { id: 'friendsbox' },
-    el('div', { className: 'row' }, btn('Add friend', async () => { closeDlg(); const v = await ask('Add friend', [{ name: 'username', label: 'Username', max: 32 }], { ok: 'Send request' }); if (v) { try { const r = await api('POST', '/friends', { username: v.username.trim() }); toast(r.status === 'accepted' ? 'You are now friends' : 'Request sent'); } catch (e) { toast(e.message); } } openFriends(); }, 'btn')),
+    el('div', { className: 'row' }, btn('Add friend', async () => { closeDlg(); const v = await ask('Add friend', [{ name: 'username', label: 'Username', max: 32 }], { ok: 'Send request' }); if (!v) return openFriends(); const who = v.username.trim().replace(/^@/, ''), send = async () => { try { const r = await api('POST', '/friends', { username: who }); toast(r.status === 'accepted' ? 'You are now friends' : 'Request sent'); openFriends(); } catch (e) { if (e.data?.guest) return guestFirst(e, `add ${who} as a friend`, send); toast(e.status === 404 ? `Nobody here is called ${who}` : e.message); openFriends(); } }; await send(); }, 'btn')),
     d.incoming.length ? section(`Requests (${d.incoming.length})`) : null,
     ...d.incoming.map((u) => row(u, btn('Accept', act(() => api('POST', '/friends', { username: u.username }))), btn('Decline', act(() => api('DELETE', `/friends/${u.id}`))))),
     d.outgoing.length ? section('Sent') : null, ...d.outgoing.map((u) => row(u, btn('Cancel', act(() => api('DELETE', `/friends/${u.id}`))))),
     section(`Friends (${d.friends.length})`),
-    ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [el('p', { textContent: 'No friends yet. Add someone by username.' })]));
+    ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [el('p', { textContent: 'No friends yet. Add someone by their username, or press a name in a chat.' })]));
   const filter = el('input',{type:'search',placeholder:'Find a friend','aria-label':'Find a friend'});
   let scope = 'All';
   const rows = [...box.querySelectorAll('.item')], users = [...d.incoming,...d.outgoing,...d.friends];
@@ -2626,7 +2633,7 @@ async function openFriends() {
     scope = label; for (const b of tabs.children) b.className = b.textContent === label ? 'btn' : 'ghost'; refreshList();
   }, label === 'All' ? 'btn' : 'ghost')));
   box.prepend(tabs,filter);
-  await ask('Friends', [], { content: box });
+  await ask('Friends', [], { content: box, focus: onPhone.matches ? tabs.firstElementChild : undefined }); // no keyboard over the list on a phone
 }
 const dayOf = (t) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' });
 // ---------- badges and getting verified ----------
@@ -2694,7 +2701,7 @@ async function showProfile(username, anchor = null) {
   const canRole = here && isAdminRole(S.cur.role) && !u.bot, tools = el('div', { className: 'ptools' });
   if (!u.bot || mine) tools.append(round('more', 'More', (e) => { const from = anchor ?? e.currentTarget; closeDlg(); menu(name, el('div', {}, el('div', { className: 'row' }, btn('Copy username', () => { closeDlg(); copyText(u.username); }), canRole ? btn('Manage roles', then(setRoles)) : null, u.friend === 'yes' ? btn('Remove friend', then(async () => { try { await api('DELETE', '/friends/' + u.id); toast('Removed'); } catch (x) { toast(x.message); } })) : null), mine ? null : el('div', { className: 'row' }, btn('Block', then(() => blockUser(u)), 'danger'), btn('Report', then(() => reportUser(u)), 'danger'))), from); }));
   tools.append(round('close', 'Close', closeDlg));
-  const befriend = async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); again(); } catch (e) { toast(e.message); } };
+  const befriend = async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); again(); } catch (e) { guestFirst(e, `add ${name} as a friend`, befriend); } };
   const acts = mine ? [btn('Edit profile', then(editProfile), 'btn'), u.og ? btn('Share my OG card', then(() => ogCard(u)), 'ghost') : null, btn('Settings', then(() => $('#settings').click()), 'ghost')] : u.bot ? [] : [btn('Message', () => startDmWith(u.username), 'btn'), u.friend === 'yes' ? null : u.friend === 'asked' ? el('button', { type: 'button', className: 'ghost', disabled: true, textContent: 'Request sent' }) : btn(u.friend === 'asks' ? 'Accept friend' : 'Add friend', befriend)];
   let noteBox = null;
   if (!mine) {
@@ -2745,7 +2752,7 @@ function pickImage(kind) {
   };
   f.click();
 }
-async function startDmWith(username) { try { const d = await api('POST', '/dms', { usernames: [username] }); closeDlg(); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { toast(e.message); } }
+async function startDmWith(username) { try { const d = await api('POST', '/dms', { usernames: [username] }); closeDlg(); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { guestFirst(e, 'message ' + username, () => startDmWith(username)); } }
 
 $('#people').onclick = async () => {
   const id = S.cur?.id ?? S.chan?.dmId; if (!id) return;
@@ -3174,7 +3181,7 @@ function connect() {
     if (typeof ev.data !== 'string') return void S.voice?.relay?.receive?.(ev.data);
     const e = JSON.parse(ev.data);
     switch (e.type) {
-      case 'ready': backOnline(); tellAway(); tellWants(4000);
+      case 'ready': backOnline(); loadAsks(); tellAway(); tellWants(4000);
         S.retry = 0; $('#conn').textContent = 'live'; $('#conn').className = 'on';
         if (S.voice?.away) wsSend({ type: 'voice.join', channelId: S.voice.ch, resume: true });
         // During first open the latest-page request already covers history.
@@ -3215,7 +3222,7 @@ function connect() {
       case 'reminder': checkReminders(); break;
       case 'device.signin': toast('You signed in on another device'); break;
       case 'avatar': refreshMembersSoon(true); break;
-      case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else toast('Your friends list changed'); break;
+      case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else if (e.what) toast(e.what === 'request' ? `${e.from} wants to be your friend` : `${e.from} is your friend now`); loadAsks(); break;
       case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); if (S.chan) render(); } break; }
       case 'layout': refreshMembersSoon(true); await refresh(); break;
       case 'commands.changed': await loadCommands(); break;

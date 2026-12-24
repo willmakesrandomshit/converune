@@ -1492,7 +1492,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'POST' && path === '/friends') {
       lim(`fr:${user.id}`, 20, 3600_000);
-      const target = one<any>('SELECT id, username, is_bot FROM users WHERE username = ? AND deleted_at IS NULL', validName((await jbody(req)).username));
+      const target = one<any>('SELECT id, username, is_bot FROM users WHERE username = ? AND deleted_at IS NULL', validName(String((await jbody(req)).username ?? '').trim().replace(/^@/, '')));
       if (!target || target.id === user.id || target.is_bot || blocked(user.id, target.id)) throw new HttpError(404, 'no such user'); // blocked users look identical to missing ones
       const [a, b2] = pair(user.id, target.id);
       const ex = one<any>('SELECT requester, status FROM friendships WHERE user_a = ? AND user_b = ?', a, b2);
@@ -1500,13 +1500,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (ex && ex.requester === user.id) return [200, { status: 'pending' }];
       if (ex) { run("UPDATE friendships SET status = 'accepted', hidden = 0 WHERE user_a = ? AND user_b = ?", a, b2);
         run("UPDATE members SET request_state = NULL WHERE community_id IN (SELECT c.id FROM communities c JOIN members x ON x.community_id = c.id AND x.user_id = ? JOIN members y ON y.community_id = c.id AND y.user_id = ? WHERE c.kind = 'dm')", a, b2);
-        for (const i of [target.id, user.id]) { notifyUser(i, { type: 'friends' }); notifyUser(i, { type: 'dm.request' }); } return [200, { status: 'accepted' }]; }
+        notifyUser(target.id, { type: 'friends', what: 'accepted', from: user.username }); notifyUser(user.id, { type: 'friends' }); for (const i of [target.id, user.id]) notifyUser(i, { type: 'dm.request' }); return [200, { status: 'accepted' }]; }
       if (one<any>('SELECT held FROM users WHERE id = ?', user.id)?.held) throw new HttpError(403, 'You cannot send friend requests right now');
       if (safety && isGuest(user.id)) throw new HttpError(403, 'Keep your account first by setting a password, then you can add friends', { guest: true });
       const unseen = young(target.id) && !together(user.id, target.id); // someone under 18 only sees requests from people they share a private community with; the sender is not told
       if (one<{ n: number }>("SELECT COUNT(*) AS n FROM friendships WHERE requester = ? AND status = 'pending'", user.id)!.n >= 50) throw new HttpError(400, 'too many pending requests');
       run("INSERT INTO friendships (user_a, user_b, requester, status, created_at, hidden) VALUES (?,?,?,'pending',?,?)", a, b2, user.id, now(), unseen ? 1 : 0);
-      if (!unseen) notifyUser(target.id, { type: 'friends' });
+      if (!unseen) { notifyUser(target.id, { type: 'friends', what: 'request', from: user.username }); if (!watching(target.id) && !one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", target.id)) pushUser(target.id, { channel: '', dm: true, mention: true, crowd: false }); }
       return [201, { status: 'pending' }];
     }
     if (method === 'DELETE' && m(`/friends/${ID}`)) {
