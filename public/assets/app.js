@@ -1392,7 +1392,8 @@ function msgEl(m, cont) {
     imageUrl(a.id,a.key,a.mime).then(url => { media.src = url; download.href = url; }).catch(() => { download.hidden = false; download.textContent = 'Media unavailable'; });
     return el('div',{},media,download);
   })));
-  if (m.reactions.length) col.append(el('div', { className: 'reacts' }, ...m.reactions.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, title: whoReacted(r), onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }, emojiNode(r.emoji), ' ' + r.users.length))));
+  const votes = parsePoll(m.content)?.opts.map((o) => o.emoji) ?? [], reacts = m.reactions.filter((r) => !votes.includes(r.emoji)); // votes are already counted in the poll
+  if (reacts.length) col.append(el('div', { className: 'reacts' }, ...reacts.map((r) => el('button', { type: 'button', 'aria-pressed': r.users.includes(S.me.id), 'aria-label': `${r.emoji} ${r.users.length}`, title: whoReacted(r), onclick: () => react(m, r.emoji, !r.users.includes(S.me.id)) }, emojiNode(r.emoji), ' ' + r.users.length))));
   li.append(avatar(m.author), col, el('button', { className: 'more', type: 'button', 'aria-label': 'Message actions', textContent: '⋯', onclick: () => messageActions(m) }));
   const label = col.querySelector('.who');
   const member = S.cur && roster.id === S.cur.id && roster.list.find(u => u.id === m.authorId);
@@ -1689,7 +1690,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
   $('#composer').append(box);
   const hide = () => { box.hidden = true; items = []; };
   const accept = (i) => { const it = items[i]; if (!it || !range) return; input.setRangeText(it.value + ' ', range[0], range[1], 'end'); hide(); input.focus(); };
-  const draw = () => box.replaceChildren(...items.map((it, i) => el('button', { type: 'button', role: 'option', 'aria-selected': String(i === sel), className: i === sel ? 'sel' : '', onmousedown: (e) => { e.preventDefault(); accept(i); } }, it.node(), el('small', { textContent: it.label }))));
+  const draw = () => box.replaceChildren(...items.map((it, i) => el('button', { type: 'button', role: 'option', 'aria-selected': String(i === sel), className: i === sel ? 'sel' : '', onmousedown: (e) => e.preventDefault(), /* the box keeps the keyboard */ onclick: () => accept(i) }, it.node(), el('small', { textContent: it.label }))));
   input.addEventListener('input', () => {
     const before = input.value.slice(0, input.selectionStart);
     const tag = /(?:^|\s)([@#])([\w-]*)$/.exec(before);
@@ -1719,7 +1720,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     else if (e.key === 'Tab' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); accept(sel); }
     else if (e.key === 'Escape') { e.stopPropagation(); hide(); }
   }, true);
-  input.addEventListener('blur', () => setTimeout(hide, 100));
+  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) hide(); }, 100)); // not when somebody is already typing again
 })();
 /** The panel for the message box: emoji go in where the cursor is, a sticker is sent straight away. */
 function composePick(tab = 'emoji') {
@@ -1750,6 +1751,10 @@ function parsePoll(text) {
   const opts = lines.slice(1).map((l) => { const i = POLL_NUM.findIndex((n) => l.startsWith(n + ' ')); return i < 0 ? null : { emoji: POLL_NUM[i], label: l.slice(POLL_NUM[i].length + 1) }; });
   return opts.every(Boolean) ? { question: lines[0].slice(3), opts } : null;
 }
+/** "today at 18:00", "tomorrow at 18:00", or the day. */
+function soonDay(t) {
+  const day = (x) => new Date(x).toDateString(), at = fmtTime(t); return day(t) === day(Date.now()) ? 'today at ' + at : day(t) === day(Date.now() + 86400_000) ? 'tomorrow at ' + at : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ' at ' + at;
+}
 function pollEl(m, poll) {
   const ended = m.poll && m.poll.endsAt <= Date.now();
   const selected = o => !!m.reactions.find(r => r.emoji === o.emoji)?.users.includes(S.me.id);
@@ -1761,7 +1766,7 @@ function pollEl(m, poll) {
       const bar = el('i', { className: 'pbar' }); bar.style.setProperty('width', pct + '%');
       return el('button', { type: 'button', disabled:!!ended, className: 'popt' + (selected(o) ? ' mine' : ''), 'aria-pressed': String(selected(o)), onclick: async () => { if (!m.poll && mineNow && mineNow !== o) await react(m, mineNow.emoji, false); await react(m, o.emoji, !selected(o)); } }, bar, el('span', { className: 'ptxt', textContent: `${o.emoji} ${o.label}` }), el('span', { className: 'pn', textContent: `${n} · ${pct}%` }));
     }), el('small', { textContent: `${total} vote${total === 1 ? '' : 's'}. Votes are reactions, so everyone in the channel can see who voted.` }),
-    m.poll && el('small',{textContent:(m.poll.multiple ? 'Multiple choices' : 'One choice')+' · '+(ended ? 'Final results' : 'Closes '+new Date(m.poll.endsAt).toLocaleString())}),
+    m.poll && el('small',{textContent:(m.poll.multiple ? 'Multiple choices' : 'One choice')+' · '+(ended ? 'Final results' : 'Closes '+soonDay(m.poll.endsAt))}),
     m.poll && !ended && (m.authorId === S.me.id || hasPerm('delete_messages')) && btn('End poll', async () => {
       try { await api('POST',`/messages/${m.id}/close-poll`,{}); } catch(e) { toast(e.message); }
     }));
@@ -2160,7 +2165,7 @@ async function messageActions(m) {
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
       mine && !m.bot && !m.poll ? btn('Edit', () => editMessage(m)) : null,
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
-      mine || canMod ? btn('Delete', async () => { closeDlg(); try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
+      mine || canMod ? btn('Delete', async () => { closeDlg(); if (!await ask('Delete this message?', [], { needsOk: true, ok: 'Delete', cancel: 'Keep it', content: el('blockquote', { textContent: (m.content ?? '').replace(/\u200b/g, '').slice(0, 200) || (m.attachments?.length ? `${m.attachments.length} file${m.attachments.length === 1 ? '' : 's'}` : 'This message') }) })) return; try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', () => { closeDlg(); report('message', m.author, (b) => api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...b, snapshot: m.content.slice(0, 4000) || '(no text)' } : b)); }) : null));
   await menu('Message', box);
 }
