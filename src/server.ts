@@ -14,7 +14,7 @@ import { fetchImage, fetchPreview } from './preview.ts';
 import { normalise, readAutomod, violation } from './automod.ts';
 import { createOauth } from './oauth.ts';
 import { passwordFile, readStatus } from './offsite.ts';
-import { makeVapid, vapidHeaders, type Vapid } from './push.ts';
+import { makeVapid, vapidHeaders, type Vapid, readWants, worthTelling } from './push.ts';
 import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, sniffAudio, sniffImage, totpVerify, verifyPassword } from './lib.ts';
 import { initDb } from './schema.ts';
 
@@ -43,7 +43,7 @@ export interface AppOptions {
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
-type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; frames?: number; /** Set while the connection is gone but the call is held for them. */ away?: NodeJS.Timeout; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
+type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; frames?: number; /** On a phone whose screen shows something else. */ hidden?: boolean; /** Set while the connection is gone but the call is held for them. */ away?: NodeJS.Timeout; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
 type Raw = { raw: true; status: number; headers: Record<string, string>; body: Buffer | string };
 
 // Starting layouts for a new community. Each section becomes a category (or uncategorised channels when it has none);
@@ -286,7 +286,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND quiet = 0', ch.id, last, uid)!.n;
       const roleLikes = roleIdsOf(cid, uid).map((id) => `%<@&${esc(id)}>%`);
-      const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')})`, ch.id, last, uid, `%@${esc(uname)}%`, ...roleLikes)!.n : 0;
+      const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')} OR EXISTS (SELECT 1 FROM messages q WHERE q.id = messages.reply_to AND q.author_id = ?))`, ch.id, last, uid, `%@${esc(uname)}%`, ...roleLikes, uid)!.n : 0;
       return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, autoArchiveDays: ch.auto_archive_days, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, expireHours: ch.expire_hours, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
     });
   }
@@ -468,10 +468,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }
   const pushAt = new Map<string, number>();
   const pushEndpointOk = (e: string) => { try { const u = new URL(e); return e.length <= 600 && (u.protocol === 'https:' || (allowPrivateFetch && u.protocol === 'http:')) && !u.username; } catch { return false; } };
-  function pushUser(uid: string): boolean {
-    const subs = all<{ endpoint: string }>('SELECT endpoint FROM push_subs WHERE user_id = ?', uid);
+  const watching = (uid: string) => [...sockets].some((c) => c.userId === uid && !c.hidden); // a phone in a pocket may stay connected for a while without anybody looking at it
+  function pushUser(uid: string, about?: Parameters<typeof worthTelling>[1], urgent = true): boolean {
+    const subs = all<{ endpoint: string; wants: string | null }>('SELECT endpoint, wants FROM push_subs WHERE user_id = ?', uid).filter((x) => !about || worthTelling(readWants(x.wants ? JSON.parse(x.wants) : null), about));
     for (const sub of subs) {
-      fetch(sub.endpoint, { method: 'POST', headers: vapidHeaders(sub.endpoint, vapid, pushSubject), signal: AbortSignal.timeout(5000) })
+      fetch(sub.endpoint, { method: 'POST', headers: vapidHeaders(sub.endpoint, vapid, pushSubject, Date.now(), urgent), signal: AbortSignal.timeout(5000) })
         .then((r) => { if (r.status === 404 || r.status === 410) run('DELETE FROM push_subs WHERE endpoint = ?', sub.endpoint); }, () => { /* push service unreachable: best effort */ });
     }
     return subs.length > 0;
@@ -480,20 +481,22 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function tellReminders() {
     for (const x of all<any>('SELECT id, user_id FROM reminders WHERE told = 0 AND at <= ? LIMIT 200', now())) {
       run('UPDATE reminders SET told = 1 WHERE id = ?', x.id);
-      if ([...sockets].some((c) => c.userId === x.user_id)) notifyUser(x.user_id, { type: 'reminder' }); else pushUser(x.user_id);
+      notifyUser(x.user_id, { type: 'reminder' }); if (!watching(x.user_id)) pushUser(x.user_id);
     }
   }
-  function pushNotify(ch: { id: string; community_id: string }, authorId: string) {
-    const dm = commKind(ch.community_id) !== 'community';
-    for (const mrow of all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', ch.community_id, authorId)) {
+  function pushNotify(ch: { id: string; community_id: string }, authorId: string, m: { content?: string; replyTo?: { author?: string } | null } = {}) {
+    const dm = commKind(ch.community_id) !== 'community', text = String(m.content ?? ''), everyone = /@(everyone|here)\b/i.test(text);
+    const crowd = !dm && (ch.community_id === officialId() || one<{ n: number }>('SELECT COUNT(*) AS n FROM members WHERE community_id = ?', ch.community_id)!.n > 30);
+    for (const mrow of all<{ user_id: string; username: string }>('SELECT m.user_id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND m.user_id != ? AND EXISTS (SELECT 1 FROM push_subs p WHERE p.user_id = m.user_id)', ch.community_id, authorId)) {
       const uid = mrow.user_id;
-      if ([...sockets].some((c) => c.userId === uid)) continue; // they are online: the live connection tells them
+      if (watching(uid)) continue; // the live connection tells them
       if (dm && (blocked(uid, authorId) || dmRequest(ch.community_id,uid))) continue;
       if (!dm && !chanAccess({ id: ch.id, community_id: ch.community_id }, uid, 'view')) continue;
-      const gap = dm ? 15_000 : 300_000, last = pushAt.get(uid) ?? 0;
-      if (Date.now() - last < gap) continue;
+      const mention = everyone || new RegExp(`@${mrow.username}\\b`, 'i').test(text) || m.replyTo?.author === mrow.username || (!dm && text.includes('<@&') && roleIdsOf(ch.community_id, uid).some((x) => text.includes(`<@&${x}>`)));
+      const direct = dm || mention, key = uid + (direct ? ':you' : ''), last = pushAt.get(key) ?? 0; // chatter never uses up the turn of something meant for them
+      if (Date.now() - last < (direct ? 15_000 : 300_000)) continue;
       if (one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", uid)) continue;
-      if (pushUser(uid)) pushAt.set(uid, Date.now());
+      if (pushUser(uid, { channel: ch.id, rune: dm ? undefined : ch.community_id, dm, mention, crowd }, direct)) pushAt.set(key, Date.now());
     }
   }
   const slowAt = new Map<string, number>();
@@ -548,7 +551,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const out = postMessageInner(user, ch, b);
     if (slowPending && out[0] === 201) slowAt.set(slowPending, Date.now());
     if (out[0] === 201) {
-      if (!/^@silent\s/.test(String((out[1] as any).content ?? ''))) pushNotify(ch, user.id);
+      if (!/^@silent\s/.test(String((out[1] as any).content ?? ''))) pushNotify(ch, user.id, out[1] as any);
       const pm = one<{ p: string | null }>('SELECT parent_message_id AS p FROM channels WHERE id = ?', ch.id)?.p; // keep the reply count on the parent message live
       if (pm) broadcast(ch.community_id, { type: 'message.update', message: msgById(pm) });
     }
@@ -1393,7 +1396,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       let vc = one<{ id: string }>("SELECT id FROM channels WHERE community_id = ? AND kind = 'voice'", cid);
       if (!vc) { const id = randomUUID(); run("INSERT INTO channels (id, community_id, name, created_at, kind) VALUES (?,?,'call',?,'voice')", id, cid, now()); vc = { id }; }
       const from = { id: user.id, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username };
-      for (const o of others) if (!blocked(user.id, o.user_id) && !dmRequest(cid,o.user_id)) notifyUser(o.user_id, { type: 'call.ring', dmId: cid, channelId: vc.id, from });
+      for (const o of others) if (!blocked(user.id, o.user_id) && !dmRequest(cid,o.user_id)) { notifyUser(o.user_id, { type: 'call.ring', dmId: cid, channelId: vc.id, from }); if (!watching(o.user_id) && !one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", o.user_id)) pushUser(o.user_id, { channel: vc.id, dm: true, mention: true, crowd: false }); }
       return [200, { channelId: vc.id, communityId: cid }];
     }
     // ---- link previews (opt-in from the client; the server fetches the URL, so see preview.ts for the safeguards) ----
@@ -1429,11 +1432,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- push subscriptions ----
     if (method === 'GET' && path === '/push/key') return [200, { publicKey: vapid.publicKey }];
     if (method === 'POST' && path === '/push/subscribe') {
-      lim(`push:${user.id}`, 20, 3600_000);
-      const endpoint = String((await jbody(req)).endpoint ?? '');
+      lim(`push:${user.id}`, 60, 3600_000);
+      const b = await jbody(req), endpoint = String(b.endpoint ?? ''), wants = b.wants ? JSON.stringify(readWants(b.wants)) : null;
       if (!pushEndpointOk(endpoint)) throw new HttpError(400, 'invalid push endpoint');
-      if (one<any>('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ?', user.id).n >= 10) throw new HttpError(400, 'too many devices subscribed');
-      run('INSERT INTO push_subs (user_id, endpoint, created_at) VALUES (?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id', user.id, endpoint, now());
+      if (one<any>('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ? AND endpoint != ?', user.id, endpoint).n >= 10) throw new HttpError(400, 'too many devices subscribed');
+      run('INSERT INTO push_subs (user_id, endpoint, created_at, wants) VALUES (?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, wants = excluded.wants', user.id, endpoint, now(), wants);
       return [201, { ok: true }];
     }
     if (method === 'DELETE' && path === '/push/subscribe') {
@@ -3121,6 +3124,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         }
         if (!c.userId) return;
         if (m.type === 'ping') return void send(ws, { type: 'pong' });
+        if (m.type === 'away') return void (c.hidden = m.on === true);
         const sfu = media?.current;
         if (m.type === 'voice.join' && media && !sfu) throw new HttpError(503,'Media server restarting. Try again shortly.');
         if (m.type === 'sfu.request' && sfu && c.voiceChannel) {

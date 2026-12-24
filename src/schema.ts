@@ -112,6 +112,7 @@ const COLUMNS: [string, string, string][] = [
   ['communities', 'kind', "TEXT NOT NULL DEFAULT 'community'"],
   ['communities', 'description', 'TEXT'],
   ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],
+  ['push_subs', 'wants', 'TEXT'], // what that device's owner has muted
   ['communities', 'vanity', 'TEXT'], ['communities', 'badge', 'TEXT'], // verified or partner, given by an admin
   ['roles', 'self_assign', 'INTEGER NOT NULL DEFAULT 0'],
   ['communities', 'questions', "TEXT NOT NULL DEFAULT '[]'"], ['communities', 'verification', 'INTEGER NOT NULL DEFAULT 0'],

@@ -12,11 +12,27 @@ export function makeVapid(): Vapid {
   return { privateJwk: privateKey.export({ format: 'jwk' }) as Record<string, string>, publicKey: b64u(Buffer.concat([Buffer.from([4]), Buffer.from(pub.x, 'base64url'), Buffer.from(pub.y, 'base64url')])) };
 }
 
-export function vapidHeaders(endpoint: string, v: Vapid, subject: string, nowMs = Date.now()): Record<string, string> {
+/** What somebody wants to be told on one device: their level, single channels, what is muted, and quiet hours. */
+export interface Wants { level: 'all' | 'mentions' | 'none'; channels: Record<string, 'all' | 'mentions' | 'none'>; muted: string[]; quiet: [number, number, number] | null }
+const LEVEL = (x: unknown) => (x === 'mentions' || x === 'none' ? x : 'all'), ID = /^[0-9a-f-]{36}$/;
+export function readWants(v: any): Wants {
+  const q = Array.isArray(v?.quiet) && v.quiet.length === 3 && v.quiet.every((n: unknown) => Number.isInteger(n) && Math.abs(n as number) <= 1440) ? v.quiet as [number, number, number] : null;
+  return { level: LEVEL(v?.level), channels: Object.fromEntries(Object.entries(v?.channels ?? {}).filter(([k]) => ID.test(k)).slice(0, 500).map(([k, x]) => [k, LEVEL(x)])), muted: (Array.isArray(v?.muted) ? v.muted : []).map(String).filter((x: string) => ID.test(x)).slice(0, 500), quiet: q };
+}
+/** `crowd`: a large rune, where only what is meant for you is worth a buzz unless you asked for everything in that channel. */
+export function worthTelling(w: Wants, about: { channel: string; rune?: string; dm: boolean; mention: boolean; crowd: boolean }, nowMs = Date.now()): boolean {
+  if (w.level === 'none' || w.muted.includes(about.channel) || (about.rune && w.muted.includes(about.rune))) return false;
+  if (w.quiet) { const [a, b, zone] = w.quiet, m = ((Math.floor(nowMs / 60_000) + zone) % 1440 + 1440) % 1440; if (a <= b ? m >= a && m < b : m >= a || m < b) return false; }
+  const own = w.channels[about.channel], level = own ?? w.level; if (level === 'none') return false;
+  return about.dm || about.mention || (level === 'all' && (!about.crowd || own === 'all'));
+}
+
+export function vapidHeaders(endpoint: string, v: Vapid, subject: string, nowMs = Date.now(), urgent = false): Record<string, string> {
   const header = b64u(JSON.stringify({ typ: 'JWT', alg: 'ES256' }));
   const body = b64u(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(nowMs / 1000) + 12 * 3600, sub: subject }));
   const sig = sign('sha256', Buffer.from(`${header}.${body}`), { key: createPrivateKey({ key: v.privateJwk as any, format: 'jwk' }), dsaEncoding: 'ieee-p1363' });
-  return { authorization: `vapid t=${header}.${body}.${b64u(sig)}, k=${v.publicKey}`, ttl: '60', urgency: 'normal' };
+  // Kept for a day, so a phone that is asleep or without signal still hears of it; a newer one replaces an older one that is still waiting.
+  return { authorization: `vapid t=${header}.${body}.${b64u(sig)}, k=${v.publicKey}`, ttl: '86400', topic: 'converune', urgency: urgent ? 'high' : 'normal' };
 }
 
 export function publicKeyObject(v: Vapid) {

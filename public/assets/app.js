@@ -34,7 +34,7 @@ function applyPrefs() {
   h.dataset.theme = prefs.theme; h.dataset.density = prefs.density; h.dataset.font = prefs.font; h.dataset.motion = prefs.motion;
   if (prefs.accent && prefs.theme !== 'contrast') h.style.setProperty('--ember', prefs.accent); else h.style.removeProperty('--ember');
 }
-function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); applyPrefs(); }
+function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); applyPrefs(); tellWants(); }
 applyPrefs();
 // ---------- icons (inline SVG, drawn for this project; no icon font or third-party files) ----------
 const ICONS = {
@@ -971,7 +971,7 @@ function communityMenu(c) {
       if (v) {remember('folder',c.id,v.folder.trim());drawNav();}
     }),
     btn(muted ? 'Unmute rune' : 'Mute rune',() => {
-      closeDlg();remember('muted',c.id,muted ? null : '1'); drawNav();drawSidebar();updateTitle();
+      closeDlg();remember('muted',c.id,muted ? null : '1'); tellWants(); drawNav();drawSidebar();updateTitle();
     }),
     btn('Pick your roles', () => { closeDlg(); pickRoles(c.id); }),
     btn('Mark all as read',async () => {
@@ -1909,6 +1909,18 @@ $('#callbtn').onclick = async () => {
   try { const r = await api('POST', `/dms/${d.id}/call`); await joinVoice({ id: r.channelId, name: 'Call · ' + dmName(d) }); } catch (e) { toast(e.message); }
 };
 function b64uToBytes(b) { const p = '='.repeat((4 - (b.length % 4)) % 4), r = atob((b + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, (c) => c.charCodeAt(0)); }
+/** What this person muted on this device. The server needs it to stay quiet when the app is closed. */
+function wants() {
+  const at = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
+  return { level: prefs.notify, channels: prefs.chanNotify ?? {}, muted: [...prefs.muted, ...(S.communities ?? []).filter((c) => recalled('muted', c.id)).map((c) => c.id)], quiet: prefs.quietFrom && prefs.quietTo ? [at(prefs.quietFrom), at(prefs.quietTo), -new Date().getTimezoneOffset()] : null };
+}
+let wantsTimer = 0, wantsSaid = '';
+function tellWants(wait = 1500) {
+  clearTimeout(wantsTimer); wantsTimer = setTimeout(async () => {
+    if (!S.me || !S.token || !('serviceWorker' in navigator) || window.Notification?.permission !== 'granted') return;
+    try { const sub = await (await navigator.serviceWorker.getRegistration(BASE + '/'))?.pushManager?.getSubscription(); if (!sub) return; const w = wants(), said = S.me.id + sub.endpoint + JSON.stringify(w); if (said === wantsSaid) return; await api('POST', '/push/subscribe', { endpoint: sub.endpoint, wants: w }); wantsSaid = said; } catch { /* next time */ }
+  }, wait);
+}
 async function pushEnable() {
   if (!('serviceWorker' in navigator) || !('PushManager' in window)) return toast(APPLE_TOUCH && !navigator.standalone ? 'On iPhone, first tap Share, then Add to Home Screen, and open Converune from there' : 'This browser does not support push notifications');
   try {
@@ -1916,7 +1928,7 @@ async function pushEnable() {
     const reg = await navigator.serviceWorker.register(BASE + '/sw.js'); await navigator.serviceWorker.ready;
     const { publicKey } = await api('GET', '/push/key');
     const sub = (await reg.pushManager.getSubscription()) ?? await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64uToBytes(publicKey) });
-    await api('POST', '/push/subscribe', { endpoint: sub.endpoint }); toast('Push notifications are on for this device');
+    await api('POST', '/push/subscribe', { endpoint: sub.endpoint, wants: wants() }); toast('Push notifications are on for this device');
   } catch (e) { toast('Could not turn on push: ' + (e.message || e.name)); }
 }
 async function pushDisable() {
@@ -3129,15 +3141,21 @@ function onIncoming(m) {
   if (!list) for (const c of S.communities) { ch = c.channels.find((x) => x.id === m.channelId); if (ch) { list = ch; break; } }
   if (!list) return;
   const roleIds = S.communities?.find((c) => c.channels?.some((ch) => ch.id === m.channelId))?.roleIds ?? [];
-  const mention = new RegExp(`@(${S.me.username}|everyone|here)\\b`, 'i').test(m.content) || roleIds.some((id) => String(m.content).includes(`<@&${id}>`));
+  const mention = new RegExp(`@(${S.me.username}|everyone|here)\\b`, 'i').test(m.content) || m.replyTo?.author === S.me.username || roleIds.some((id) => String(m.content).includes(`<@&${id}>`));
   list.unread += 1; if (mention) list.mentions += 1;
   drawNav(); drawSidebar(); updateTitle();
   const level = prefs.notify === 'none' ? 'none' : (prefs.chanNotify?.[m.channelId] ?? prefs.notify); // a channel can override the default, but "Nothing" silences everything
   if (S.me.presence === 'dnd' || isMuted(m.channelId) || level === 'none' || inQuietHours() || /^@silent\s/.test(m.content ?? '') || (level === 'mentions' && !mention && !isDm)) return;
-  if (document.hidden && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? 'New encrypted message' : m.content.slice(0, 140), tag: m.channelId, silent: true });
+  if (document.hidden && !onPhone.matches && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? 'New encrypted message' : m.content.slice(0, 140), tag: m.channelId, silent: true });
 }
 
 // ---------- realtime ----------
+/** A phone that shows another app can stay connected for minutes. Say so, or nobody would send it a notification. */
+function tellAway() {
+  if (onPhone.matches) wsSend({ type: 'away', on: document.hidden });
+  if (!document.hidden) navigator.serviceWorker?.getRegistration(BASE + '/').then((r) => r?.getNotifications?.()).then((l) => l?.forEach((x) => x.close()), () => {}); // seen now
+}
+document.addEventListener('visibilitychange', tellAway);
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
   const ws = new WebSocket(proto + location.host + BASE + '/ws'); S.ws = ws; ws.binaryType = 'arraybuffer';
@@ -3147,7 +3165,7 @@ function connect() {
     if (typeof ev.data !== 'string') return void S.voice?.relay?.receive?.(ev.data);
     const e = JSON.parse(ev.data);
     switch (e.type) {
-      case 'ready': backOnline();
+      case 'ready': backOnline(); tellAway(); tellWants(4000);
         S.retry = 0; $('#conn').textContent = 'live'; $('#conn').className = 'on';
         if (S.voice?.away) wsSend({ type: 'voice.join', channelId: S.voice.ch, resume: true });
         // During first open the latest-page request already covers history.
