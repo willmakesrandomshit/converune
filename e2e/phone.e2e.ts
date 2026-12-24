@@ -37,6 +37,15 @@ try {
   await p.tap('#phoneDms'); await p.waitForSelector('#cname:has-text("Direct messages")'); await p.tap('#phoneMe', { force: true }).catch(() => {}); await p.evaluate(() => (document.querySelector('#dlg') as HTMLDialogElement).open && (document.querySelector('#dlg') as HTMLDialogElement).close());
   await p.evaluate(() => (document.querySelector('#phoneChannels') as HTMLElement).click()); await p.waitForSelector('#cname:has-text("Lantern Club")'); if (await open()) await p.touchscreen.tap(380, 300);
   if (process.env.SHOTS) { await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/ph1.png' }); await p.tap('#chtitle'); await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/ph2.png' }); await p.tap('#dlgCancel'); await p.tap('#phoneChannels'); await p.waitForTimeout(400); await p.screenshot({ path: process.env.SHOTS + '/ph3.png' }); await p.touchscreen.tap(380, 300); }
+  // Somebody who only typed a name: nothing about a recovery code they do not have, and the one they get can be copied.
+  { const ctx = await browser.newContext({ ...devices['iPhone 14'], permissions: ['clipboard-read', 'clipboard-write'] }), g = await ctx.newPage(); g.setDefaultTimeout(12000);
+    await g.goto(base + '/app'); await g.tap('#guestBtn'); await g.fill('#joinForm input', 'robin'); await g.tap('#joinGo'); await g.waitForSelector('#conn.on');
+    await g.waitForSelector('#msgs h2');
+    assert.doesNotMatch(await g.innerText('#msgs'), /recovery code/i);
+    await g.tap('#keepnow'); await g.fill('dialog[open] input[type=password]', 'a long test password'); await g.tap('#dlgOk');
+    await g.tap('dialog[open] button:has-text("Copy code")'); await g.waitForSelector('dialog[open] button:has-text("Copied")');
+    assert.equal(await g.evaluate(() => navigator.clipboard.readText()), await g.textContent('#rc'));
+    await ctx.close(); }
   // A sideways photo over the 10 MB limit for pictures, with a place and a phone model inside.
   const raw = Buffer.from(await p.evaluate(async () => {
     const cv = document.createElement('canvas'); cv.width = 4800; cv.height = 3600; const x = cv.getContext('2d')!, d = x.createImageData(4800, 3600);
