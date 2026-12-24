@@ -2409,7 +2409,7 @@ $('#phoneMe').replaceChildren(el('span', { className: 'tabicon' }), el('span', {
 const onPhone = matchMedia('(max-width:700px)');
 $('#phoneChannels').onclick = () => { if (S.mode === 'dm' && S.communities.length) { S.mode = 'community'; S.cur = S.communities.find((c) => c.id === recalled('last', 'community')) ?? S.communities[0]; drawNav(); drawSidebar(); if (!$('#channels').classList.contains('open')) $('#menu').click(); } else $('#menu').click(); };
 $('#phoneDms').onclick = () => { S.mode = 'dm'; S.cur = null; drawNav(); drawSidebar(); if (!$('#channels').classList.contains('open')) $('#menu').click(); };
-$('#phoneMe').onclick = () => $('#settings').click();
+$('#phoneMe').onclick = () => showProfile(S.me.username); // yourself first; settings are one tap further
 // The conversation's name opens everything the small screen has no room for.
 $('#chtitle').onclick = () => {
   if (!S.chan || !(onPhone.matches || S.chan.dmId)) return;
@@ -2628,9 +2628,15 @@ async function communityBadge(c, kept = {}) {
   await ask('Rune badges', [], { content: el('div', {}, v.request?.status === 'declined' && v.request.note ? el('p', { className: 'fine', textContent: 'Last time: ' + v.request.note }) : null, el('ul', { className: 'badgelist' }, row('verified'), row('partner')),
     el('p', { className: 'fine', textContent: 'A rune has one badge at a time. While it has one its name cannot change, and the badge goes when somebody else takes over.' }), v.badge && !c.official ? btn('Give up the badge', async () => { closeDlg(); if (await ask('Give up the badge?', [], { needsOk: true, ok: 'Give it up', content: el('p', { textContent: `${c.name} would have to apply again to get it back.` }) })) { try { await api('DELETE', `/communities/${c.id}/badge`); toast('The badge is gone'); await refresh(); } catch (e) { toast(e.message); } } }, 'danger') : null) });
 }
+/** Somebody's very first minutes here: tell them which of the first thousand they are. Once, and never on top of something else. */
+async function ogWelcome() {
+  if (!S.me.badges.includes('og')) return; let u; try { u = await api('GET', '/users/' + encodeURIComponent(S.me.username)); } catch { return; }
+  if (!u.og || Date.now() - u.createdAt > 15 * 60_000) return; for (let i = 0; i < 40 && ($('#app').hidden || !S.chan || $('#dlg').open); i++) await new Promise((r) => setTimeout(r, 250)); if ($('#dlg').open || !S.chan) return;
+  await ask(`You're OG #${u.og}`, [], { cancel: 'Start chatting', content: el('div', { className: 'bigpin' }, pin('og'), el('p', { textContent: 'One of the first 1,000 people here. The badge is yours, and nobody can get one once they are gone.' }), btn('Share my OG card', () => { closeDlg(); ogCard(u); }, 'ghost')) });
+}
 /** Says so once when a badge has arrived since last time on this device. */
 function newBadges() {
-  const now = known(S.me.badges), before = recalled('badges', 'seen'); remember('badges', 'seen', now.join(',') || '-'); if (before === null) return;
+  const now = known(S.me.badges), before = recalled('badges', 'seen'); remember('badges', 'seen', now.join(',') || '-'); if (before === null) return void ogWelcome();
   const fresh = now.filter((id) => !before.split(',').includes(id)); if (fresh.length) toast(`New badge${fresh.length > 1 ? 's' : ''}: ${fresh.map((id) => BADGES[id][0]).join(', ')}`);
 }
 async function showProfile(username, anchor = null) {
@@ -2649,7 +2655,7 @@ async function showProfile(username, anchor = null) {
   if (!u.bot || mine) tools.append(round('more', 'More', (e) => { const from = anchor ?? e.currentTarget; closeDlg(); menu(name, el('div', {}, el('div', { className: 'row' }, btn('Copy username', () => { closeDlg(); copyText(u.username); }), canRole ? btn('Manage roles', then(setRoles)) : null, u.friend === 'yes' ? btn('Remove friend', then(async () => { try { await api('DELETE', '/friends/' + u.id); toast('Removed'); } catch (x) { toast(x.message); } })) : null), mine ? null : el('div', { className: 'row' }, btn('Block', then(() => blockUser(u)), 'danger'), btn('Report', then(() => reportUser(u)), 'danger'))), from); }));
   tools.append(round('close', 'Close', closeDlg));
   const befriend = async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); again(); } catch (e) { toast(e.message); } };
-  const acts = mine ? [btn('Edit profile', then(editProfile), 'btn'), u.og ? btn('Share my OG card', then(() => ogCard(u)), 'ghost') : null] : u.bot ? [] : [btn('Message', () => startDmWith(u.username), 'btn'), u.friend === 'yes' ? null : u.friend === 'asked' ? el('button', { type: 'button', className: 'ghost', disabled: true, textContent: 'Request sent' }) : btn(u.friend === 'asks' ? 'Accept friend' : 'Add friend', befriend)];
+  const acts = mine ? [btn('Edit profile', then(editProfile), 'btn'), u.og ? btn('Share my OG card', then(() => ogCard(u)), 'ghost') : null, btn('Settings', then(() => $('#settings').click()), 'ghost')] : u.bot ? [] : [btn('Message', () => startDmWith(u.username), 'btn'), u.friend === 'yes' ? null : u.friend === 'asked' ? el('button', { type: 'button', className: 'ghost', disabled: true, textContent: 'Request sent' }) : btn(u.friend === 'asks' ? 'Accept friend' : 'Add friend', befriend)];
   let noteBox = null;
   if (!mine) {
     const note = el('textarea', { rows: 1, maxLength: 500, placeholder: 'Add a note only you can see', 'aria-label': 'Private note about ' + u.username, disabled: true }); let saved = ''; const grow = () => { note.rows = Math.min(5, note.value.split('\n').length + Math.floor(note.value.length / 42)); };

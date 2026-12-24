@@ -16,6 +16,7 @@ async function userPage(name: string) {
   if ((await (await fetch(base + '/api/config')).json()).signin.email) { await p.waitForSelector('dialog[open] input[name=email]'); await p.click('#dlgCancel'); } // the optional email step
   await p.waitForSelector('dialog[open] select[name=year]'); await p.selectOption('select[name=month]', '01'); await p.selectOption('select[name=year]', '1990'); await p.click('#dlgOk');
   await p.waitForSelector('#conn.on', { timeout: 15000 }); // WebSocket authenticated through the public edge
+  if (await p.waitForSelector('dialog[open] h2:has-text("OG #")', { timeout: 8000 }).then(() => true, () => false)) await p.click('#dlgCancel'); // the greeting for the first 1,000
   return p;
 }
 async function del(p: import('playwright').Page) {

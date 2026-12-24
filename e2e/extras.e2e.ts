@@ -26,12 +26,12 @@ try {
   await p.locator('#msgs li:has(.poll) .more').tap({ force: true }); await p.tap('dialog button:has-text("Remind me")'); await p.tap('dialog button:has-text("In 20 minutes")'); await p.waitForSelector('#toast:has-text("I will remind you")');
   const db = new DatabaseSync(dbPath); db.exec('UPDATE reminders SET at = 1'); db.close(); await p.waitForSelector('#remindbar:not([hidden]):has-text("#general in Den")', { timeout: 15000 });
   await p.tap('#remindopen'); await p.waitForSelector('#remindbar', { state: 'hidden' });
-  await p.tap('#phoneMe'); for (const [name, id] of [['Tide', 'tide'], ['Ember', 'ember'], ['Blossom', 'blossom'], ['Dusk', 'dusk']]) {
+  await p.tap('#phoneMe'); await p.tap('.pacts button:text-is("Settings")'); for (const [name, id] of [['Tide', 'tide'], ['Ember', 'ember'], ['Blossom', 'blossom'], ['Dusk', 'dusk']]) {
     await p.tap(`.themes button:has-text("${name}")`); assert.equal(await p.evaluate(() => document.documentElement.dataset.theme), id);
     // Text people have to read keeps its contrast in every theme.
     const low = await p.evaluate(() => { const h = getComputedStyle(document.documentElement), v = (n: string) => { const d = document.createElement('i'); d.style.color = h.getPropertyValue(n); document.body.append(d); const c = getComputedStyle(d).color.match(/[\d.]+/g)!.map(Number); d.remove(); return c; }, lum = (c: number[]) => { const [r, g, b] = c.map((x) => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; }, ratio = (x: string, y: string) => { const [m, n] = [lum(v(x)), lum(v(y))].sort((p, q) => q - p); return (m + .05) / (n + .05); }; return ([['--ink', '--bg'], ['--mute', '--bg'], ['--mute', '--panel'], ['--mute', '--field'], ['--onink', '--ember'], ['--ember', '--bg']] as const).filter(([x, y]) => ratio(x, y) < 4.5).map((x) => x.join(' on ')); });
     assert.deepEqual(low, [], id);
-    if (SHOTS) { if (id === 'tide') await shot('x3'); await p.tap('#dlgCancel'); await shot('t-' + id); await p.tap('#phoneMe'); }
+    if (SHOTS) { if (id === 'tide') await shot('x3'); await p.tap('#dlgCancel'); await shot('t-' + id); await p.tap('#phoneMe'); await p.tap('.pacts button:text-is("Settings")'); }
   }
   // join dates, on the profile card and in People
   await p.reload(); await p.waitForSelector('#conn.on'); const today = await p.evaluate(() => new Date().toLocaleDateString(undefined, { dateStyle: 'medium' }));
