@@ -58,7 +58,7 @@ button.danger{background:#B3261E;color:#fff}
 #searchForm{margin-left:auto;flex:0 1 250px}#searchForm input{margin:0;padding:.38rem .9rem;border-radius:999px;font-size:.88rem}
 #conn{font-weight:600;font-size:.76rem;color:var(--mute);display:flex;align-items:center;gap:6px}#conn:before{content:"";width:8px;height:8px;border-radius:50%;background:var(--line)}#conn.on{color:var(--on)}#conn.on:before{background:var(--on)}
 #menu{display:none;padding:.15rem .65rem}
-#more-wrap{text-align:center}#older{margin:8px;font-size:.8rem;padding:.25rem .9rem}
+#more-wrap{text-align:center;position:relative;z-index:4}#newbar{position:absolute;top:8px;left:50%;transform:translateX(-50%);white-space:nowrap;border-radius:999px;font-size:.85rem;padding:.45rem 1rem;box-shadow:0 4px 16px #0003}#older{margin:8px;font-size:.8rem;padding:.25rem .9rem}
 #msgs{list-style:none;margin:0;padding:14px 20px;flex:1;overflow:auto;min-height:0}
 #msgs li{position:relative;display:flex;gap:14px;padding:var(--pad) 40px var(--pad) 0;margin-top:var(--gap);animation:in .15s ease-out;overflow-wrap:anywhere;border-radius:10px}
 #msgs li:hover{background:color-mix(in srgb,var(--raise) 55%,transparent)}

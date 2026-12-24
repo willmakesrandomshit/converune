@@ -33,9 +33,9 @@ try {
   await page.click('button[value=login]');
   await page.waitForSelector('#conn.on');
   await page.waitForSelector('#msgs li:has-text("Archive note 1319")');
-  for (let i=0;i<26;i++) {
+  for (let i=0;i<60 && !await page.locator('#msgs li:has-text("The original sketch")').count();i++) {
     const first = await page.locator('#msgs li').first().getAttribute('data-id');
-    await page.click('#older');
+    await page.evaluate(() => { document.querySelector('#msgs')!.scrollTop = 0; });
     await page.waitForFunction(id => document.querySelector('#msgs li')?.getAttribute('data-id') !== id,first);
   }
   assert.ok(await page.locator('#msgs li').count() <= 150);

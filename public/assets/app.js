@@ -688,7 +688,10 @@ async function composerState(ch) {
 }
 let rebuildGen = 0, rebuildQueued = false;
 function scheduleRebuild() { if (rebuildQueued) return; rebuildQueued = true; queueMicrotask(() => { rebuildQueued = false; rebuild(); }); }
-async function rebuild() {
+let rebuildRun = null;
+/** Done once the newest messages are readable, even when another round of decrypting overtook this one. */
+function rebuild() { return rebuildRun = rebuildNow(); }
+async function rebuildNow() {
   const ch = S.chan; if (!ch?.e2ee || !S.e2ee) return;
   const gen = ++rebuildGen;
   const gid = gidOf(ch);
@@ -696,11 +699,11 @@ async function rebuild() {
   if (ch.cid) await S.e2ee.syncCommunity(gid).catch((e) => { toast(e.message); });
   if (ch.dmId && [...S.raw.values()].some(m => m.epoch > 1)) {
     await S.e2ee.ensureDmEpoch(gid,Math.max(...[...S.raw.values()].map(m => m.epoch || 1))).catch(e => toast(e.message));
-    if (gen !== rebuildGen || S.chan !== ch) return;
+    if (gen !== rebuildGen) return rebuildRun; if (S.chan !== ch) return;
   }
   await recall([...S.raw.values()]);
   const view = await S.e2ee.view(gid, [...S.raw.values()], { community: !!ch.cid });
-  if (gen !== rebuildGen || S.chan !== ch) return;
+  if (gen !== rebuildGen) return rebuildRun; if (S.chan !== ch) return;
   S.msgs = new Map(view.map((m) => [m.id, m])); render();
 }
 const gidOf = (ch) => ch.dmId ?? ch.cid;
@@ -1199,7 +1202,7 @@ function showShortcuts() {
 }
 function openDm(d) { if (!d) return messageRequests(); S.cur = null; S.mode = 'dm'; S.emoji = new Map(); drawNav(); return open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
 function clearChat(t) {
-  threadTools(null); switchDraft(null); $('#present').hidden = true; $('#forum').hidden = true; $('#msgs').hidden = false;
+  threadTools(null); switchDraft(null); $('#present').hidden = $('#newbar').hidden = true; $('#forum').hidden = true; $('#msgs').hidden = false;
   S.chan = null; $('#chtitle').textContent = t; S.msgs.clear(); S.raw.clear(); render(); $('#older').hidden = true; $('#composer').hidden = true;
   if (S.mode === 'community' && !S.communities.length || S.mode === 'dm' && !S.dms.length) {
     const dm = S.mode === 'dm';
@@ -1232,7 +1235,7 @@ async function open(ch, title, dmId) {
     accepted.add(restricted.id);
   }
   $('#present').textContent = 'Jump to present ↓';
-  threadTools(ch); switchDraft(ch.id); timelineStart = null; historical = false; $('#present').hidden = true;
+  threadTools(ch); switchDraft(ch.id); timelineStart = null; historical = false; introReady = null; olderFailed = 0; $('#present').hidden = $('#newbar').hidden = true;
   if (S.cur && !ch.parentChannelId) { remember('last', S.cur.id, ch.id); remember('last', 'community', S.cur.id); }
   $('#msgs').replaceChildren();
   $('#forum').hidden = true; $('#msgs').hidden = false;
@@ -1257,7 +1260,6 @@ async function open(ch, title, dmId) {
     if (ch.e2ee) await rebuild(); else render();
     markRead();
   } catch (e) { if (!e.status) toast('Offline: showing cached messages'); else toast(e.message); }
-  $('#older').hidden = !S.hasOlder;
 }
 // Keep the most recent contiguous range. A manual scroll or an encrypted search
 // may temporarily extend it. Never evict the newer edits/reactions of an older page.
@@ -1449,7 +1451,8 @@ function render() {
   if (stick) timeline.scrollTop = timeline.scrollHeight;
   pinned = atPresent();
   $('#present').hidden = !S.chan || pinned;
-  $('#older').hidden = !(start || S.hasOlder);
+  $('#older').hidden = !S.hasOlder || !(olderFailed || timeline.scrollHeight <= timeline.clientHeight + 1); // scrolling up loads them; the button is for when it cannot
+  drawNewbar();
   if (!historical) cacheSave();
 }
 function moveWindow(start, anchor) {
@@ -1458,31 +1461,51 @@ function moveWindow(start, anchor) {
   render();
   if (anchor?.isConnected) timeline.scrollTop += anchor.getBoundingClientRect().top - before;
 }
-async function loadOlder() {
+let olderRun = null, olderFailed = 0;
+/** Fetches the 50 messages before the loaded ones. What is being read stays exactly where it is. */
+function loadOlder() {
   const channel = S.chan;
-  if (!channel || loadingOlder || !S.hasOlder) return;
+  if (!channel || !S.hasOlder) return Promise.resolve(false);
+  return olderRun ??= fetchOlder(channel).finally(() => { olderRun = null; loadingOlder = false; });
+}
+async function fetchOlder(channel) {
   loadingOlder = true;
   try {
     const { messages } = await api('GET', `/channels/${channel.id}/messages?before=${S.minSeq}&limit=50`);
-    if (channel !== S.chan) return;
-    const anchor = timelineStart === null ? null : ordered()[timelineStart]?.id;
-    messages.forEach(m => ingest(m,true)); S.hasOlder = messages.length === 50;
+    if (channel !== S.chan) return false;
+    const stick = atPresent(), top = timeline.getBoundingClientRect().top;
+    const reading = stick ? null : [...timeline.children].find(row => row.dataset.id && row.getBoundingClientRect().bottom > top), id = reading?.dataset.id, was = reading?.getBoundingClientRect().top;
+    messages.forEach(m => ingest(m,true)); S.hasOlder = messages.length === 50; olderFailed = 0;
     trimArchive();
     if (channel.e2ee) await rebuild();
-    if (channel !== S.chan) return;
-    if (anchor) timelineStart = Math.max(0,ordered().findIndex(m => m.id === anchor));
+    if (channel !== S.chan) return false;
+    if (id) {
+      const at = Math.max(0, ordered().findIndex(m => m.id === id) - 50);
+      timelineStart = at + windowSize >= S.msgs.size ? null : at;
+    }
     render();
-  } catch (e) { toast(e.message); S.hasOlder = false; }
-  finally { loadingOlder = false; }
+    const row = id && [...timeline.children].find(n => n.dataset.id === id);
+    if (row) timeline.scrollTop += row.getBoundingClientRect().top - was;
+    return true;
+  } catch (e) { if (channel === S.chan) { olderFailed = Date.now(); toast(e.message); render(); } return false; }
 }
-$('#older').onclick = async () => {
-  const first = timeline.firstElementChild, channel = S.chan;
-  if (!first) return loadOlder();
-  if ((timelineStart ?? Math.max(0,S.msgs.size-windowSize)) === 0) await loadOlder();
-  if (S.chan !== channel) return;
-  const index = ordered().findIndex(m => m.id === first.dataset.id);
-  moveWindow(Math.max(0,index-50), first);
-  timeline.scrollTop = 0;
+$('#older').onclick = () => loadOlder();
+/** After a break: how much is new, and one press to where you stopped. Gone once that place has been on screen. */
+function drawNewbar() {
+  const ch = S.chan, bar = $('#newbar');
+  if (ch?.unread && ch.lastRead && !ch.caughtUp && introReady === ch.id && !historical && (S.minSeq <= ch.lastRead || !S.hasOlder)) {
+    const row = timeline.querySelector('[data-separator="New messages"]');
+    if (row && row.getBoundingClientRect().bottom > timeline.getBoundingClientRect().top) ch.caughtUp = true;
+  }
+  bar.hidden = !(ch?.unread && ch.lastRead && !ch.caughtUp && introReady === ch.id && !historical && S.msgs.size) || timeline.hidden;
+  if (!bar.hidden) bar.textContent = `↑ ${ch.unread} new message${ch.unread === 1 ? '' : 's'}`;
+}
+$('#newbar').onclick = async () => {
+  const ch = S.chan; if (!ch) return;
+  for (let i = 0; i < 20 && ch === S.chan && S.hasOlder && S.minSeq > ch.lastRead; i++) if (!await loadOlder()) return;
+  if (ch !== S.chan) return;
+  const first = ordered().find(m => m.seq > ch.lastRead); if (!first) return;
+  ch.caughtUp = true; drawNewbar(); await jumpTo(first.id);
 };
 const stayAtPresent = () => { if (pinned && !historical && timelineStart === null) { timeline.scrollTop = timeline.scrollHeight; $('#present').hidden = true; } };
 timeline.addEventListener('load', stayAtPresent, true); timeline.addEventListener('loadedmetadata', stayAtPresent, true);
@@ -1523,9 +1546,11 @@ $('#present').onclick = () => {
 timeline.onscroll = () => {
   if (!S.chan || loadingOlder || timeline.hidden) return;
   const start = timelineStart ?? Math.max(0,S.msgs.size-windowSize);
-  if (timeline.scrollTop < 35 && start) moveWindow(start-50,timeline.firstElementChild);
+  if (timeline.scrollTop < 700 && !start && S.hasOlder && introReady === S.chan.id && Date.now() - olderFailed > 5000) loadOlder(); // before the top is reached, so there is nothing to wait for
+  if (timeline.scrollTop < 700 && start) moveWindow(start-50,timeline.firstElementChild);
   else if (timelineStart !== null && timeline.scrollHeight-timeline.scrollTop-timeline.clientHeight < 35) moveWindow(start+50,timeline.lastElementChild);
   $('#present').hidden = pinned = atPresent();
+  drawNewbar();
   if (atPresent()) markRead();
 };
 function forgetChannel(id) {
@@ -1555,7 +1580,7 @@ async function jumpTo(id) {
       historical = true; S.msgs.clear(); S.minSeq = Infinity;
       page.messages.forEach(m => ingest(m)); S.hasOlder = page.older;
     }
-    for (let i=0; ch === S.chan && ch.e2ee && !S.msgs.has(id) && S.hasOlder && i<20; i++) await loadOlder();
+    for (let i=0; ch === S.chan && ch.e2ee && !S.msgs.has(id) && S.hasOlder && i<20; i++) if (!await loadOlder()) break;
     if (ch !== S.chan) return;
     const i = ordered().findIndex(m => m.id === id);
     if (i < 0) return toast('Message unavailable in loaded history');
@@ -2313,7 +2338,11 @@ async function stageFile(f, channel) {
 }
 let pollText = null;
 $('#composer').addEventListener('submit', async (ev) => { S.spoke = true;
-  if (historical) { ev.preventDefault(); toast('Jump to present to send your draft'); return; }
+  if (historical) { // reading an old part of the chat: go to the newest messages, taking the draft along, and send it there
+    ev.preventDefault(); ev.stopImmediatePropagation(); const ch = S.chan;
+    await open(ch, headTitle, ch.dmId); if (S.chan?.id === ch.id && !historical) $('#composer').requestSubmit();
+    return;
+  }
   if (uploadCount || field.disabled || $('#composer').hidden) { ev.preventDefault(); if (uploadCount) toast('Wait for the files to finish uploading'); return; }
   let pollOptions;
   const raw = $('#text').value.trim();
@@ -2359,7 +2388,7 @@ $('#composer').addEventListener('submit', async (ev) => { S.spoke = true;
   const content = pollText ?? $('#text').value.trim(); pollText = null;
   if ((!content && !S.staged.length) || !S.chan) return;
   const p = { nonce: crypto.randomUUID(), content, poll:pollOptions, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
-  S.pending.set(p.nonce, p); $('#text').value = ''; sizeField(); saveDrafts(); $('#ac').hidden = true; clearReply(); S.staged = []; drawStaged(); render();
+  S.pending.set(p.nonce, p); $('#text').value = ''; sizeField(); saveDrafts(); $('#ac').hidden = true; clearReply(); S.staged = []; drawStaged(); S.chan.caughtUp = true; timelineStart = null; render(); timeline.scrollTop = timeline.scrollHeight;
   await trySend(p); maybeInstall();
 });
 const fair = (n) => { const max = Math.floor(2 ** 32 / n) * n; let x; do x = crypto.getRandomValues(new Uint32Array(1))[0]; while (x >= max); return x % n; };
@@ -2422,7 +2451,7 @@ $('#searchForm').addEventListener('submit', async (ev) => {
     if (channel !== S.chan) return;
     const cached = !!pool;
     if (!pool) {
-      for (let i=0; i<20 && channel === S.chan && S.hasOlder; i++) await loadOlder();
+      for (let i=0; i<20 && channel === S.chan && S.hasOlder; i++) if (!await loadOlder()) break;
       if (channel !== S.chan) return;
       if (S.e2ee) await rebuild();
       if (channel !== S.chan) return;
