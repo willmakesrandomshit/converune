@@ -1,6 +1,6 @@
-# Next release: state and handoff
+# Release of 24 December 2026
 
-Branch `feat/next-release`, built on the live version `978b9a4`. Nothing here is live. What changed for people: [CHANGELOG](../CHANGELOG.md).
+Live since 24 December 2026, 23:28 UTC, as `8954f93`, on top of `978b9a4`. What changed for people: [CHANGELOG](../CHANGELOG.md).
 
 ## Done and tested
 | Part | Accepted when | Where |
@@ -31,7 +31,10 @@ Type check clean. 172 of 172 server tests and 51 of 51 browser files passed on t
 ## Not verified
 - Physical phones, screen readers, real push delivery, calls across strict networks, long use, and the size of the real database. Encryption has had no outside review.
 
-## Going live (needs the owner's yes)
+## What happened at the deployment
+A whole backup was made, verified and restored into an empty place; the new and the old version both opened that copy of the real data with no row lost, no broken reference and a clean integrity check. A second backup was made just before the restart. The server was ready again after about a second. `node e2e/live-smoke.ts` passed against the public address with two temporary accounts, which it removed: sign-up, encrypted rune and direct message, repeated send, files, hidden channel, inspector, guide, event, Home.
+
+## How to go live and back
 1. In the live folder, with the new code checked out beside it: `node src/ops.ts check` with the live settings, then `node src/ops.ts backup <new folder>` and `verify` it.
 2. Merge the branch into `main`. That push starts the repository's checks. In the live folder `git pull --ff-only && npm ci --omit=dev`.
 3. Restart the service. People reconnect by themselves within seconds.
