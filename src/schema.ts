@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { GUIDE_SCHEMA } from './guides.ts';
+import { ROOM_TABLES } from './rooms.ts';
 import { CATCHUP_SCHEMA } from './catchup.ts';
 
 const SCHEMA = `
@@ -147,7 +148,7 @@ const COLUMNS: [string, string, string][] = [
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
   ['key_packages', 'created_at', 'INTEGER NOT NULL DEFAULT 0'], ['attachments','backend',"TEXT NOT NULL DEFAULT 'disk'"], ['attachments', 'w', 'INTEGER'], ['attachments', 'h', 'INTEGER'],
   ['device_requests','reviewer','TEXT'],
-  ['mls_commits','device_change','TEXT'],
+  ['mls_commits','device_change','TEXT'], ['messages', 'room', 'TEXT'], // the hidden channel whose own keys it was sealed with
   ['members','dm_join_epoch','INTEGER NOT NULL DEFAULT 1'], ['welcomes','dm_epoch','INTEGER NOT NULL DEFAULT 1'],
   ['communities', 'e2ee', 'INTEGER NOT NULL DEFAULT 0'], ['communities', 'mls_ready', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'ciphertext', 'BLOB'], ['communities', 'mls_epoch', 'INTEGER NOT NULL DEFAULT 0'], ['messages', 'epoch', 'INTEGER'], ['users', 'ephemeral', 'INTEGER NOT NULL DEFAULT 0'],
 ];
@@ -216,12 +217,13 @@ CREATE TABLE IF NOT EXISTS welcomes (id INTEGER PRIMARY KEY AUTOINCREMENT, commu
 export function initDb(db: DatabaseSync) {
   db.exec(SCHEMA);
   db.exec(E2EE_SCHEMA);
-  db.exec(GUIDE_SCHEMA); db.exec(CATCHUP_SCHEMA);
+  db.exec(GUIDE_SCHEMA); db.exec(CATCHUP_SCHEMA); db.exec(ROOM_TABLES);
   for (const [t, c, def] of COLUMNS) {
     if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }
   db.exec('CREATE TABLE IF NOT EXISTS channel_follows (source_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, target_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (source_id, target_id))');
   db.exec('CREATE TABLE IF NOT EXISTS saved_templates (code TEXT PRIMARY KEY, community_id TEXT NOT NULL UNIQUE REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL, data TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)');
+  db.exec('CREATE INDEX IF NOT EXISTS messages_room ON messages(room, epoch, seq) WHERE room IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS communities_vanity ON communities(vanity) WHERE vanity IS NOT NULL');
   db.exec(`CREATE TABLE IF NOT EXISTS attachment_cleanup(id TEXT PRIMARY KEY);

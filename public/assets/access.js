@@ -5,7 +5,7 @@ export function createAccess(k) {
   const say = (a) => (REASON[a.why]?.(a) ?? a.why) + via(a), sign = (a, yes, no) => el('span', { className: 'can ' + (a.ok ? 'yes' : 'no'), textContent: a.ok ? yes : no });
   const line = (name, x, age) => el('li', {}, el('b', { textContent: name }), sign(x.view, 'Can open', 'Cannot open'), x.view.ok ? sign(x.send, 'Can write', 'Cannot write') : null, el('small', { className: 'fine', textContent: [say(x.view), x.view.ok && x.send.why !== x.view.why ? 'writing: ' + say(x.send) : null, age ? 'age-restricted: people under 18 never can, whatever this says' : null].filter(Boolean).join('; ') }));
   const PERM = { manage_threads: 'look after threads', pin: 'pin messages', delete_messages: 'delete messages', timeout: 'time people out', kick: 'remove people', manage_channels: 'manage channels', manage_events: 'manage events', view_audit: 'see the audit log', manage_sounds: 'manage sounds', post_announcements: 'post announcements', manage_guides: 'manage guides' };
-  const SEALED = 'This rune is encrypted with one key that every member has. A hidden channel is held back by the server, not by a key of its own.';
+  const SEALED = 'This rune is encrypted, and a hidden channel has keys of its own: only the devices of people who can open it get them. Somebody who is let in later reads what is sent from then on. Messages from before the channel had its own keys stay under the keys of the rune, held back by the server.';
 
   /** The whole rune through the eyes of a role or a member. Nothing is done in their name; it only lists. */
   async function viewAs() {
@@ -22,7 +22,7 @@ export function createAccess(k) {
   }
   /** Says what a change will do before it is saved. True when it may go ahead. */
   async function confirmChange(ch, overrides) {
-    const d = await api('POST', `/channels/${ch.id}/access/preview`, { overrides }), names = (x) => x.names.join(', ') + (x.count > x.names.length ? ` and ${x.count - x.names.length} more` : ''), rows = [['loseView', 'can no longer open it'], ['gainView', 'can now open it, older messages included'], ['loseSend', 'can no longer write'], ['gainSend', 'can now write']].filter(([key]) => d[key].count);
+    const d = await api('POST', `/channels/${ch.id}/access/preview`, { overrides }), names = (x) => x.names.join(', ') + (x.count > x.names.length ? ` and ${x.count - x.names.length} more` : ''), rows = [['loseView', 'can no longer open it'], ['gainView', S.cur?.e2ee ? 'can now open it and read what is sent from now on' : 'can now open it, older messages included'], ['loseSend', 'can no longer write'], ['gainSend', 'can now write']].filter(([key]) => d[key].count);
     if (!rows.length) return true;
     return !!await ask('Change who can use #' + ch.name + '?', [], { ok: 'Change it', needsOk: true, cancel: 'Go back', content: el('div', {}, el('ul', {}, ...rows.map(([key, text]) => el('li', {}, el('b', { textContent: `${d[key].count} ${d[key].count === 1 ? 'person' : 'people'} ${text}: ` }), names(d[key])))), el('p', { className: 'fine', textContent: `Afterwards ${d.canView} ${d.canView === 1 ? 'person' : 'people'} can open it.` })) });
   }

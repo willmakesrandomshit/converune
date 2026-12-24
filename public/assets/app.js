@@ -3518,6 +3518,7 @@ function connect() {
         toast('Encrypted chat membership changed. Compare safety codes in People.');
         await refresh();
         break;
+      case 'room.changed': { const c = S.communities.find((x) => x.id === e.communityId); if (c && S.e2ee) { await S.e2ee.syncCommunity(c.id).catch(() => {}); if (S.chan?.cid === c.id) scheduleRebuild(); } break; } // new keys for a hidden channel
       case 'channel.create': case 'channel.delete': case 'dm.request': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); if (e.type === 'dm.request' && S.chan?.dmId) composerState(S.chan); break;
       case 'community.removed': for (const ch of S.communities.find(c => c.id === e.communityId)?.channels ?? []) forgetChannel(ch.id); S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'blocks': await loadBlocks(); await refresh(); break;

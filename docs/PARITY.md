@@ -33,7 +33,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Server icon / banner | Yes | Member-only artwork, server-readable. Folders and ordering stay on the device. |
 | Roles: owner / admin / member | Yes | |
 | Custom roles with colours and per-permission toggles | Yes | Pin, delete messages, timeout, kick, manage channels, manage events, manage sounds, post announcements and view audit log. Role order affects kicks and timeouts. |
-| Channel permission overrides / private channels | Partial | View and send for everyone, roles and individual members. Community encryption still uses one shared group. Channel restrictions are enforced by the server. |
+| Channel permission overrides / private channels | Partial | View and send for everyone, roles and individual members. In encrypted runes a hidden channel has encryption keys of its own. |
 | Kick / ban / timeout | Yes | |
 | Audit log | Yes | |
 | Reports + moderation queue | Yes | One entry for each message however many reported it, with earlier deletions, delete, and a one-hour timeout. Reporters are not named. |

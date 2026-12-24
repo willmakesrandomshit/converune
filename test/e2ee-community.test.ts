@@ -216,12 +216,15 @@ test('MLS delivery log withholds private channel ciphertext and advances the syn
     const c = await newCommunity(base,a,A);
     await joinVia(base,a,A,c,b,B);
     const hidden = await A.api('POST','/communities/'+c.id+'/channels',{name:'staff'});
-    await A.api('PUT','/channels/'+hidden.id+'/overrides',{overrides:[{roleId:'everyone',view:-1}]});
+    // Sealed with the keys of the rune, then hidden: such messages stay in the shared log. What is sent afterwards has keys of its own (test/rooms.test.ts).
     const secret = await A.c.sendCommunity(c.id,hidden.id,{t:'m',text:'staff only'});
+    await A.api('PUT','/channels/'+hidden.id+'/overrides',{overrides:[{roleId:'everyone',view:-1}]});
+    const later = await A.c.sendCommunity(c.id,hidden.id,{t:'m',text:'staff only, own keys'});
     const log = await B.api('GET','/communities/'+c.id+'/mls/log?epoch='+secret.epoch);
     assert.equal(log.cursor,secret.seq);
     assert.deepEqual(log.messages,[]);
     assert.ok(!JSON.stringify(log).includes(secret.ciphertext));
+    assert.ok(!JSON.stringify(log).includes(later.id));
     await B.c.syncCommunity(c.id);
     assert.equal(await B.store.get('pt:'+secret.id),undefined);
     const visible = await A.c.sendCommunity(c.id,c.channels[0].id,{t:'m',text:'public'});

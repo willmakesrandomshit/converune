@@ -54,7 +54,7 @@ export function memoryStore() {
 
 export class E2EE {
   /** @param {{ api: (method: string, path: string, body?: unknown) => Promise<any>, store: ReturnType<typeof memoryStore>, userId: string }} o */
-  constructor({ api, store, userId }) { this.api = api; this.store = store; this.userId = userId; this.locks = new Map(); this.gone = new Set(); /* communities we were removed from */ this.onDevice = null; /* called when somebody opens a conversation on a new device */ }
+  constructor({ api, store, userId }) { this.api = api; this.store = store; this.userId = userId; this.locks = new Map(); this.gone = new Set(); /* communities we were removed from */ this.rooms = new Set(); /* hidden channels with keys of their own */ this.listed = new Map(); this.onDevice = null; /* called when somebody opens a conversation on a new device */ }
 
   async init() {
     this.impl = await getCiphersuiteImpl(SUITE);
@@ -133,12 +133,11 @@ export class E2EE {
 
   /** Recipients: fetch pending Welcomes for this device and join the groups they invite us to. Returns joined conversation ids. */
   async syncWelcomes() {
-    const { welcomes } = await this.api('GET', `/e2ee/welcomes?deviceId=${this.deviceId}`);
-    const joined = [];
-    for (const w of welcomes) {
-      const isComm = w.kind === 'community';
+    const joined = [], drop = (w) => this.api('DELETE', `${w.room ? '/rooms' : '/e2ee'}/welcomes/${w.id}`), mine = (await this.api('GET', `/e2ee/welcomes?deviceId=${this.deviceId}`)).welcomes, hidden = (await this.api('GET', `/rooms/welcomes?deviceId=${this.deviceId}`)).welcomes;
+    for (const w of [...mine, ...hidden.map((x) => ({ ...x, room: true }))]) {
+      if (w.room) this.rooms.add(w.communityId);
       const msg = decode(mlsMessageDecoder, base64ToBytes(w.welcome));
-      if (!msg || msg.wireformat !== wireformats.mls_welcome) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
+      if (!msg || msg.wireformat !== wireformats.mls_welcome) { await drop(w); continue; }
       const kps = (await this.store.get('kps')) ?? [];
       let state = null, used = -1;
       for (let i = 0; i < kps.length && !state; i++) {
@@ -147,16 +146,16 @@ export class E2EE {
           used = i;
         } catch { /* not the key package this Welcome was made for */ }
       }
-      if (!state) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
+      if (!state) { await drop(w); continue; }
       if (td.decode(state.groupContext.groupId) !== w.communityId) throw Error('Welcome belongs to another chat');
       const problem = this._checkRoster(state, new Set([...w.roster, ...w.members.map((m) => m.id)]));
-      if (problem) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); throw new Error('rejected group: ' + problem); }
+      if (problem) { await drop(w); throw new Error('rejected group: ' + problem); }
       kps.splice(used, 1); await this.store.set('kps', kps);
-      if (await this.hasGroup(w.communityId) && Number((await this._load(w.communityId)).groupContext.epoch) >= Number(state.groupContext.epoch)) { await this.api('DELETE', `/e2ee/welcomes/${w.id}`); continue; }
+      if (await this.hasGroup(w.communityId) && Number((await this._load(w.communityId)).groupContext.epoch) >= Number(state.groupContext.epoch)) { await drop(w); continue; }
       await this.store.del('broken:'+w.communityId);
       await this._save(w.communityId, state); await this.store.del('pend:' + w.communityId);
-      await this.api('DELETE', `/e2ee/welcomes/${w.id}`);
-      joined.push(w.communityId);
+      await drop(w);
+      if (!w.room) joined.push(w.communityId);
     }
     if (joined.length) await this.replenish().catch(() => {});
     return joined;
@@ -181,9 +180,9 @@ export class E2EE {
       const adopt = async (state) => { await this.store.set('grp:' + id, state); await this.store.del('joining:' + id); await this.store.del('broken:' + id); return true; };
       for (let attempt = 0; attempt < 4; attempt++) {
         const mine = await this.store.get('joining:' + id); // the answer to an earlier attempt may have been lost on the way
-        let got; try { got = await this.api('GET', `/e2ee/${id}/info` + (mine ? '?epoch=' + mine.epoch : '')); } catch (e) { if (e.status === 404 || e.status === 403 || e.status === 409) return false; throw e; }
+        let got; try { got = await this.api('GET', `${this._door(id)}/info` + (mine ? '?epoch=' + mine.epoch : '')); } catch (e) { if (e.status === 404 || e.status === 403 || e.status === 409) return false; throw e; }
         if (mine) { if (got.commit === mine.commit) return adopt(mine.state); await this.store.del('joining:' + id); }
-        if (!got.info) { if (await this._restart(id, got)) return true; await new Promise((r) => setTimeout(r, 150 * 2 ** attempt)); continue; }
+        if (!got.info) { if (!this.rooms.has(id) && await this._restart(id, got)) return true; await new Promise((r) => setTimeout(r, 150 * 2 ** attempt)); continue; }
         const setup = await this.store.get('setup:' + id); if (setup) { await this.store.del('setup:' + id); if (setup.info === got.info) return adopt(setup.state); }
         const msg = decode(mlsMessageDecoder, base64ToBytes(got.info));
         if (msg?.wireformat !== wireformats.mls_group_info || td.decode(msg.groupInfo.groupContext.groupId) !== id || Number(msg.groupInfo.groupContext.epoch) !== got.epoch) throw new Error('The keys for this conversation do not match it');
@@ -197,7 +196,7 @@ export class E2EE {
         if (mineIn(newState) !== 1) throw new Error('This device could not join the conversation');
         const wire = bytesToBase64(encode(mlsMessageEncoder, commit)), state = encode(clientStateEncoder, newState);
         await this.store.set('joining:' + id, { epoch: got.epoch, commit: wire, state });
-        try { await this.api('POST', `/e2ee/${id}/join`, { epoch: got.epoch, commit: wire, device: this.deviceId, info: await this._info(newState) }); }
+        try { await this.api('POST', `${this._door(id)}/join`, { epoch: got.epoch, commit: wire, device: this.deviceId, info: await this._info(newState) }); }
         catch (e) { if (e.status === 409) { await new Promise((r) => setTimeout(r, 150 * 2 ** attempt)); continue; } throw e; }
         return adopt(state);
       }
@@ -303,12 +302,48 @@ export class E2EE {
     await this.publishInfo(cid);
   }
 
-  syncCommunity(cid) { return this._lock(cid, () => this._sync(cid)); }
+  /** A rune and its hidden channels that this person may see. */
+  async syncCommunity(cid) { const moved = await this._lock(cid, () => this._sync(cid)); return await this._syncRooms(cid) || moved; }
 
-  async _sync(cid) {
+  // ---------- hidden channels ----------
+  // A channel that not everybody may see has a group of its own, whose id is the channel's. It works like the group of a rune. The server says which
+  // channels these are; once this device has seen that a channel has its own keys, it never writes there with the keys of the whole rune again.
+  _door(id) { return this.rooms.has(id) ? `/rooms/${id}` : `/e2ee/${id}`; }
+  _at(id) { return this.rooms.has(id) ? `/rooms/${id}` : `/communities/${id}/mls`; }
+  /** The group that seals this channel: its own, or the rune's. */
+  async sealedBy(cid, channelId) { return (await this.store.get('roomof:' + channelId)) ?? cid; }
+  async _note(rooms) { for (const r of rooms) { this.rooms.add(r.id); for (const ch of r.channels) if (await this.store.get('roomof:' + ch) !== r.id) await this.store.set('roomof:' + ch, r.id); } }
+  async _syncRooms(cid, maintain = false) {
+    let moved = false; const rooms = this.listed.get(cid) ?? []; await this._note(rooms);
+    for (const r of rooms) try {
+      moved = await this._lock(r.id, async () => {
+        const had = await this.hasGroup(r.id); if (!await this._enterRoom(r.id)) return false; let any = !had; const epoch = Number((await this._load(r.id)).groupContext.epoch);
+        if (epoch !== r.epoch || (await this.store.get(`seq:${r.id}:${epoch}`) ?? 0) < r.seq) any = await this._sync(r.id) || any;
+        if (await this.store.get('broken:' + r.id)) { if (!await this._enterRoom(r.id)) return any; await this._sync(r.id); any = true; } // taken out earlier, and allowed in again since
+        if (maintain && (r.removed || r.pending)) any = await this._maintain(r.id) || any; return any;
+      }) || moved;
+    } catch (e) { console.warn('keys of a hidden channel', e); } // one channel in trouble must not hold up the rest
+    return moved;
+  }
+  /** Gets this device into the group of a hidden channel, or makes the group when nobody has one. */
+  async _enterRoom(id) {
+    if (await this.hasGroup(id) && !(await this.store.get('broken:' + id))) return true;
+    for (let i = 0; i < 4; i++) {
+      const r = await this.api('GET', `/rooms/${id}`); if (r.ready && !r.fresh) return this._joinSelf(id);
+      const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl, lifetime: lifetime() }), epoch = r.ready ? r.epoch + 1 : 0;
+      let state = await createGroup({ context: this.ctx, groupId: te.encode(id), keyPackage: me.publicPackage, privateKeyPackage: me.privatePackage });
+      while (Number(state.groupContext.epoch) < epoch) { const x = await createCommit({ context: this.ctx, state }); state = x.newState; x.consumed?.forEach(zeroOutUint8Array); }
+      const info = await this._info(state), kept = encode(clientStateEncoder, state); await this.store.set('setup:' + id, { info, state: kept });
+      try { await this.api('POST', `/rooms/${id}/init`, { info, epoch }); } catch (e) { if (e.status === 409) continue; throw e; } // somebody else was quicker: use theirs
+      await this.store.set('grp:' + id, kept); await this.store.del('setup:' + id); await this.store.del('broken:' + id); return true;
+    }
+    return false;
+  }
+
+  async _sync(cid, todo = false) {
     if (this.gone.has(cid) || !(await this.hasGroup(cid))) return false;
     if (await this.store.get('broken:' + cid)) return false;
-    const info = await this.api('GET', `/communities/${cid}/mls`);
+    const at = this._at(cid), hidden = this.rooms.has(cid), info = await this.api('GET', at + (todo ? '?todo' : '')); if (!hidden) this.listed.set(cid, info.rooms ?? []);
     const allowed = new Set([...info.roster, ...info.members.map((m) => m.id), ...info.removed]);
     let progressed = false;
     for (let guard = 0; guard < 5000; guard++) {
@@ -316,7 +351,7 @@ export class E2EE {
       const epoch = Number(st.groupContext.epoch);
       const cursorKey = `seq:${cid}:${epoch}`;
       let after = (await this.store.get(cursorKey)) ?? 0;
-      const log = await this.api('GET', `/communities/${cid}/mls/log?epoch=${epoch}&after=${after}`);
+      const log = await this.api('GET', `${at}/log?epoch=${epoch}&after=${after}`);
       let dirty = false;
       for (const m of log.messages) {
         after = m.seq;
@@ -349,6 +384,7 @@ export class E2EE {
         if (self) this._validateJoin(st,x.newState,log.commit.deviceChange,log.commit.authorId);
         else if (log.commit.deviceChange) this._validateDevices(st,x.newState,log.commit.deviceChange,log.commit.authorId);
         const bad = this._checkRoster(x.newState, allowed);
+        if (bad && hidden && bad.startsWith('this device')) { await this.store.set('broken:' + cid, bad); return true; } // taken out: if this person may still see the channel, the device lets itself in again
         if (bad) { await this.store.set('broken:' + cid, bad); throw new Error('rejected a membership change: ' + bad); }
         await this._save(cid, x.newState); x.consumed?.forEach(zeroOutUint8Array);
       }
@@ -358,22 +394,25 @@ export class E2EE {
   }
 
   /** Any member's device may add people who joined and remove people who left. Others retry on conflict. */
-  maintainCommunity(cid) {
-    return this._lock(cid, async () => {
+  async maintainCommunity(cid) {
+    const did = await this._lock(cid, () => this._maintain(cid)); await this._lock(cid, () => this._sync(cid, true)); return await this._syncRooms(cid, true) || did;
+  }
+  async _maintain(cid) {
+      const hidden = this.rooms.has(cid), at = this._at(cid);
       for (let attempt = 0; attempt < 3; attempt++) {
         if (this.gone.has(cid) || !(await this.hasGroup(cid))) return false;
         await this._sync(cid);
-        const info = await this.api('GET', `/communities/${cid}/mls`);
+        const info = await this.api('GET', at);
         if (!info.ready) return false;
         const st = await this._load(cid), epoch = Number(st.groupContext.epoch);
         const waiting = info.pending.filter((p) => p.id !== this.userId);
         const gone = new Set([...info.removed, ...waiting.map((p) => p.id)]); // a rejoining person's old devices go in the same commit
         const proposals = [];
-        st.ratchetTree.forEach((n, i) => { if (n && n.leaf && i % 2 === 0 && gone.has(uidOf(n.leaf)) && uidOf(n.leaf) !== this.userId) proposals.push({ proposalType: defaultProposalTypes.remove, remove: { removed: i / 2 } }); });
+        st.ratchetTree.forEach((n, i) => { if (n && n.leaf && i % 2 === 0 && gone.has(uidOf(n.leaf)) && (hidden ? td.decode(n.leaf.credential.identity) !== this.identity : uidOf(n.leaf) !== this.userId)) proposals.push({ proposalType: defaultProposalTypes.remove, remove: { removed: i / 2 } }); });
         const removedUsers = [...info.removed];
         const devices = [], addedUsers = [];
         for (const p of waiting) {
-          const { packages } = await this.api('GET', `/e2ee/users/${encodeURIComponent(p.username)}/keypackages`);
+          const { packages } = await this.api('GET', `/e2ee/users/${encodeURIComponent(p.username)}/keypackages`).catch((e) => { if (e.status === 404) return { packages: [] }; throw e; });
           let ok = 0;
           for (const k of usable(packages)) {
             const msg = decode(mlsMessageDecoder, base64ToBytes(k.keyPackage));
@@ -387,17 +426,16 @@ export class E2EE {
         const r = await createCommit({ context: this.ctx, state: st, extraProposals: proposals, ratchetTreeExtension: true });
         await this.store.set('pend:' + cid, { epoch, commit:bytesToBase64(encode(mlsMessageEncoder,r.commit)), state: encode(clientStateEncoder, r.newState) });
         try {
-          await this.api('POST', `/communities/${cid}/mls/commit`, {
-            baseEpoch: epoch, commit: bytesToBase64(encode(mlsMessageEncoder, r.commit)),
+          await this.api('POST', at + '/commit', {
+            ...(hidden ? { epoch, info: await this._info(r.newState) } : { baseEpoch: epoch }), commit: bytesToBase64(encode(mlsMessageEncoder, r.commit)),
             welcome: r.welcome ? bytesToBase64(encode(mlsMessageEncoder, r.welcome)) : undefined, devices, addedUsers, removedUsers,
           });
         } catch (e) { await this.store.del('pend:' + cid); if (e.status === 409 || e.status === 400) continue; throw e; }
         await this._sync(cid); // processes our own commit and adopts the new state
-        await this.publishInfo(cid);
+        if (!hidden) await this.publishInfo(cid);
         return true;
       }
       return false;
-    });
   }
 
   /** With a `nonce` of its own the caller tries again by itself: the server takes each nonce once, so nothing is ever sent twice. */
@@ -407,15 +445,18 @@ export class E2EE {
     const nonce = own ?? crypto.randomUUID();
     let last;
     for (let i = 0; i < 6; i++) {
-      const { bytes, epoch } = await this._lock(cid, async () => {
-        await this._sync(cid);
-        const st = await this._load(cid);
+      await this._lock(cid, () => this._sync(cid)); const list = this.listed.get(cid) ?? [], room = list.find((r) => r.channels.includes(channelId)), before = await this.store.get('roomof:' + channelId);
+      if (before && room?.id !== before && room?.id !== channelId) throw Object.assign(new Error('This hidden channel had keys of its own, and the server now says otherwise. Nothing was sent.'), { status: 400 });
+      if (room) await this._note([room]); const gid = room?.id ?? cid;
+      const { bytes, epoch } = await this._lock(gid, async () => {
+        if (room) { if (!await this._enterRoom(gid)) throw new Error('The keys of this channel are not ready yet. Try again in a moment.'); await this._sync(gid); if (await this.store.get('broken:' + gid) && !await this._enterRoom(gid)) throw new Error('The keys of this channel are being renewed. Try again in a moment.'); if (last?.status === 409) await this._maintain(gid); } // refused: somebody has to be taken out first
+        const st = await this._load(gid);
         const x = await createApplicationMessage({ context: this.ctx, state: st, message: te.encode(JSON.stringify(clean)) });
-        await this._save(cid, x.newState); x.consumed?.forEach(zeroOutUint8Array);
+        await this._save(gid, x.newState); x.consumed?.forEach(zeroOutUint8Array);
         return { bytes: bytesToBase64(encode(mlsMessageEncoder, x.message)), epoch: Number(st.groupContext.epoch) };
       });
       try {
-        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, epoch, nonce, attachmentIds, quiet: quietly(clean) });
+        const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, epoch, nonce, attachmentIds, quiet: quietly(clean), room: room?.id });
         await this.store.set('pt:' + m.id, { ...clean, _mine: true });
         return m;
       } catch (e) { last = e; if (e.status === 409) continue; if (own || (e.status && e.status < 500 && e.status !== 429)) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i)); }

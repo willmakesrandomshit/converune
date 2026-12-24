@@ -1,5 +1,12 @@
 # Changelog
 
+## Next (not live yet)
+
+**Encryption**
+- Hidden channels in encrypted runes have keys of their own. Losing access changes the keys before the next message.
+- An encrypted rune with more than about 150 devices no longer fails when somebody joins.
+
+
 ## 24 December 2026
 
 **Messages**

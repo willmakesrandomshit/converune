@@ -20,6 +20,7 @@ import { createGuides } from './guides.ts';
 import { createEvents } from './events.ts';
 import { createCatchup } from './catchup.ts';
 import { createInspector, type Who, type Access } from './inspector.ts';
+import { createRooms } from './rooms.ts';
 import { passwordFile, readStatus } from './offsite.ts';
 import { makeVapid, vapidHeaders, type Vapid, readWants, worthTelling } from './push.ts';
 import { HttpError, Limiter, clientIp, network, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, isMedia, sniffAudio, sniffDoc, sniffImage, totpVerify, verifyPassword } from './lib.ts';
@@ -190,16 +191,21 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const NOT_YET = 'Wait until they accept your message request';
   // Who is asking, or who we are asking about: a real member, or somebody imagined with certain roles. Both go through the same rule.
   const member = (cid: string, uid: string): Who => ({ uid, rank: role(cid, uid), roles: () => new Set(roleIdsOf(cid, uid)), young: () => young(uid) });
-  function accessTo(ch: { id: string; community_id: string }, who: Who, what: 'view' | 'send', planned?: Map<string, Override[]>): Access {
-    if (restricted(ch.id) && who.young()) return { ok: false, why: 'age', channelId: ch.id };
-    if (what === 'send' && one('SELECT 1 FROM channels WHERE id=? AND archived=1',ch.id)) return { ok: false, why: 'archived', channelId: ch.id };
-    if (!who.rank) return { ok: false, why: 'outside', channelId: ch.id }; if (who.rank !== 'member') return { ok: true, why: 'admin', channelId: ch.id };
-    const par = one<{ p: string | null }>('SELECT parent_channel_id AS p FROM channels WHERE id = ?', ch.id)?.p, above = par ? accessTo({ id: par, community_id: ch.community_id }, who, what, planned) : null;
-    if (above && !above.ok) return above;
-    const rules = planned?.get(ch.id) ?? all<Override>('SELECT role_id, view, send FROM channel_overrides WHERE channel_id = ?', ch.id);
-    if (!rules.length) return above ?? { ok: true, why: 'open', channelId: ch.id };
-    const x = decide(rules, who.uid, who.roles(), what); return x.source === 'open' && above ? above : { ok: x.ok, why: x.source, roleId: x.roleId, channelId: ch.id };
+  /** Everything about a channel that decides who gets in, read once however many people are asked about. A thread stands behind its channel. */
+  interface Door { id: string; aged: boolean; archived: boolean; rules: Override[]; above: Door | null }
+  function doorOf(id: string, planned?: Map<string, Override[]>): Door {
+    const c = one<any>('SELECT nsfw, archived, parent_channel_id AS p FROM channels WHERE id = ?', id), above = c?.p ? doorOf(c.p, planned) : null;
+    return { id, aged: !!c?.nsfw || !!above?.aged, archived: !!c?.archived, above, rules: planned?.get(id) ?? all<Override>('SELECT role_id, view, send FROM channel_overrides WHERE channel_id = ?', id) };
   }
+  function through(d: Door, who: Who, what: 'view' | 'send'): Access {
+    if (d.aged && who.young()) return { ok: false, why: 'age', channelId: d.id };
+    if (what === 'send' && d.archived) return { ok: false, why: 'archived', channelId: d.id };
+    if (!who.rank) return { ok: false, why: 'outside', channelId: d.id }; if (who.rank !== 'member') return { ok: true, why: 'admin', channelId: d.id };
+    const above = d.above && through(d.above, who, what); if (above && !above.ok) return above;
+    if (!d.rules.length) return above ?? { ok: true, why: 'open', channelId: d.id };
+    const x = decide(d.rules, who.uid, who.roles(), what); return x.source === 'open' && above ? above : { ok: x.ok, why: x.source, roleId: x.roleId, channelId: d.id };
+  }
+  const accessTo = (ch: { id: string; community_id: string }, who: Who, what: 'view' | 'send', planned?: Map<string, Override[]>) => through(doorOf(ch.id, planned), who, what);
   const chanAccess = (ch: { id: string; community_id: string }, uid: string, what: 'view' | 'send') => accessTo(ch, member(ch.community_id, uid), what).ok;
   function readRules(cid: string, list: unknown): Override[] {
     if (!Array.isArray(list) || list.length > 150) throw new HttpError(400, 'invalid overrides');
@@ -662,13 +668,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const ct = typeof b.ciphertext === 'string' ? b.ciphertext : '';
       if (!ct || ct.length > 140_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(ct)) throw new HttpError(400, 'invalid ciphertext');
       if (b.content || b.replyTo) throw new HttpError(400, 'encrypted conversations carry their content inside the ciphertext');
-      const epochClaim = comm.kind === 'community' ? Number(b.epoch) : (b.epoch ?? 1);
+      const epochClaim = comm.kind === 'community' ? Number(b.epoch) : (b.epoch ?? 1); let room: string | null = null;
       if (comm.kind !== 'community' && epochClaim !== (one('SELECT mls_epoch FROM communities WHERE id=?',ch.community_id).mls_epoch || 1))
         throw new HttpError(409,'DM membership changed. Refresh and retry.');
       if (comm.kind === 'community') {
         const cur = one<{ mls_epoch: number }>('SELECT mls_epoch FROM communities WHERE id = ?', ch.community_id)!.mls_epoch;
         if (!Number.isInteger(epochClaim)) throw new HttpError(400, 'epoch required');
-        if (epochClaim !== cur) throw new HttpError(409, 'stale epoch', { epoch: cur }); // re-encrypt against the new group state
+        room = rooms.accept(ch.id, b.room, epochClaim);
+        if (!room && epochClaim !== cur) throw new HttpError(409, 'stale epoch', { epoch: cur }); // re-encrypt against the new group state
       }
       const attIds: string[] = Array.isArray(b.attachmentIds) ? b.attachmentIds.slice(0, 4).map(String) : [];
       const id = randomUUID();
@@ -677,7 +684,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (!row || row.uploader_id !== user.id || row.channel_id !== ch.id || row.message_id) throw new HttpError(400, 'invalid attachment');
       }
       tx(() => {
-        run("INSERT INTO messages (id, channel_id, author_id, content, ciphertext, nonce, created_at, rev, epoch, quiet) VALUES (?,?,?,'',?,?,?,?,?,?)", id, ch.id, user.id, Buffer.from(ct, 'base64'), nonce, now(), nextRev(), epochClaim, [1, 2].includes(b.quiet) ? b.quiet : 0);
+        run("INSERT INTO messages (id, channel_id, author_id, content, ciphertext, nonce, created_at, rev, epoch, quiet, room) VALUES (?,?,?,'',?,?,?,?,?,?,?)", id, ch.id, user.id, Buffer.from(ct, 'base64'), nonce, now(), nextRev(), epochClaim, [1, 2].includes(b.quiet) ? b.quiet : 0, room);
         for (const a of attIds) run('UPDATE attachments SET message_id = ? WHERE id = ?', id, a);
       });
       const msg = msgById(id);
@@ -756,6 +763,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     mayPost: (cid, uid) => { notTimedOut(cid, uid); settledIn(cid, uid); }, check: (ch, uid, text) => automod(ch, uid, text, false),
     tell: (uid, event, about) => { notifyUser(uid, event); if (!watching(uid) && !one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", uid)) pushUser(uid, { ...about, dm: false, mention: true, crowd: false }); } };
   const guides = createGuides(deps), events = createEvents(deps, publicUrl ?? ''), catchup = createCatchup(deps, (uid) => events.upcoming(uid), roleIdsOf);
+  /** Everybody who may see a channel. Reads people once instead of once each; the rule itself is the same as everywhere. */
+  const viewers = (ch: { id: string; community_id: string }) => {
+    const roles = new Map<string, Set<string>>(); for (const x of all<any>('SELECT user_id, role_id FROM member_roles WHERE community_id = ?', ch.community_id)) (roles.get(x.user_id) ?? roles.set(x.user_id, new Set()).get(x.user_id)!).add(x.role_id);
+    const none = new Set<string>(), door = doorOf(ch.id); return new Set(all<any>('SELECT m.user_id AS id, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0 AND u.deleted_at IS NULL', ch.community_id).filter((x) => through(door, { uid: x.id, rank: x.role, roles: () => roles.get(x.id) ?? none, young: () => young(x.id) }, 'view').ok).map((x) => x.id as string));
+  };
+  const rooms = createRooms({ ...deps, viewers, restricted, big: (req) => bigBody(req), notify: notifyUser });
   const inspector = createInspector({ ...deps, accessTo, rolesOf: roleIdsOf, rank: role, restricted, readRules, perms: PERMS });
 
   // ---------- HTTP ----------
@@ -763,8 +776,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...extra });
     res.end(JSON.stringify(data));
   };
-  async function jbody(req: IncomingMessage): Promise<any> {
-    const buf = await readBody(req, 64 * 1024);
+  /** Key changes of a large rune carry an entry for every device in it. */
+  const bigBody = (req: IncomingMessage) => jbody(req, 4 * 1024 * 1024);
+  async function jbody(req: IncomingMessage, limit = 64 * 1024): Promise<any> {
+    const buf = await readBody(req, limit);
     if (!buf.length) return {};
     try { const v = JSON.parse(buf.toString('utf8')); return v && typeof v === 'object' ? v : {}; } catch { throw new HttpError(400, 'invalid json'); }
   }
@@ -908,7 +923,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
@@ -2264,6 +2279,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!c?.e2ee) throw new HttpError(400, 'this rune is not end-to-end encrypted');
       const ids = (t: string) => all<{ user_id: string }>(`SELECT user_id FROM ${t} WHERE community_id = ?`, r![1]).map((x) => x.user_id);
       return [200, {
+        rooms: rooms.list(r![1], user.id, url.searchParams.has('todo')),
         epoch: c.mls_epoch, ready: !!c.mls_ready, roster: ids('mls_roster'), removed: ids('mls_removed'),
         members: all<any>('SELECT m.user_id AS id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ?', r![1]),
         pending: all<any>('SELECT p.user_id AS id, u.username FROM mls_pending p JOIN users u ON u.id = p.user_id WHERE p.community_id = ?', r![1]),
@@ -2274,7 +2290,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`commit:${user.id}`, 60, 60_000);
       const c = one<any>("SELECT * FROM communities WHERE id = ? AND kind = 'community' AND e2ee = 1", r![1]);
       if (!c || !c.mls_ready) throw new HttpError(400, 'encryption is not ready');
-      const b = await jbody(req);
+      const b = await bigBody(req);
       requireRole(c.id,user.id,'member');
       if (one('SELECT mls_epoch FROM communities WHERE id=?',c.id)?.mls_epoch !== c.mls_epoch) throw new HttpError(409,'stale epoch');
       const b64 = (x: unknown, max: number) => typeof x === 'string' && x.length > 0 && x.length <= max && /^[A-Za-z0-9+/]+={0,2}$/.test(x);
@@ -2311,7 +2327,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const epoch = Number(url.searchParams.get('epoch')), after = Number(url.searchParams.get('after') ?? 0) | 0;
       if (!Number.isInteger(epoch) || epoch < 0) throw new HttpError(400, 'epoch required');
       const rows = all<any>(`SELECT m.id, m.seq, m.channel_id, m.author_id, m.ciphertext, m.deleted FROM messages m JOIN channels ch ON ch.id = m.channel_id
-        WHERE ch.community_id = ? AND m.epoch = ? AND m.seq > ? ORDER BY m.seq LIMIT 500`, r![1], epoch, after);
+        WHERE ch.community_id = ? AND m.room IS NULL AND m.epoch = ? AND m.seq > ? ORDER BY m.seq LIMIT 500`, r![1], epoch, after);
       const access = new Map<string,boolean>();
       const visible = rows.filter(row => {
         if (!access.has(row.channel_id)) access.set(row.channel_id,chanAccess({id:row.channel_id,community_id:r![1]},user.id,'view'));
@@ -2330,7 +2346,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`kp:${user.id}`, 30, 3600_000);
       const dev = one<any>('SELECT * FROM devices WHERE id = ?', r![1]);
       if (dev && dev.user_id !== user.id) throw new HttpError(403, 'not your device');
-      const b = await jbody(req), list = b.keyPackages;
+      const b = await bigBody(req), list = b.keyPackages;
       if (!Array.isArray(list) || !list.length || list.length > 50 || list.some((x: unknown) => typeof x !== 'string' || x.length > 30_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(x))) throw new HttpError(400, 'invalid key packages');
       if (!dev) {
         // Browsers that cleared their storage leave dead devices behind; the one unused for longest makes room.
@@ -2364,7 +2380,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { userId: tu.id, packages, devices: one<{ n: number }>('SELECT COUNT(*) AS n FROM devices WHERE user_id = ?', tu.id)!.n }];
     }
     if (m(`/e2ee/${ID}/recovery`) && ['POST','DELETE','GET'].includes(method)) {
-      const cid = r![1], body = method === 'POST' ? await jbody(req) : {};
+      const cid = r![1], body = method === 'POST' ? await bigBody(req) : {};
       requireRole(cid,user.id,'member');
       if (!one('SELECT 1 FROM communities WHERE id=? AND e2ee=1 AND mls_ready=1',cid) || dmRequest(cid,user.id))
         throw new HttpError(403,'Unavailable conversation');
@@ -2394,7 +2410,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200,{ok:true}];
     }
     if (method === 'POST' && m(`/e2ee/${ID}/devices`)) {
-      const cid = r![1], b = await jbody(req);
+      const cid = r![1], b = await bigBody(req);
       lim('devices:'+user.id,30,3600000);
       requireRole(cid,user.id,'member');
       const c = one('SELECT * FROM communities WHERE id=? AND e2ee=1 AND mls_ready=1',cid);
@@ -2419,6 +2435,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (b.action === 'recover') run('DELETE FROM welcomes WHERE community_id=? AND device_id IN (SELECT id FROM devices WHERE user_id=?)',cid,target.id);
         else run('DELETE FROM welcomes WHERE community_id=? AND device_id=?',cid,device);
         run('DELETE FROM device_requests WHERE community_id=? AND user_id=?',cid,target.id);
+        if (b.action !== 'link') rooms.renew(cid,target.id);
         if (b.action !== 'remove') run('INSERT INTO welcomes (community_id,device_id,data,created_at,dm_epoch) VALUES (?,?,?,?,?)',cid,device,Buffer.from(b.welcome,'base64'),now(),epoch+1);
       });
       broadcast(cid,{type:'device.changed',communityId:cid});
@@ -2439,7 +2456,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         const allowed = all<{id:string}>('SELECT user_id AS id FROM members WHERE community_id=?1 UNION SELECT user_id FROM mls_roster WHERE community_id=?1 UNION SELECT user_id FROM mls_removed WHERE community_id=?1',cid).map(x => x.id);
         return [200,{epoch,info:i ? Buffer.from(i.data).toString('base64') : null,members:allowed,people:i ? undefined : all('SELECT u.id,u.username FROM members m JOIN users u ON u.id=m.user_id WHERE m.community_id=? AND m.request_state IS NULL AND u.is_bot=0 AND u.deleted_at IS NULL',cid),commit:commit ? Buffer.from(commit.data).toString('base64') : null}];
       }
-      const b = await jbody(req);
+      const b = await bigBody(req);
       if (method === 'PUT' && !join) {
         lim(`info:${user.id}`,200,600_000);
         const data = blob(b.info,900_000);
@@ -2487,12 +2504,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'PUT' && m(`/dms/${ID}/expiry`)) {
       requireRole(r![1], user.id, 'member'); if (commKind(r![1]) === 'community' || dmRequest(r![1], user.id)) throw new HttpError(404, 'not found');
       lim(`expiry:${user.id}`, 20, 600_000);
-      const ch = one<any>("SELECT id FROM channels WHERE community_id = ? AND kind = 'text'", r![1]), hours = (await jbody(req)).hours; setExpiry(ch.id, hours);
+      const ch = one<any>("SELECT id FROM channels WHERE community_id = ? AND kind = 'text'", r![1]), hours = (await bigBody(req)).hours; setExpiry(ch.id, hours);
       broadcast(r![1], { type: 'channel.update', communityId: r![1], channel: { id: ch.id, expireHours: hours }, by: user.id });
       return [200, { expireHours: hours }];
     }
     if (method === 'POST' && m(`/dms/${ID}/changes`)) {
-      const cid = r![1], b = await jbody(req);
+      const cid = r![1], b = await bigBody(req);
       lim('dm-changes:'+user.id,20,3600000);
       requireRole(cid,user.id,'member');
       const c = one("SELECT * FROM communities WHERE id=? AND kind!='community' AND e2ee=1 AND mls_ready=1",cid);
@@ -2521,7 +2538,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!c || !one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ?', c.id, user.id)) throw new HttpError(404, 'not found');
       if (!c.e2ee || c.owner_id !== user.id) throw new HttpError(403, 'only the creator can set up encryption');
       if (c.mls_ready) throw new HttpError(409, 'encryption is already set up');
-      const b = await jbody(req);
+      const b = await bigBody(req);
       // Somebody whose waiting keys have run out is left out of the welcome. With `info` their device lets itself in when it is next opened.
       if (!Array.isArray(b.devices) || b.devices.length > 100 || (!b.devices.length && !b.info) || (b.devices.length ? typeof b.welcome !== 'string' || b.welcome.length > 400_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.welcome) : b.welcome !== undefined)) throw new HttpError(400, 'invalid welcome');
       const covered = new Set<string>();
