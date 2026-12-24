@@ -2,6 +2,7 @@
 
 ## Latest verification
 
+- Next release (not live): 172 server tests, 51 browser files, an upgrade and way back from the live version with made-up data, and a whole backup restored into an empty place. All on one Mac. Details and what is not verified: [NEXT_RELEASE](NEXT_RELEASE.md).
 - `npm run bench:phone` checks the first message after reconnecting to an empty encrypted channel, opens 50 recent rows, pages through 1,321 encrypted messages and jumps back to the present. One local run in desktop Chromium with a 390 by 844 touch viewport rendered the latest message in 816 ms and completed navigation in 4,653 ms. JavaScript heap after forced garbage collection went from 3,562 to 3,840 KiB. This excludes browser process memory and disk usage. It does not measure a physical phone or sustained use. The timeline limit applies to displayed history in memory. MLS sync can still process earlier events.
 
 - Local tests cover linking and removing devices in encrypted communities and DMs, including replacement after losing every device for one account, cancellation, owner nomination and unreadable prior history. A regression test checks that the MLS delivery log skips private-channel ciphertext while allowing later messages. These are functional checks of an unaudited implementation.
