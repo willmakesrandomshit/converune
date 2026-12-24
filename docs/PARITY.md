@@ -124,7 +124,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 |---|---|---|
 | Desktop notifications, quiet hours, mute channel | Yes | Per-channel level (every message or mentions only) on this device. Push while closed does not follow it. |
 | Ctrl+K search | Yes | Ctrl/Cmd+Shift+F opens search. Ctrl/Cmd+K opens the switcher. |
-| Quick switcher (Ctrl/Cmd+K), shortcut list (Ctrl/Cmd+/) | Yes | Search moved to Ctrl/Cmd+Shift+F. |
+| Quick switcher (Ctrl/Cmd+K), shortcut list (Ctrl/Cmd+/) | Yes | Also finds actions, and shortcuts can be changed. Search is Ctrl/Cmd+Shift+F. |
 | Themes / accent colour | Yes | Nine themes, including high contrast. |
 | Compact mode / font scaling | Yes | Three densities, text size, channel sidebar width and Midnight theme. |
 | Mobile app | Partial | PWA, Android debug and iOS simulator shells. No physical phone tests or store releases. |

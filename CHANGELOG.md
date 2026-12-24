@@ -6,6 +6,10 @@
 - Hidden channels in encrypted runes have keys of their own. Losing access changes the keys before the next message.
 - An encrypted rune with more than about 150 devices no longer fails when somebody joins.
 
+**Getting around**
+- Ctrl/Cmd + K finds every channel, rune, person and action. Unread and recent chats come first; `>` shows actions only.
+- Alt + B goes back to the last chat, Alt + Shift + Up or Down to the next unread one. Change any shortcut under Keyboard shortcuts.
+
 **Running a rune**
 - Change many people or channels at once: roles, timeouts, removing, categories, slow mode, permissions. You see who is affected and who gains or loses a channel first, and can undo it for a week. Undo leaves alone what somebody changed since.
 

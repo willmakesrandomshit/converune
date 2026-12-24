@@ -1233,33 +1233,15 @@ async function pick(id, target) {
   const first = S.cur.channels.find(c => c.id === target) ?? S.cur.channels.find(c => c.id === recalled('last', id) && !c.nsfw && !c.parentChannelId) ?? S.cur.channels.find(c => c.kind === 'text' && !c.nsfw);
   if (first) return open(first); else clearChat('No text channels');
 }
-async function quickSwitch(opts = {}) {
-  if ($('#dlg').open || !S.me) return;
-  const targets = [
-    ...S.communities.flatMap((c) => c.channels.filter((ch) => ch.kind !== 'voice' && (!opts.onPick || (ch.kind !== 'forum' && ch.canSend !== false))).map((ch) => ({ id:ch.id, encrypted:c.e2ee, label: `# ${ch.name}`, sub: c.name, go: () => S.cur?.id !== c.id || S.mode !== 'community' ? pick(c.id,ch.id) : open(ch) }))),
-    ...(opts.onPick ? [] : S.communities).map((c) => ({ label: c.name, sub: 'Rune', go: () => pick(c.id) })),
-    ...S.dms.map((d) => ({ id:d.channelId, encrypted:d.e2ee, label: (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), sub: 'Direct message', go: () => openDm(d) }))];
-  const list = el('div', { className: 'qs' }); let sel = 0, shown = [];
-  const input = el('input', { type: 'search', placeholder: 'Jump to a channel, rune or person', 'aria-label': 'Jump to', maxlength: 60, autocomplete: 'off' });
-  const draw = () => {
-    const q = input.value.trim().toLowerCase();
-    shown = targets.filter((t) => !q || (t.label + ' ' + t.sub).toLowerCase().includes(q)).slice(0, 12); sel = Math.min(sel, Math.max(0, shown.length - 1));
-    list.replaceChildren(...(shown.length ? shown.map((t, i) => el('button', { type: 'button', className: 'qsi' + (i === sel ? ' sel' : ''), onclick: () => { closeDlg(); opts.onPick ? opts.onPick(t) : t.go(); } }, el('b', { textContent: t.label }), el('small', { textContent: t.sub }))) : [el('p', { textContent: 'Nothing matches. Try part of a channel or person name.' })]));
-  };
-  input.oninput = () => { sel = 0; draw(); };
-  input.onkeydown = (e) => {
-    if (e.key === 'ArrowDown') { e.preventDefault(); sel = Math.min(sel + 1, shown.length - 1); draw(); }
-    else if (e.key === 'ArrowUp') { e.preventDefault(); sel = Math.max(sel - 1, 0); draw(); }
-    else if (e.key === 'Enter' && shown[sel]) { e.preventDefault(); const t = shown[sel]; closeDlg(); opts.onPick ? opts.onPick(t) : t.go(); }
-  };
-  draw();
-  ask(opts.title ?? 'Quick switcher', [], { content: el('div', {}, input, list), onOpen: () => input.focus() });
+// The switcher, the actions and the shortcuts live in palette.js. The keys are needed before it is loaded.
+const KEYS = { switch: 'mod+k', shortcuts: 'mod+/', search: 'mod+shift+f', prev: 'alt+arrowup', next: 'alt+arrowdown', prevUnread: 'alt+shift+arrowup', nextUnread: 'alt+shift+arrowdown', back: 'alt+b', mute: 'mod+shift+m', deafen: 'mod+shift+d' };
+const keysNow = () => ({ ...KEYS, ...prefs.keys });
+/** The keys that were pressed, as "mod+shift+k". With Alt, some systems turn letters into signs, so the place of the key counts then. */
+function comboOf(e) {
+  const plain = /^[a-z0-9]$/i.test(e.key) || !/^(Key|Digit)/.test(e.code ?? '') ? e.key.toLowerCase() : e.code.replace(/^(Key|Digit)/, '').toLowerCase();
+  return [(e.ctrlKey || e.metaKey) && 'mod', e.altKey && 'alt', e.shiftKey && 'shift', plain].filter(Boolean).join('+');
 }
-function showShortcuts() {
-  if ($('#dlg').open) return;
-  const rows = [['Ctrl/Cmd + K', 'Quick switcher'], ['Ctrl/Cmd + Shift + F', 'Search messages'], ['Ctrl/Cmd + /', 'This list'], ['Alt + Up / Down', 'Previous / next channel'], ['Esc', 'Close, cancel a reply, or jump to the newest message'], ['Any letter', 'Start writing a message'], ['Ctrl/Cmd + B or I', 'Bold or italic'], ['Up', 'Edit your last message'], ['Shift + click', 'Pick several emoji']];
-  ask('Keyboard shortcuts', [], { content: el('dl', { className: 'keys' }, ...rows.flatMap(([k, d]) => [el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: d })])) });
-}
+const quickSwitch = async (opts) => (await part('palette')).open(opts);
 /** The open conversation's name changed, or who is in it. */
 function retitle() { const d = S.chan?.dmId && S.dms.find((x) => x.id === S.chan.dmId); if (!d) return; S.chan.name = dmName(d); headTitle = '👥 ' + dmName(d); $('#chtitle').replaceChildren(...(d.e2ee ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock'))] : []), headTitle); if (d.e2ee) headTitle = '🔒 ' + headTitle; render(); updateTitle(); }
 function openDm(d) { if (!d) return messageRequests(); S.cur = null; S.mode = 'dm'; S.emoji = new Map(); drawNav(); return open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
@@ -1287,6 +1269,7 @@ function cacheSave() {
   if (!S.chan || S.chan.e2ee) return; // decrypted text is never written to localStorage
   try { localStorage.setItem(cacheKey(S.chan.id), JSON.stringify([...S.msgs.values()].sort((a, b) => a.seq - b.seq).slice(-50))); } catch { /* quota */ }
 }
+let visited = null; // the chats of this account, newest first
 async function open(ch, title, dmId) {
   if (!ch) return;
   if (draftChannel !== ch.id) $('#search').value = '';
@@ -1297,6 +1280,7 @@ async function open(ch, title, dmId) {
     accepted.add(restricted.id);
   }
   $('#present').textContent = 'Jump to present ↓';
+  visited ??= (recalled('recent', 'chats') ?? '').split(',').filter(Boolean); if (visited[0] !== ch.id) { visited = [ch.id, ...visited.filter((x) => x !== ch.id)].slice(0, 20); remember('recent', 'chats', visited.join()); }
   threadTools(ch); switchDraft(ch.id); timelineStart = null; historical = false; introReady = null; olderFailed = 0; $('#present').hidden = $('#newbar').hidden = true;
   if (S.cur && !ch.parentChannelId) { remember('last', S.cur.id, ch.id); remember('last', 'community', S.cur.id); remember('last', 'dm', null); }
   if (dmId) remember('last', 'dm', dmId);
@@ -2239,10 +2223,11 @@ function sections(text) {
   const body = el('div', {}, md(text)), heads = [...body.querySelectorAll('.mdh')]; if (heads.length < 3) return [body];
   return [el('nav', { className: 'gtoc', 'aria-label': 'Contents' }, ...heads.map((h) => btn(h.textContent, () => { h.tabIndex = -1; h.scrollIntoView({ block: 'start' }); h.focus({ preventScroll: true }); }, 'link'))), body];
 }
-const kit = { S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections };
+const kit = { S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
+  prefs, savePrefs, themes: THEMES, keys: keysNow, comboOf, visited: () => visited ?? [], openDm: (d) => openDm(d), dmName: (d) => dmName(d), newRune: () => createCommunity(), invite: () => invitePeople(), drawMembers: () => drawMembers() };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const events = async (again) => { if (again && !$('#eventsbox')) return; (await part('events')).show(again); };
@@ -3956,14 +3941,9 @@ window.__converune = { cut() { S.ws.close(4000); }, closed(code) { const ws = S.
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName);
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); quickSwitch(); }
-  else if ((e.ctrlKey || e.metaKey) && e.key === '/') { e.preventDefault(); showShortcuts(); }
-  else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'f') { e.preventDefault(); $('#search').focus(); }
-  else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
-    const list = S.mode === 'dm' ? S.dms.map((d) => () => openDm(d)) : (S.cur?.channels ?? []).filter((c) => c.kind === 'text').map((c) => () => open(c));
-    const ids = S.mode === 'dm' ? S.dms.map((d) => d.channelId) : (S.cur?.channels ?? []).filter((c) => c.kind === 'text').map((c) => c.id);
-    const i = ids.indexOf(S.chan?.id), n = i + (e.key === 'ArrowDown' ? 1 : -1);
-    if (n >= 0 && n < list.length) { e.preventDefault(); list[n](); }
+  const combo = e.ctrlKey || e.metaKey || e.altKey || /^F\d+$/.test(e.key) ? comboOf(e) : '', what = combo && S.me && !$('#app').hidden && Object.entries(keysNow()).find(([, c]) => c === combo)?.[0];
+  if (what) {
+    e.preventDefault(); if (!$('#dlg').open && (!e.repeat || /^(prev|next)$/.test(what))) part('palette').then((x) => x.run(what)).catch(() => {});
   } else if (e.key === '/' && !typing && !$('#dlg').open) { e.preventDefault(); $('#text').focus(); }
   // Just start typing: the letter lands in the message box, wherever the last click was.
   else if (e.key.length === 1 && e.key !== ' ' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey && !e.isComposing && !$('#dlg').open && !$('#app').hidden && !$('#text').disabled && !document.activeElement?.isContentEditable && !(S.voice && prefs.ptt && e.code === prefs.pttKey)) $('#text').focus();
