@@ -637,7 +637,8 @@ async function passHistory(d) {
 }
 async function syncE2ee() {
   if (!S.e2ee) return;
-  S.e2ee.onDevice = (account) => toast(account === S.me.id ? 'You are now signed in here on another device too' : `${S.names.get(account) ?? 'Someone'} is using a new device`);
+  // Somebody who has only just joined is new here, not somebody we know on a device we do not.
+  S.e2ee.onDevice = (account) => { const isNew = Date.now() - (arrived.get(account) ?? 0) < 10 * 60_000; toast(account === S.me.id ? 'You are now signed in here on another device too' : `${S.names.get(account) ?? 'Someone'} ${isNew ? 'joined' : 'is using a new device'}`); };
   try { await S.e2ee.syncWelcomes(); } catch (e) { toast(e.message); }
   for (const d of S.dms) {
     if (d.e2ee && d.ready) try {
@@ -1146,6 +1147,7 @@ function drawMembers() {
   const head = (t, n) => el('h3', {}, t + ' ', el('span', { className: 'count', textContent: String(n) }));
   box.replaceChildren(el('h2', { textContent: S.mode === 'dm' ? 'In this conversation' : 'Members' }), ...[...groups].flatMap(([t, list]) => [head(t, list.length), ...list.map(row)]), ...(offline.length ? [head('Offline', offline.length), ...offline.map(row)] : []));
 }
+const arrived = new Map(); // who joined a rune while we were looking, and when
 let memberTimer = 0; const refreshMembersSoon = (force) => { clearTimeout(memberTimer); memberTimer = setTimeout(() => refreshMembers(force), 250); };
 async function pick(id, target) {
   S.cur = S.communities.find((c) => c.id === id); if (!S.cur) return;
@@ -1812,6 +1814,7 @@ function drawForum() {
   }, 'btn')), el('ul', { className: 'posts' }, ...(posts.length ? posts.map((c,order) => el('li', {order,hidden:c.archived}, el('button', { type: 'button', onclick: () => openThread(c.id) }, el('b', { textContent: c.title ?? c.name }), ...(c.tags ?? []).map(t => el('span',{className:'tagchip',textContent:t})), c.unread ? el('span', { className: 'pill', textContent: num(c.unread) }) : null))) : [el('li', { className: 'fine', textContent: 'No posts yet. Start the first one.' })])));
 }
 async function checkOnboarding(id) {
+  if (location.hash.startsWith('#/invite/')) return; // on their way to a friend's rune: this one's rules can wait until they open it
   try {
     const o = await api('GET', `/communities/${id}/onboarding`); if (!o.mustAccept || S.cur?.id !== id) return;
     const v = await ask('Welcome to ' + S.cur.name, [], { ok: 'I agree', needsOk: true, cancel: 'Read only for now', content: el('div', {}, o.welcome ? el('p', { textContent: o.welcome }) : null, el('h3', { textContent: 'Rune rules' }), el('p', { className: 'rules', textContent: o.rules }), el('p', { className: 'fine', textContent: 'You need to agree before you can post.' })) });
@@ -2270,7 +2273,7 @@ async function stageFile(f, channel) {
   try { const a = await uploadTo(f, channel); if (f.type.startsWith('image/')) await thumbOf(f).then((t) => thumbs.set(a, t), () => {}); if (S.chan === channel) { S.staged.push(a); drawStaged(); } } catch (e) { toast(e.message); }
 }
 let pollText = null;
-$('#composer').addEventListener('submit', async (ev) => {
+$('#composer').addEventListener('submit', async (ev) => { S.spoke = true;
   if (historical) { ev.preventDefault(); toast('Jump to present to send your draft'); return; }
   if (uploadCount || field.disabled || $('#composer').hidden) { ev.preventDefault(); if (uploadCount) toast('Wait for the files to finish uploading'); return; }
   let pollOptions;
@@ -2471,7 +2474,7 @@ $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist b
 // ---------- community / DM actions ----------
 async function createCommunity(saved = null) {
   const templates = (await api('GET', '/community-templates').catch(() => ({ templates: [] }))).templates;
-  const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [['', 'Blank: one #general channel'], ['discord', 'Copy my Discord server'], ...templates.map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
+  const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [...templates.filter((t) => t.id === 'friends').map((t) => [t.id, 'Friends: chat, photos, plans and a voice room']), ['', 'Blank: one #general channel'], ['discord', 'Copy my Discord server'], ...templates.filter((t) => t.id !== 'friends').map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
   const v = await ask('Create a rune', [{ name: 'name', label: 'Rune name', max: 64, value: saved ? saved.name : '' }, { name: 'template', label: 'Start from', type: 'select', options: opts }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' });
   if (!v) return;
   if (v.template === 'discord') return copyDiscord();
@@ -2633,7 +2636,7 @@ async function ogWelcome() {
   if (!S.me.badges.includes('og')) return; let u; try { u = await api('GET', '/users/' + encodeURIComponent(S.me.username)); } catch { return; }
   if (!u.og || Date.now() - u.createdAt > 15 * 60_000) return;
   // Rules come first and take as long as they take. Whoever starts writing or calling meanwhile is left alone.
-  const busy = () => $('#app').hidden || !S.chan || $('#dlg').open; let calm = 0; for (let i = 0; i < 1200 && calm < 4; i++) { calm = busy() ? 0 : calm + 1; await new Promise((r) => setTimeout(r, 250)); if ($('#text').value || S.voice) return; } if (calm < 4) return;
+  const busy = () => $('#app').hidden || !S.chan || $('#dlg').open; let calm = 0; for (let i = 0; i < 1200 && calm < 4; i++) { calm = busy() ? 0 : calm + 1; await new Promise((r) => setTimeout(r, 250)); if ($('#text').value || S.voice || S.spoke) return toast(`You're OG #${u.og} of the first 1,000`, 6000); } if (calm < 4) return;
   await ask(`You're OG #${u.og}`, [], { cancel: 'Start chatting', content: el('div', { className: 'bigpin' }, pin('og'), el('p', { textContent: 'One of the first 1,000 people here. The badge is yours, and nobody can get one once they are gone.' }), btn('Share my OG card', () => { closeDlg(); ogCard(u); }, 'ghost')) });
 }
 /** Says so once when a badge has arrived since last time on this device. */
@@ -3189,7 +3192,7 @@ function connect() {
       case 'typing': onTyping(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembers(); break;
-      case 'member.join': case 'member.leave': refreshMembersSoon(true); break;
+      case 'member.join': if (e.user) { arrived.set(e.user.id, Date.now()); S.names.set(e.user.id, e.user.username); } case 'member.leave': refreshMembersSoon(true); break;
       case 'stage.state': if (S.voice?.ch === e.channelId) { S.voice.speakers = new Set(e.speakers); S.voice.hands = new Set(e.hands); S.voice.hand = S.voice.hands.has(S.me.id); applyMic(); drawStageBar(); } break;
       case 'interaction.form': botForm(e); break;
       case 'interaction.reply': toast('Only you · '+e.bot+' · '+e.content); break;
