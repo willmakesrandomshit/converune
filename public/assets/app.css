@@ -922,3 +922,7 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 .badgelist small ul{margin:4px 0 0;padding-left:18px}.badgelist small li{display:list-item}.badgelist li .btn{margin-top:8px;justify-self:start}
 
 .manage>.row,.row.more{flex-wrap:wrap;gap:8px}.row.more{margin:2px 0 14px}
+
+.fileCard{display:flex;align-items:center;gap:12px;width:min(340px,100%);padding:10px 14px;text-align:left;background:var(--raise);color:var(--ink);border:1px solid var(--line);border-radius:12px;font-weight:500}
+.fileCard+.fileCard{margin-top:6px}.fileCard:hover{border-color:var(--mute)}.fileCard:disabled{opacity:.6}.fileCard i{flex:none;display:grid;place-items:center;width:42px;height:42px;border-radius:9px;background:var(--line);font:700 .68rem/1 inherit;font-style:normal}
+.fileCard span{min-width:0}.fileCard b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fileCard small{color:var(--mute)}

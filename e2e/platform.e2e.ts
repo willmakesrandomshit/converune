@@ -63,7 +63,7 @@ try {
   await p.reload(); await p.waitForSelector('#conn.on'); await p.waitForTimeout(400);
   await say(p, '/ticket'); await p.waitForSelector('dialog[open] input[name=topic]'); await p.fill('dialog[open] input[name=topic]', 'bi'); await p.waitForFunction(() => [...document.querySelectorAll('dialog[open] datalist option')].map((o) => (o as HTMLOptionElement).value).join() === 'billing');
   await p.fill('dialog[open] input[name=topic]', 'billing'); await p.click('#dlgOk'); await p.waitForSelector('dialog[open] h2:has-text("Ticket about billing")'); assert.match(await p.locator('#dlgBody').innerText(), /from the bot helpbot/);
-  await p.fill('dialog[open] textarea[name=f_what]', 'charged twice'); await p.click('#dlgOk'); await p.waitForSelector('#toast.show:has-text("Ticket 7 opened")'); assert.equal(values.what, 'charged twice'); assert.deepEqual(botErr, []); ws.ws.close();
+  await p.fill('dialog[open] textarea[name=f_what]', 'charged twice'); await p.route('**/forms/*', async (r) => { const x = await r.fetch(); await new Promise((d) => setTimeout(d, 700)); await r.fulfill({ response: x }); }); /* the bot answers before the page hears that its form arrived */ await p.click('#dlgOk'); await p.waitForSelector('#toast.show:has-text("Ticket 7 opened")'); await p.waitForTimeout(1200); assert.match((await p.textContent('#toast'))!, /Ticket 7 opened/); await p.unroute('**/forms/*'); assert.equal(values.what, 'charged twice'); assert.deepEqual(botErr, []); ws.ws.close();
   console.log('bot suggestion, form and reply OK');
 
   // moderation settings survive a round trip through the dialog

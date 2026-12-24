@@ -15,6 +15,12 @@ const te = new TextEncoder(), td = new TextDecoder();
 const MAX_TEXT = 4000;
 export const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
 export const MEDIA_TYPES = [...IMAGE_TYPES, 'audio/webm', 'audio/mpeg', 'audio/ogg', 'audio/wav', 'audio/mp4', 'video/webm', 'video/mp4'];
+/** Documents are only ever saved, never opened inside the app. */
+export const DOC_TYPES = { pdf: 'application/pdf', txt: 'text/plain', md: 'text/markdown', csv: 'text/csv', json: 'application/json', docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', odt: 'application/vnd.oasis.opendocument.text', ods: 'application/vnd.oasis.opendocument.spreadsheet', odp: 'application/vnd.oasis.opendocument.presentation' };
+const DOC_EXT = Object.fromEntries(Object.entries(DOC_TYPES).map(([k, v]) => [v, k]));
+export const docType = (name) => { const e = /\.([a-z0-9]+)$/i.exec(String(name))?.[1].toLowerCase(); return e && Object.hasOwn(DOC_TYPES, e) ? DOC_TYPES[e] : null; };
+/** The name a document is saved under: no hidden characters, and always the ending that belongs to its type, whatever the sender claims. */
+export const docName = (name, type) => { const e = '.' + DOC_EXT[type], n = String(name ?? 'file').replace(/[\p{C}\\/:*?"<>|]+/gu, '_'); return (n.toLowerCase().endsWith(e) ? n.slice(0, -e.length) : n).slice(0, 80 - e.length).trim() + e; };
 const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
 // Edits, reactions (1) and devices passing older messages (2) should not count as unread or send a notification.
 const quietly = (p) => p.t === 'm' ? 0 : p.t === 'need' || p.t === 'hist' ? 2 : 1;
@@ -635,7 +641,7 @@ export function sanitizePayload(p) {
     const reply = r && typeof r === 'object' && str(r.id, 64) ? { id: r.id, author: String(r.author ?? '').slice(0, 40), snippet: String(r.snippet ?? '').slice(0, 120) } : undefined;
     const out = { t: 'm', text }; if (reply) out.reply = reply; if (ch) out.ch = ch;
     if (Array.isArray(p.files) && p.files.length) {
-      out.files = p.files.slice(0, 4).filter((f) => f && str(f.id, 64) && str(f.key, 64) && MEDIA_TYPES.includes(f.type)).map((f) => ({ id: f.id, key: f.key, type: f.type, name: String(f.name ?? 'image').slice(0, 80), size: Number(f.size) || 0, ...([f.w, f.h].every((n) => Number.isInteger(n) && n > 0 && n <= 30000) ? { w: f.w, h: f.h } : {}) }));
+      out.files = p.files.slice(0, 4).filter((f) => f && str(f.id, 64) && str(f.key, 64) && (MEDIA_TYPES.includes(f.type) || Object.hasOwn(DOC_EXT, String(f.type)))).map((f) => ({ id: f.id, key: f.key, type: f.type, name: Object.hasOwn(DOC_EXT, f.type) ? docName(f.name, f.type) : String(f.name ?? 'image').slice(0, 80), size: Number(f.size) || 0, ...([f.w, f.h].every((n) => Number.isInteger(n) && n > 0 && n <= 30000) ? { w: f.w, h: f.h } : {}) }));
     }
     return out;
   }

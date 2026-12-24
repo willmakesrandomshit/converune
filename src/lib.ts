@@ -87,6 +87,19 @@ const MP4_BRANDS = new Set(['isom', 'iso2', 'iso4', 'iso5', 'iso6', 'mp41', 'mp4
 export const isMp4 = (b: Buffer) => b.length > 12 && b.toString('latin1', 4, 8) === 'ftyp' && MP4_BRANDS.has(b.toString('latin1', 8, 12));
 export const isM4a = (b: Buffer) => isMp4(b) && b.toString('latin1', 8, 11) === 'M4A';
 
+const DOCS: Record<string, [string, 'pdf' | 'zip' | 'text']> = {
+  pdf: ['application/pdf', 'pdf'], txt: ['text/plain', 'text'], md: ['text/markdown', 'text'], csv: ['text/csv', 'text'], json: ['application/json', 'text'],
+  docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'zip'], xlsx: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'zip'], pptx: ['application/vnd.openxmlformats-officedocument.presentationml.presentation', 'zip'],
+  odt: ['application/vnd.oasis.opendocument.text', 'zip'], ods: ['application/vnd.oasis.opendocument.spreadsheet', 'zip'], odp: ['application/vnd.oasis.opendocument.presentation', 'zip'] };
+/** Documents people may send: the ending has to be on the list and what is inside has to fit it. Office files with macros have other endings and are refused. */
+export function sniffDoc(b: Buffer, name: string): string | null {
+  const ext = /\.([a-z0-9]+)$/i.exec(name)?.[1]?.toLowerCase(), d = ext && Object.hasOwn(DOCS, ext) ? DOCS[ext]! : null; if (!d || !b.length) return null;
+  if (d[1] === 'pdf') return b.subarray(0, 1024).includes('%PDF-') ? d[0] : null;
+  if (d[1] === 'zip') return b.toString('latin1', 0, 4) === 'PK\x03\x04' && !b.includes('vbaProject.bin') ? d[0] : null;
+  if (b.includes(0)) return null; try { new TextDecoder('utf-8', { fatal: true }).decode(b); return d[0]; } catch { return null; }
+}
+export const isMedia = (mime: string) => /^(image|audio|video)\//.test(mime);
+
 export function sniffAudio(b: Buffer): string | null {
   if (isM4a(b)) return 'audio/mp4';
   if (b.length > 12 && b.subarray(0, 4).toString('latin1') === 'RIFF' && b.subarray(8, 12).toString('latin1') === 'WAVE') return 'audio/wav';

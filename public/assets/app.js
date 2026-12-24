@@ -1348,6 +1348,13 @@ function knowLength(media) {
     media.addEventListener('durationchange', back); media.currentTime = 1e7;
   }, { once: true });
 }
+const bytes = (n) => n >= 1048576 ? (n / 1048576).toFixed(1).replace('.0', '') + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+/** A document: what it is and how big, fetched only when somebody wants it. */
+function fileCard(a) {
+  const b = el('button', { type: 'button', className: 'fileCard', 'aria-label': `Download ${a.name}, ${bytes(a.size)}` }, el('i', { textContent: /\.([^.]{1,4})$/.exec(a.name)?.[1].toUpperCase() ?? 'FILE' }), el('span', {}, el('b', { textContent: a.name }), el('small', { textContent: bytes(a.size) })));
+  b.onclick = async () => { b.disabled = true; try { const url = URL.createObjectURL(new Blob([await mediaBlob(a.id, a.key, a.mime)], { type: 'application/octet-stream' })), link = el('a', { href: url, download: a.name }); document.body.append(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60_000); } catch { toast('This file could not be downloaded'); } b.disabled = false; };
+  return b;
+}
 function msgEl(m, cont) {
   if (m.via) m = { ...m, author: m.via.name, badges: [], bot: false };
   const li = el('li', { 'data-id': m.id, className: cont ? 'cont' : '' });
@@ -1366,7 +1373,7 @@ function msgEl(m, cont) {
   if (m.thread) col.append(threadBtn(m));
   if (prefs.linkPreviews && !m.deleted) previewEl(m, col);
   if (m.attachments.length) col.append(el('div', { className: 'atts' }, ...m.attachments.map(a => {
-    const kind = a.mime.split('/')[0];
+    const kind = a.mime.split('/')[0]; if (!['image', 'audio', 'video'].includes(kind)) return fileCard(a);
     const media = kind === 'image' ? el('img',{alt:a.name,loading:'lazy'}) :
       el(kind === 'video' ? 'video' : 'audio',{controls:true,preload:'metadata',playsInline:true,'aria-label':a.name});
     if (a.w && a.h && kind !== 'audio') { const [mw, mh] = kind === 'image' ? [360, 280] : [420, 360]; media.style.width = Math.round(a.w * Math.min(1, mw / a.w, mh / a.h)) + 'px'; media.style.aspectRatio = `${a.w} / ${a.h}`; } // the room is there before the picture is
@@ -1759,14 +1766,16 @@ setInterval(() => {
 const stickerOf = (text) => { const n = emojiName(String(text ?? '').trim()); return n && S.stickerNames.has(n) ? n : null; };
 function stickerEl(n) { const i = emojiImg(n, S.emoji.get(n)); i.className = 'sticker'; return i; }
 const startedHere = new Set(); // interactions begun in this tab; forms for other devices are ignored here
-const started = (r) => { if (r?.id) startedHere.add(r.id); };
+const started = (r) => { if (r?.id) startedHere.add(r.id); return r; };
+const answered = new Set(); // a quick bot answers before our own request has come back; then "Sent" must not cover its answer
+const saySent = (r, text) => { if (!answered.delete(r?.id)) toast(text); };
 async function botForm(e) {
   for (let i = 0; i < 20 && !startedHere.has(e.interactionId); i++) await sleep(100); // the form can overtake the reply to our own request
   if (!startedHere.delete(e.interactionId)) return;
   const v = await ask(e.title, [], { ok: 'Submit', needsOk: true, content: el('div', {}, el('p', { className: 'fine', textContent: `This form is from the bot ${e.bot}. Never enter a password.` }),
     ...e.fields.map((f) => el('label', {}, f.label + (f.required ? '' : ' (optional)'), el(f.long ? 'textarea' : 'input', { name: 'f_' + f.id, required: f.required, maxLength: f.max, value: f.value, autocomplete: 'off', ...(f.long ? { rows: 4 } : {}) })))) });
   if (!v) return;
-  try { started(await api('POST', `/forms/${e.id}`, { values: Object.fromEntries(e.fields.map((f) => [f.id, v['f_' + f.id] ?? ''])) })); toast('Sent to ' + e.bot); } catch (x) { toast(x.message); }
+  try { saySent(started(await api('POST', `/forms/${e.id}`, { values: Object.fromEntries(e.fields.map((f) => [f.id, v['f_' + f.id] ?? ''])) })), 'Sent to ' + e.bot); } catch (x) { toast(x.message); }
 }
 function suggestions(channel, cmd) { // live suggestions from the bot for options that ask for them
   cmd.options.filter((o) => o.autocomplete).forEach((o, n) => {
@@ -2337,12 +2346,13 @@ async function uploadTo(f, channel) { // encrypted here, before it leaves the br
   const limit = S.config.limits?.upload ?? 5e6;
   f = await prepareFile(f, f.type.startsWith('image/') ? Math.min(limit, 10e6) : limit); // pictures stay quick to load on a phone
   if (f.size > limit) throw new Error(`File is too large (${Math.floor(limit / 1048576)} MB max)`);
+  const lib = S.e2eeLib ?? await import('./e2ee.js'), media = lib.MEDIA_TYPES.includes(f.type) || /^(image|audio|video)\//.test(f.type), type = media ? f.type : lib.docType(f.name);
+  if (!type || (channel.e2ee && media && !lib.MEDIA_TYPES.includes(type))) throw new Error('You can send photos, videos, audio, PDFs, text and Office documents');
   const box = await sizeOf(f), size = box ? { w: box[0], h: box[1] } : {};
   if (!channel.e2ee) return sendFile(`/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}${box ? `&w=${box[0]}&h=${box[1]}` : ''}`, f);
-  if (!S.e2eeLib.MEDIA_TYPES.includes(f.type)) throw new Error('Unsupported media format');
   const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer()));
   const a = await sendFile(`/channels/${channel.id}/attachments`, new Blob([blob]));
-  return { id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size, ...size };
+  return { id: a.id, name: media ? f.name.slice(0, 80) : lib.docName(f.name, type), key, type, size: f.size, ...size };
 }
 async function stageFile(f, channel) {
   try { const a = await uploadTo(f, channel); if (f.type.startsWith('image/')) await thumbOf(f).then((t) => thumbs.set(a, t), () => {}); if (S.chan === channel) { S.staged.push(a); drawStaged(); } } catch (e) { toast(e.message); }
@@ -2388,9 +2398,9 @@ $('#composer').addEventListener('submit', async (ev) => { S.spoke = true;
         for (const o of cmd.options) if (values[o.name]) options[o.name] = o.type === 'integer' ? Number(values[o.name]) : o.type === 'boolean' ? values[o.name] === 'true' : values[o.name];
       }
       try {
-        started(await api('POST',`/channels/${channel.id}/commands`,{name:cmd.name,args:rest.join(' '),bot:cmd.bot,options}));
+        const sent = started(await api('POST',`/channels/${channel.id}/commands`,{name:cmd.name,args:rest.join(' '),bot:cmd.bot,options}));
         if (channel === S.chan && field.value.trim() === raw) {field.value='';sizeField();saveDrafts();}
-        toast(`Sent /${cmd.name} to ${cmd.bot}`);
+        saySent(sent, `Sent /${cmd.name} to ${cmd.bot}`);
       } catch(e) {toast(e.message);}
       return;
     }
@@ -3305,7 +3315,7 @@ function connect() {
       case 'member.join': if (e.user) { arrived.set(e.user.id, Date.now()); S.names.set(e.user.id, e.user.username); } case 'member.leave': memberChanged(e); break;
       case 'stage.state': if (S.voice?.ch === e.channelId) { S.voice.speakers = new Set(e.speakers); S.voice.hands = new Set(e.hands); S.voice.hand = S.voice.hands.has(S.me.id); applyMic(); drawStageBar(); } break;
       case 'interaction.form': botForm(e); break;
-      case 'interaction.reply': toast('Only you · '+e.bot+' · '+e.content); break;
+      case 'interaction.reply': answered.add(e.id); if (answered.size > 50) answered.delete(answered.values().next().value); toast('Only you · '+e.bot+' · '+e.content, Math.min(20_000, 4000 + e.content.length * 60)); break;
       case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
       case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
       case 'events': eventsDialog(true); break;

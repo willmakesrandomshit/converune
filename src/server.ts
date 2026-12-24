@@ -15,7 +15,7 @@ import { normalise, readAutomod, violation } from './automod.ts';
 import { createOauth } from './oauth.ts';
 import { passwordFile, readStatus } from './offsite.ts';
 import { makeVapid, vapidHeaders, type Vapid, readWants, worthTelling } from './push.ts';
-import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, sniffAudio, sniffImage, totpVerify, verifyPassword } from './lib.ts';
+import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, isMedia, sniffAudio, sniffDoc, sniffImage, totpVerify, verifyPassword } from './lib.ts';
 import { initDb } from './schema.ts';
 
 const RANK: Record<string, number> = { member: 1, admin: 2, owner: 3 };
@@ -2665,14 +2665,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const audio = encrypted ? null : sniffAudio(buf);
       const mp4 = !encrypted && isMp4(buf);
       const mime = encrypted ? 'application/octet-stream' : sniffImage(buf) ?? (mp4 ? (String(req.headers['content-type']).startsWith('audio/') || isM4a(buf) ? 'audio/mp4' : 'video/mp4') :
-        audio === 'audio/webm' && req.headers['content-type'] === 'video/webm' ? 'video/webm' : audio);
-      if (!mime) throw new HttpError(415, 'Choose an image, audio clip, WebM or MP4 video');
+        audio === 'audio/webm' && req.headers['content-type'] === 'video/webm' ? 'video/webm' : audio ?? sniffDoc(buf, url.searchParams.get('name') ?? ''));
+      if (!mime) throw new HttpError(415, 'You can send photos, videos, audio, PDFs, text and Office documents');
       if (encrypted && buf.length < 29) throw new HttpError(400, 'invalid encrypted upload');
       const used = one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n;
       if (used + buf.length > USER_QUOTA) throw new HttpError(413, 'upload quota reached');
       if (!blobs) { const d = await statfs(uploadDir).catch(() => null); if (d && d.bavail * d.bsize < Math.min(KEEP_FREE, d.blocks * d.bsize * .05)) throw new HttpError(507, 'the server is running out of space for files'); }
       const id = randomUUID();
-      const name = encrypted ? 'encrypted' : (url.searchParams.get('name') ?? 'image').replace(/[^\w. -]+/g, '_').slice(0, 80) || 'image';
+      const asked = (url.searchParams.get('name') ?? 'image').replace(/[^\p{L}\p{M}\p{N}_. ()-]+/gu, '_'), end = isMedia(mime) ? '' : asked.slice(asked.lastIndexOf('.'));
+      const name = encrypted ? 'encrypted' : (end ? asked.slice(0, -end.length).slice(0, 80 - end.length) + end : asked.slice(0, 80)) || 'image';
       const commit = () => tx(() => {
         if (authUser(auth)?.id !== user.id) throw new HttpError(401,'Session expired');
         channelFor(ch.id,user.id);
@@ -2697,7 +2698,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const body = a.backend === 'postgres' ? await blobs?.get(a.id) : await readFile(join(uploadDir, a.id)).catch(() => null);
       channelFor(a.channel_id,user.id);
       if (authUser(auth)?.id !== user.id || !one('SELECT 1 FROM attachments WHERE id=?',a.id) || !body) throw new HttpError(404, 'not found');
-      return { raw: true, status: 200, headers: { 'content-type': a.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'content-disposition': 'inline', 'x-content-type-options': 'nosniff' }, body };
+      const doc = !isMedia(a.mime); // documents are saved, never shown here
+      return { raw: true, status: 200, headers: { 'content-type': doc ? 'application/octet-stream' : a.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'content-disposition': doc ? 'attachment' : 'inline', 'x-content-type-options': 'nosniff' }, body };
     }
     if ((method === 'PATCH' || method === 'DELETE') && m(`/messages/${ID}`)) {
       const msg = one<any>('SELECT * FROM messages WHERE id = ?', r![1]);
