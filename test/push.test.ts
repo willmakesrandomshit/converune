@@ -13,7 +13,8 @@ test('what is worth a buzz: mutes, levels, quiet hours across midnight, and larg
   for (const m of [ch, rune]) assert.equal(worthTelling(w({ muted: [m] }), at({ mention: true }), noon), false); assert.equal(worthTelling(w({ level: 'none', channels: { [ch]: 'all' } }), at({ dm: true }), noon), false);
   assert.equal(worthTelling(w({ level: 'mentions' }), at(), noon), false); assert.equal(worthTelling(w({ level: 'mentions' }), at({ mention: true }), noon), true); assert.equal(worthTelling(w({ level: 'mentions' }), at({ dm: true }), noon), true); assert.equal(worthTelling(w({ channels: { [ch]: 'none' } }), at({ mention: true }), noon), false);
   const night = w({ quiet: [22 * 60, 7 * 60, 120] }); assert.equal(worthTelling(night, at({ dm: true }), Date.UTC(2026, 0, 1, 21)), false, '23:00 there'); assert.equal(worthTelling(night, at({ dm: true }), Date.UTC(2026, 0, 1, 4, 59)), false); assert.equal(worthTelling(night, at({ dm: true }), Date.UTC(2026, 0, 1, 5)), true, '07:00 there');
-  assert.deepEqual(readWants({ level: 'x', channels: { nope: 'none' }, muted: ['nope', 5], quiet: ['a'] }), { level: 'all', channels: {}, muted: [], quiet: null });
+  assert.deepEqual(readWants({ level: 'x', channels: { nope: 'none' }, muted: ['nope', 5], quiet: ['a'] }), { level: 'all', channels: {}, muted: [], snoozed: {}, quiet: null });
+  const nap = w({ snoozed: { [ch]: noon, nope: 5, [rune]: 'x' } }); assert.deepEqual(nap.snoozed, { [ch]: noon }); assert.equal(worthTelling(nap, at({ dm: true }), noon - 1), false, 'snoozed'); assert.equal(worthTelling(nap, at({ dm: true }), noon), true, 'awake again');
 });
 
 test('push: kept for a day, a pocketed phone counts as away, chatter never swallows a mention, mutes hold with the app closed, and calls ring', async () => {

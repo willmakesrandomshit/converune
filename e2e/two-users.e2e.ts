@@ -172,6 +172,7 @@ try {
   await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'vault' }, 'Create'); await A.click('#clist button:has-text("vault")');
   await A.click('#chanset'); await A.click('dialog[open] button:has-text("Permissions")'); await A.waitForSelector('dialog[open] h2:has-text("Permissions")');
   await A.locator('dialog[open] select[name^="v_"]').nth(0).selectOption('-1'); await A.locator('dialog[open] select[name^="v_"]').nth(1).selectOption('1'); await A.click('dialog[open] button:has-text("Save")');
+  if (await A.waitForSelector('dialog[open] h2:has-text("Change who can use")', { timeout: 3000 }).catch(() => null)) await A.click('#dlgOk'); // says who loses access first
   await A.waitForSelector('#clist button:has-text("vault") .ann[aria-label="Private channel"]', { timeout: 8000 });
   await B.waitForSelector('#clist button:has-text("vault")');
   await giveRole(false);

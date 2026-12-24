@@ -775,7 +775,7 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
   body{overscroll-behavior:none}
   #chat>header{padding:calc(6px + env(safe-area-inset-top)) 8px 6px;min-height:52px}
   #chat>header button.icon{width:40px;height:40px}#chat>header #menu{width:40px;height:40px;box-shadow:none}#chtitle{font-size:1.3rem}
-  #chat>header :is(#pinsbtn,#eventsbtn,#inbox,#schedbtn,#chanset){display:none}#chtitle:not(:empty)::after{content:"";display:inline-block;width:7px;height:7px;margin:0 0 4px 9px;border:solid var(--mute);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
+  #chat>header :is(#pinsbtn,#eventsbtn,#guidesbtn,#inbox,#schedbtn,#chanset){display:none}#chtitle:not(:empty)::after{content:"";display:inline-block;width:7px;height:7px;margin:0 0 4px 9px;border:solid var(--mute);border-width:0 2.5px 2.5px 0;transform:rotate(45deg)}
   #chat{touch-action:pan-y}
   #communities{padding-top:calc(12px + env(safe-area-inset-top))}.chead{padding-top:env(safe-area-inset-top);min-height:calc(54px + env(safe-area-inset-top))}
   #communities,#channels{padding-bottom:env(safe-area-inset-bottom)}
@@ -971,3 +971,15 @@ button{-webkit-tap-highlight-color:transparent}
 @media(max-width:700px){.c4{padding:5px}.c4board{padding:2px}.c4top,.c4foot{padding-inline:4px}}
 /* the official rune's people count: reads like a channel, but there is nothing to open */
 #crowd{display:flex;align-items:center;min-height:32px;padding:0 8px;font-size:.94rem;font-weight:500;color:var(--mute)}#crowd b{font-variant-numeric:tabular-nums}
+
+/* Home, guides, events and who can open what */
+.home{display:flex;flex-direction:column;gap:4px}.hpart{margin:0 0 .8rem}.hrow{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;padding:10px 0;border-bottom:1px solid var(--line)}.hrow:last-child{border-bottom:0}.htext{min-width:0;flex:1;overflow-wrap:anywhere}.htext p{margin:2px 0;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}.htext small{display:block}.hrow .acts{display:flex;flex-wrap:wrap;gap:6px;justify-content:flex-end;flex:none;max-width:55%}
+.home summary{cursor:pointer;padding:10px 0;font-weight:600}
+.event.off>b{text-decoration:line-through}.calledoff{display:block;color:var(--v3)}
+.access{list-style:none;padding:0;margin:.4rem 0}.access li{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;padding:8px 0;border-bottom:1px solid var(--line)}.access li>small{flex-basis:100%}.can{font-size:.82rem;font-weight:700}.can.yes{color:var(--on)}.can.no{color:var(--v3)}
+.gcard{display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;width:100%;margin:8px 0;padding:12px 14px;border-radius:12px;background:var(--raise);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);text-align:start;font-weight:400}.gcard small{flex-basis:100%}.gtags{display:inline-flex;flex-wrap:wrap;gap:6px}
+.gdraft,.answered{font-size:.78rem;font-weight:700;color:var(--on)}.gdraft{color:var(--v1)}.gnote{padding:8px 12px;border-radius:10px;background:var(--me)}
+.gbody{max-width:70ch;overflow-wrap:anywhere;line-height:1.6;margin:.8rem 0}.gbody .mdh{margin:1.2em 0 .3em}.gtoc{display:flex;flex-direction:column;align-items:flex-start;gap:4px;margin:0 0 1rem;padding:10px 14px;border-radius:10px;background:var(--panel)}
+.gquote{margin:10px 0;padding:10px 14px;border-inline-start:3px solid var(--ember);border-radius:0 10px 10px 0;background:var(--raise);overflow-wrap:anywhere}.gquote footer{margin-top:6px;font-size:.85rem;color:var(--mute)}.gquote.gone{border-color:var(--line);color:var(--mute)}.gpick{padding:6px 0;border-bottom:1px solid var(--line)}
+#staged progress{width:90px;height:8px;accent-color:var(--ember);vertical-align:middle}#staged .stuck{color:var(--v3)}
+@media(max-width:760px){.hrow{flex-direction:column;gap:6px}.hrow .acts{max-width:none;justify-content:flex-start}.hrow .acts button,.event .row button{min-height:44px}}
