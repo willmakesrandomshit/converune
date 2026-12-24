@@ -68,6 +68,13 @@ export const COMMUNITY_TEMPLATES: { id: string; name: string; description: strin
     { category: 'Live', channels: [['events', 'stage'], ['lounge', 'voice']] }] },
 ];
 
+/** "Best Memes!!" becomes best-memes. Letters of every language and emoji stay. */
+export function channelName(raw: unknown) {
+  const name = String(raw ?? '').normalize('NFC').trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f_-]+/gu, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').replace(/^\p{M}+/u, '');
+  if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(name) || name.length > 64) throw new HttpError(400, 'A channel name needs 1 to 64 letters, numbers or emoji');
+  return name;
+}
+
 export async function createApp(opts: AppOptions = {}): Promise<App> {
   const stageCap = opts.media ? Math.min(25,Math.max(VOICE_CAP,Math.floor(opts.media.stageCap || VOICE_CAP))) : VOICE_CAP;
   const db = new DatabaseSync(opts.dbPath ?? ':memory:');
@@ -932,7 +939,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       assertCommunity(ch.community_id); requirePerm(ch.community_id, user.id, 'manage_channels');
       const b = await jbody(req);
       const cur = one<any>('SELECT name, topic, slowmode, nsfw FROM channels WHERE id = ?', ch.id)!;
-      const name = b.name === undefined ? cur.name : str(b.name, 1, 64, 'name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
+      const name = b.name === undefined ? cur.name : channelName(b.name);
       const topic = b.topic === undefined ? cur.topic : (b.topic === null || b.topic === '' ? null : str(b.topic, 1, 256, 'topic'));
       const slowmode = b.slowmode === undefined ? cur.slowmode : Number(b.slowmode);
       if (!Number.isInteger(slowmode) || slowmode < 0 || slowmode > 21600) throw new HttpError(400, 'invalid slowmode (0 to 21600 seconds)');
@@ -1831,7 +1838,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const b = await jbody(req);
       if (b.format !== 'converune-structure-v1' && b.format !== 'concord-structure-v1') throw new HttpError(400, 'unsupported format');
       const name = str(b.name, 1, 64, 'name');
-      const chans = (Array.isArray(b.channels) ? b.channels : []).slice(0, 50).map((c: any) => ({ name: str(c?.name, 1, 64, 'channel name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-'), kind: c?.kind === 'voice' ? 'voice' : 'text' }));
+      const chans = (Array.isArray(b.channels) ? b.channels : []).slice(0, 50).map((c: any) => ({ name: channelName(c?.name), kind: c?.kind === 'voice' ? 'voice' : 'text' }));
       if (!chans.length) chans.push({ name: 'general', kind: 'text' });
       const cid = randomUUID(), t = now();
       tx(() => {
@@ -1940,7 +1947,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       assertCommunity(r![1]); requirePerm(r![1], user.id, 'manage_channels');
       lim(`ch:${user.id}`, 30, 3600_000);
       const b = await jbody(req);
-      const name = str(b.name, 1, 64, 'name').toLowerCase().replace(/[^a-z0-9-_]+/g, '-');
+      const name = channelName(b.name);
       const kind = ['voice', 'announce', 'stage', 'forum'].includes(b.kind) ? b.kind : 'text';
       const categoryId = b.categoryId ? String(b.categoryId) : null;
       if (categoryId && !one('SELECT 1 FROM categories WHERE id = ? AND community_id = ?', categoryId, r![1])) throw new HttpError(400, 'unknown category');

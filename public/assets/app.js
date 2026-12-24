@@ -139,7 +139,7 @@ document.addEventListener('contextmenu', (e) => { lastPointer = { x: e.clientX, 
 const MENU_ICONS = [[/^reply/i, 'reply'], [/thread/i, 'thread'], [/^forward/i, 'forward'], [/share/i, 'share'], [/link/i, 'link'], [/save|unsave/i, 'bookmark'], [/remind|^in |tomorrow|saturday/i, 'bell'], [/draw/i, 'edit'], [/poll/i, 'poll'], [/photo/i, 'image'], [/voice message/i, 'mic'], [/schedule/i, 'clock'], [/sticker/i, 'smile'], [/^gif/i, 'image'],
   [/^copy/i, 'copy'], [/^edit|rename/i, 'edit'], [/pin/i, 'pin'], [/delete|remove|ban|kick/i, 'trash'], [/report/i, 'flag'], [/emoji|react/i, 'smile'],
   [/move up/i, 'up'], [/move down/i, 'down'], [/folder/i, 'folder'], [/unmute/i, 'bell'], [/mute/i, 'bellOff'], [/read/i, 'check'], [/open/i, 'chat'],
-  [/leave/i, 'door'], [/settings|manage/i, 'gear'], [/invite/i, 'users'], [/profile/i, 'users'], [/call/i, 'phone']];
+  [/leave/i, 'door'], [/settings|manage/i, 'gear'], [/invite/i, 'users'], [/profile/i, 'users'], [/call/i, 'phone'], [/^new channel/i, 'plus'], [/your roles/i, 'sliders']];
 function menu(title, box, anchor) {
   const groups = [], danger = [];
   const take = (b) => { if (b.classList.contains('danger')) danger.push(b); else return b; };
@@ -818,23 +818,27 @@ async function discordBridge(ch) {
   const command = '/utility converune_link code:' + c.code;
   await ask('Now in Discord', [], { cancel: 'Done', content: el('div', {}, el('p', { textContent: `In the Discord channel you want to connect, send this command. You need Manage Server there. The code works for ${c.minutes} minutes.` }), el('code', { className: 'blk', textContent: command }), btn('Copy the command', () => copyText(command), '')) });
 }
-$('#chanset').onclick = async () => {
-  const ch = S.chan; if (!ch || !S.cur) return;
+$('#chanset').onclick = () => { if (S.chan && S.cur) channelSettings(S.chan); };
+async function channelSettings(ch) {
+  const e2ee = !!S.cur.e2ee, live = S.cur.channels.find((x) => x.id === ch.id) ?? ch, cats = S.cur.categories ?? [], go = (f) => () => { closeDlg(); f(); };
   const v = await ask('Channel settings', [
-    { name: 'name', label: 'Name', value: ch.name, max: 64 },
-    { name: 'topic', label: 'Topic (shown in the header)', value: ch.topic ?? '', max: 256, required: false },
-    { name: 'slowmode', label: 'Slowmode, seconds between messages per member (0 = off)', value: String(ch.slowmode ?? 0), max: 5 },
-    { name: 'expire', label: 'Messages disappear', type: 'select', value: ch.expireHours, options: EXPIRY },
-    { name: 'nsfw', label: 'Age-restricted content', type: 'select', options: [['no', 'No'], ['yes', 'Yes, mark as NSFW']] },
-    { name: 'perms', label: 'Then open', type: 'select', options: [['no', 'Nothing else'], ['yes', 'The permissions editor'], ...(ch.e2ee || ch.kind !== 'text' ? [] : [['discord', 'The Discord connection']])] },
-    ...((S.cur.categories ?? []).length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...S.cur.categories.map((k) => [k.id, k.name])] }] : [])], { ok: 'Save' });
+    { name: 'name', label: 'Name', value: live.name, max: 64 },
+    { name: 'topic', label: 'Topic (shown in the header)', value: live.topic ?? '', max: 256, required: false },
+    ...(cats.length ? [{ name: 'categoryId', label: 'Category', type: 'select', value: live.categoryId ?? '', options: [['', 'None'], ...cats.map((k) => [k.id, k.name])] }] : []),
+    { name: 'slowmode', label: 'Slowmode, seconds between messages per member (0 = off)', value: String(live.slowmode ?? 0), max: 5 },
+    { name: 'expire', label: 'Messages disappear', type: 'select', value: live.expireHours, options: EXPIRY },
+    { name: 'nsfw', label: 'Age-restricted content', type: 'select', value: live.nsfw ? 'yes' : 'no', options: [['no', 'No'], ['yes', 'Yes, mark as NSFW']] }],
+  { ok: 'Save', content: el('div', { className: 'row more' }, btn('Permissions', go(() => channelPermissions(live).catch((e) => toast(e.message)))),
+    !e2ee && live.kind === 'text' ? btn('Discord connection', go(() => discordBridge(live))) : null, btn('Delete channel', go(() => deleteChannel(live)), 'danger')) });
   if (!v) return;
-  if (v.categoryId !== undefined && (v.categoryId || null) !== (ch.categoryId ?? null)) await moveChannel(ch.id, null, v.categoryId || null);
-  try { await api('PATCH', `/channels/${ch.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes', expireHours: Number(v.expire) }); toast('Channel updated'); }
+  if (v.categoryId !== undefined && (v.categoryId || null) !== (live.categoryId ?? null)) await moveChannel(live.id, null, v.categoryId || null);
+  try { await api('PATCH', `/channels/${live.id}`, { name: v.name, topic: v.topic || null, slowmode: Number(v.slowmode), nsfw: v.nsfw === 'yes', expireHours: Number(v.expire) }); toast('Channel updated'); }
   catch (e) { toast(e.message); }
-  if (v.perms === 'discord') return discordBridge(ch);
-  if (v.perms === 'yes') channelPermissions(ch).catch((e) => toast(e.message));
-};
+}
+async function deleteChannel(ch) {
+  if (!await ask(`Delete #${ch.name}?`, [], { needsOk: true, ok: 'Delete channel', cancel: 'Keep it', content: el('p', { textContent: 'Every message and file in it is deleted for everyone. This cannot be undone.' }) })) return;
+  try { await api('DELETE', `/channels/${ch.id}`); toast(`#${ch.name} was deleted`); } catch (e) { toast(e.message); }
+}
 // Scheduled messages: plaintext community channels only. The server posts them at the chosen time as you, re-checking your permissions then.
 $('#schedbtn').onclick = async () => {
   const ch = S.chan; if (!ch || ch.e2ee) return;
@@ -971,6 +975,9 @@ function moveCommunity(id,index) {
 function communityMenu(c) {
   const index = railOrder().findIndex(x => x.id === c.id);
   const muted = recalled('muted',c.id);
+  const there = (f) => async () => { closeDlg(); if (S.cur?.id !== c.id || S.mode !== 'community') await goToCommunity(c.id); if (S.cur?.id === c.id) f(); };
+  const run = el('div',{className:'row'}, isAdminRole(c.role) ? btn('Invite people', there(invitePeople)) : null, isAdminRole(c.role) ? btn('New channel', there(() => $('#newChannel').click())) : null,
+    btn(isAdminRole(c.role) ? 'Rune settings' : 'About and leave', there(() => $('#manage').click())));
   const box = el('div',{className:'row'},
     btn('Move up',() => {closeDlg(); moveCommunity(c.id,index-1);}),
     btn('Move down',() => {closeDlg(); moveCommunity(c.id,index+1);}),
@@ -987,7 +994,7 @@ function communityMenu(c) {
       try { for (const ch of c.channels.filter(ch => ch.unread)) await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); }
       catch(e) { toast(e.message); }
     }));
-  menu(c.name,box);
+  menu(c.name,el('div',{},run,box));
 }
 function drawNav() {
   const nav = $('#communities'); nav.replaceChildren();
@@ -2035,7 +2042,8 @@ function channelMenu(ch) {
     btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })),
     el('div', { className: 'row' },
       ch.kind === 'announce' && !S.cur?.e2ee ? btn('Follow in another rune', () => { closeDlg(); followAnnouncements(ch); }) : null,
-      ch.kind === 'text' && hasPerm('manage_channels') && !S.cur?.e2ee ? btn('Followed announcements', () => { closeDlg(); followedList(ch); }) : null)));
+      ch.kind === 'text' && hasPerm('manage_channels') && !S.cur?.e2ee ? btn('Followed announcements', () => { closeDlg(); followedList(ch); }) : null),
+    hasPerm('manage_channels') && ch.kind !== 'thread' ? el('div', { className: 'row' }, btn('Channel settings', () => { closeDlg(); channelSettings(ch); }), btn('Delete channel', () => { closeDlg(); deleteChannel(ch); }, 'danger')) : null));
 }
 async function followAnnouncements(src) {
   // Targets: text channels in unencrypted communities where you can manage channels.
@@ -2628,7 +2636,7 @@ $('#newChannel').onclick = async () => {
   } else {
     const cats = S.cur.categories ?? [];
     const v = await ask('New channel', [{ name: 'name', label: 'Name', max: 64 }, { name: 'kind', label: 'Type', type: 'select', options: [['text', 'Text'], ['voice', 'Voice'], ['announce', 'Announcement (only admins post)'], ['forum', 'Forum (each post is a thread)'], ['stage', 'Stage (speakers and an audience)'], ['category', 'Category (a group of channels)']] }, ...(cats.length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...cats.map((k) => [k.id, k.name])] }] : [])], { ok: 'Create' }); if (!v) return;
-    try { if (v.kind === 'category') await api('POST', `/communities/${S.cur.id}/categories`, { name: v.name }); else await api('POST', `/communities/${S.cur.id}/channels`, { name: v.name, kind: v.kind, categoryId: v.categoryId || undefined }); } catch (e) { toast(e.message); }
+    try { if (v.kind === 'category') await api('POST', `/communities/${S.cur.id}/categories`, { name: v.name }); else await api('POST', `/communities/${S.cur.id}/channels`, { name: v.name, kind: v.kind, categoryId: v.categoryId || undefined }).then(async (made) => { await refresh(); const ch = S.cur?.channels.find((x) => x.id === made.id); if (ch && !isVoice(ch.kind)) await open(ch); }); } catch (e) { toast(e.message); }
   }
 };
 async function stranger(dm,act) { closeDlg(); try { await act(await api('GET','/users/'+encodeURIComponent(dmName(dm)))); } catch (e) { toast(e.message); } }
@@ -2881,7 +2889,14 @@ function auditList(entries) {
 $('#manage').onclick = async () => {
   const c = S.cur; if (!c) return;
   const admin = isAdminRole(c.role), owner = c.role === 'owner';
-  const box = el('div');
+  const box = el('div', { className: 'manage' }), first = ['Rune', 'Rune artwork', 'Invite people', 'Roles'];
+  box.append = (...parts) => Element.prototype.append.apply(box, parts.filter((x) => x !== null && x !== undefined && x !== false)); // a part that is left out must not show up as the word "null"
+  /** What an owner looks for first comes first, and buttons that belong together stand in a row. */
+  function tidy() {
+    const groups = []; for (const x of [...box.children]) { if (x.tagName === 'H3' || !groups.length) groups.push([]); groups.at(-1).push(x); }
+    const rank = (g) => { const i = first.indexOf(g[0].textContent.replace(/ \(.*/, '')); return i < 0 ? first.length : i; };
+    for (const g of groups.sort((a, b) => rank(a) - rank(b))) { let row = null; for (const x of g) { if (x.tagName !== 'BUTTON') { row = null; box.append(x); } else { if (!row) box.append(row = el('div', { className: 'row' })); row.append(x); } } }
+  }
   async function fill() {
     box.replaceChildren();
     { const { emojis } = await api('GET', `/communities/${c.id}/emojis`).catch(() => ({ emojis: [] }));
@@ -2991,7 +3006,7 @@ $('#manage').onclick = async () => {
           if (v) { await api('PUT',path,v); toast('Join policy saved'); }
         } catch(e) {toast(e.message);}
       }));
-      box.append(section('Invite people'), btn('Create invite code', invitePeople, ''),
+      box.append(section('Invite people'), btn('Create invite link', invitePeople, ''),
         section('Template'), el('p', { className: 'fine', textContent: 'Share this rune\'s layout: channel names, categories and roles. Messages, members and channel permissions are never included. Anyone with the link can see the layout.' }),
         (() => { const out = el('div'); const show = (code) => out.replaceChildren(...(code ? [el('code', { className: 'vlink', textContent: location.origin + BASE + '/app#/template/' + code }), el('div', { className: 'row' }, btn('Copy link', () => copyText(location.origin + BASE + '/app#/template/' + code, 'Template link copied'), ''), btn('Update from current layout', save), btn('Delete template', async () => { try { await api('DELETE', `/communities/${c.id}/template`); show(null); toast('Template deleted'); } catch (e) { toast(e.message); } }, 'danger'))] : [btn('Save as template', save, '')]));
           async function save() { try { const d = await api('POST', `/communities/${c.id}/template`); show(d.code); toast('Template saved'); } catch (e) { toast(e.message); } }
@@ -3023,6 +3038,7 @@ $('#manage').onclick = async () => {
     box.append(section('Leave'), el('div', { className: 'row' }, !owner ? btn('Leave rune', async () => { await api('POST', `/communities/${c.id}/leave`).catch((e) => toast(e.message)); closeDlg(); S.cur = null; S.chan = null; refresh(); }, 'danger') : null,
       owner ? btn('Transfer ownership', async () => { closeDlg(); const ms = (await fetchMembers(c.id)).filter((m) => m.id !== S.me.id && !m.bot); const v = await ask('Transfer ownership', [{ name: 'userId', label: 'New owner', type: 'select', options: ms.map((m) => [m.id, m.username]) }], { ok: 'Transfer' }); if (v) { await api('POST', `/communities/${c.id}/transfer`, v).catch((e) => toast(e.message)); refresh(); } }) : null,
       owner ? btn('Delete rune', async () => { closeDlg(); const v = await ask('Delete rune', [{ name: 'confirm', label: `Type "${c.name}" to confirm. This deletes every message and file permanently.`, max: 64 }], { ok: 'Delete forever' }); if (v?.confirm === c.name) { await api('DELETE', `/communities/${c.id}`).catch((e) => toast(e.message)); S.cur = null; S.chan = null; refresh(); } }, 'danger') : null));
+    tidy();
   }
   await ask('Manage · ' + c.name, [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
 };

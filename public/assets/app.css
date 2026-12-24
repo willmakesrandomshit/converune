@@ -920,3 +920,5 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 /* a community's badge stays in sight when its name is too long */
 #cname:has(.cnm){display:flex;align-items:center}#cname .cnm{min-width:0;overflow:hidden;text-overflow:ellipsis}#cname .ic{flex:none}
 .badgelist small ul{margin:4px 0 0;padding-left:18px}.badgelist small li{display:list-item}.badgelist li .btn{margin-top:8px;justify-self:start}
+
+.manage>.row,.row.more{flex-wrap:wrap;gap:8px}.row.more{margin:2px 0 14px}

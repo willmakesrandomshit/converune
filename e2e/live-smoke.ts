@@ -32,7 +32,7 @@ try {
   A = await userPage('sa_' + tag); B = await userPage('sb_' + tag); out.push('signup + live websocket via Cloudflare OK');
   await A.click('button[title="Create rune"]'); await A.fill('dialog[open] input[name=name]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Create")');
   await A.waitForSelector('#cname:has-text("Smoke")');
-  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite")'); await A.waitForSelector('dialog[open] code.blk');
   const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
   await B.click('button[title="Join with invite code"]'); await B.fill('dialog[open] input[name=code]', code); await B.click('dialog[open] button:has-text("Join")');
   await B.waitForSelector('#cname:has-text("Smoke")');

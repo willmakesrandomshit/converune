@@ -40,7 +40,7 @@ try {
   for (const p of [A, B, C]) { p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403|404|409|422|429|503|Failed to load resource|Push API in incognito/.test(m.text()) && errors.push(m.text())); }
   await signUp(A, 'alice'); await signUp(B, 'bobby');
   await A.click('button[title="Create rune"]'); await dialog(A, 'Create a rune', { name: 'Hall', privacy: 'open' }, 'Create'); await A.waitForSelector('#cname:has-text("Hall")');
-  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")'); await A.waitForSelector('dialog[open] code.blk');
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite")'); await A.waitForSelector('dialog[open] code.blk');
   const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
   await B.click('button[title="Join with invite code"]'); await dialog(B, 'Join a rune', { code }, 'Join'); await B.waitForSelector('#cname:has-text("Hall")');
   await A.waitForTimeout(500);

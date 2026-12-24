@@ -54,7 +54,7 @@ try {
   await A.click('button[title="Create rune"]');
   await dialog(A, 'Create a rune', { name: 'Dev Den', privacy: 'open' }, 'Create');
   await A.waitForSelector('#cname:has-text("Dev Den")');
-  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite")');
   await A.waitForSelector('dialog[open] code.blk');
   const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, '');
   await A.keyboard.press('Escape');
@@ -170,7 +170,7 @@ try {
   await giveRole(true);
   await B.waitForFunction(() => { const b = [...document.querySelectorAll('#members .member')].find((x) => x.textContent?.includes('bob'))?.querySelector('.mtext b') as HTMLElement | null; return !!b && b.style.getPropertyValue('--rc').toLowerCase() === '#ff8800' && getComputedStyle(b).color !== getComputedStyle(document.body).color; }, null, { timeout: 8000 });
   await A.click('#newChannel'); await dialog(A, 'New channel', { name: 'vault' }, 'Create'); await A.click('#clist button:has-text("vault")');
-  await A.click('#chanset'); await dialog(A, 'Channel settings', { name: 'vault', perms: 'yes' }, 'Save'); await A.waitForSelector('dialog[open] h2:has-text("Permissions")');
+  await A.click('#chanset'); await A.click('dialog[open] button:has-text("Permissions")'); await A.waitForSelector('dialog[open] h2:has-text("Permissions")');
   await A.locator('dialog[open] select[name^="v_"]').nth(0).selectOption('-1'); await A.locator('dialog[open] select[name^="v_"]').nth(1).selectOption('1'); await A.click('dialog[open] button:has-text("Save")');
   await A.waitForSelector('#clist button:has-text("vault") .ann[aria-label="Private channel"]', { timeout: 8000 });
   await B.waitForSelector('#clist button:has-text("vault")');
@@ -340,7 +340,7 @@ try {
   await dialog(A, 'Create a rune', { name: 'Vault' }, 'Create');
   await A.waitForSelector('#cname:has-text("Vault")'); assert.equal(await A.locator('#cname .lock[aria-label="End-to-end encrypted"]').count(), 1);
   await A.waitForSelector('#text:not([disabled])', { timeout: 15000 });
-  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite code")');
+  await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite")');
   await A.waitForSelector('dialog[open] code.blk');
   const vcode = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
   await A.fill('#text', 'founding message'); await A.press('#text', 'Enter');
