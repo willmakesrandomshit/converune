@@ -757,6 +757,7 @@ async function boot() {
   catch (e) { if (S.token) { window.__converuneFail?.('Could not reach the server: ' + (e.message || e)); } return; }
   if (S.me.needsAge && !await askAge()) return;
   S.names.set(S.me.id, S.me.username); rememberAccount();
+  S.early = lists(); S.early.catch(() => {}); // asked for while encryption gets ready, instead of after it
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
   newBadges();
@@ -891,8 +892,9 @@ function withEmoji(parent, text) { // plain text with :name: swapped for custom 
 
 // ---------- navigation ----------
 const num = (n) => (n > 99 ? '99+' : String(n));
+const lists = () => Promise.all([api('GET', '/communities'), api('GET', '/dms')]);
 async function refresh() {
-  const [c, d] = await Promise.all([api('GET', '/communities'), api('GET', '/dms')]);
+  const early = S.early; S.early = null; const [c, d] = await (early ?? lists());
   const accessible = new Set([...c.communities.flatMap(x => x.channels.map(ch => ch.id)), ...d.dms.map(dm => dm.channelId)]);
   for (const old of [...S.communities.flatMap(x => x.channels.map(ch => ch.id)), ...S.dms.map(dm => dm.channelId)]) {
     if (accessible.has(old)) continue;

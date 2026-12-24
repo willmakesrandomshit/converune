@@ -1,3 +1,4 @@
+import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
 import { crude } from './names.ts';
 import { offsiteCopy } from './backup-tools.ts';
 import { createServer } from 'node:http';
@@ -3001,6 +3002,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const parts = [hit.v]; for (const u of hit.uses) parts.push(above.includes(u) ? '-' : (await assetVersion(u, [...above, rel])) ?? '-'); return sha(parts.join()).slice(0, 10);
   }
   const siteUrl = (req: IncomingMessage) => publicUrl ?? `https://${String(req.headers.host ?? '').replace(/[^\w.:[\]-]/g, '')}${base}`;
+  // Our own pages, scripts and styles only, never anything somebody wrote. A file that never changes again is worth packing as small as it gets, once.
+  const packs = new Map<string, Promise<Buffer>>();
+  function pack(key: string, data: Buffer, way: 'br' | 'gzip', best: boolean) {
+    let p = packs.get(key + best); if (p) return p;
+    p = new Promise<Buffer>((ok, no) => { const done = (e: Error | null, b: Buffer) => (e ? no(e) : ok(b)); if (way === 'br') brotliCompress(data, { params: { [zlib.BROTLI_PARAM_QUALITY]: best ? 11 : 5 } }, done); else gzip(data, done); });
+    packs.set(key + best, p); p.catch(() => packs.delete(key + best)); if (packs.size > 300) packs.delete(packs.keys().next().value!); return p;
+  }
   async function serveStatic(req: IncomingMessage, res: ServerResponse, p: string) {
     let rel: string;
     const lost = p === ' lost'; // not an address anyone can ask for
@@ -3053,8 +3061,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // Asked for by its exact current version, a file never changes, so browsers may keep it. Fonts have no version but practically never change.
     const asked = new URL(req.url ?? '/', 'http://x').searchParams.get('v'), keep = rel.startsWith('assets/') && !!asked && asked === await assetVersion(rel);
     const headers = { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': keep ? 'public, max-age=31536000, immutable' : rel.endsWith('.woff2') ? 'public, max-age=604800' : 'no-cache', etag, ...SEC };
-    if (!lost && req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return void res.end(); }
-    res.writeHead(lost ? 404 : 200, lost ? { ...headers, 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } : headers); res.end(data);
+    if (!lost && String(req.headers['if-none-match'] ?? '').replace(/^W\//, '') === etag) { res.writeHead(304, headers); return void res.end(); }
+    const way = data.length > 1000 && /^(text\/|application\/(json|manifest|xml|javascript)|image\/svg)/.test(headers['content-type']) ? /\bbr\b/.test(String(req.headers['accept-encoding'])) ? 'br' : /\bgzip\b/.test(String(req.headers['accept-encoding'])) ? 'gzip' : null : null;
+    const packed = way ? await pack(etag + way, data, way, keep) : null, more = { ...headers, ...(way ? { 'content-encoding': way } : {}), vary: 'accept-encoding' };
+    res.writeHead(lost ? 404 : 200, lost ? { ...more, 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } : more); res.end(packed ?? data);
   }
 
   const server = createServer(async (req, res) => {

@@ -75,7 +75,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Drawings | Yes | A small sketch pad behind the plus button. Sent as a picture. |
 | Disappearing messages | Yes | 1 hour to 30 days, per channel or direct chat. Rows and files are deleted on the server every minute, and open apps drop them. Backups keep them until rotated. Not in Discord. |
 | Typing indicators | Yes | |
-| Attachments / images (E2EE) | Yes | Up to four supported images, audio clips or videos. Encrypted in DMs and encrypted communities. JPEG photos and MP4, MOV and M4A recordings lose their location, time and device details on your device before sending, and photos over the limit are made smaller. Other files, including PNG, WebP and WebM, are sent as they are. |
+| Attachments / images (E2EE) | Yes | Up to four supported images, audio clips, videos or documents (PDF, text, Office; saved, never opened in the app). Encrypted in DMs and encrypted communities. JPEG photos and MP4, MOV and M4A recordings lose their location, time and device details on your device before sending, and photos over the limit are made smaller. Other files, including PNG, WebP and WebM, are sent as they are. |
 | Image previews inline | Yes | |
 | Link previews / embeds | Partial | Off by default and opt-in per device. The Converune server fetches the page (SSRF protections: public http/https only, ports 80/443, no credentials, redirects re-checked), so it learns the link even in encrypted chats. Title, description and one picture (2 MB, relayed by the server so the site never sees the reader). No video embeds. |
 | Custom emoji | Yes | Stored server-side, not E2EE. |

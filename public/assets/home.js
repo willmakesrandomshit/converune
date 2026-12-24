@@ -15,6 +15,13 @@ let me = null; try { me = JSON.parse(localStorage.getItem('cc_accounts') || '[]'
 if (me) { // already signed in on this browser: no second account by accident
   carve(me.username); name.value = me.username; name.readOnly = true; $('#enter label').textContent = 'Welcome back.'; note.textContent = 'You are signed in here as ' + me.username + '.'; $('#enter .btn').textContent = 'Carry on';
 }
+// Somebody who starts typing a name is about to go in: fetch the app meanwhile, so it opens at once.
+name.addEventListener('focus', async () => {
+  try {
+    const page = new DOMParser().parseFromString(await (await fetch(BASE + '/app')).text(), 'text/html');
+    for (const x of page.querySelectorAll('link[rel=modulepreload],link[rel=stylesheet]')) { const css = x.rel === 'stylesheet', l = document.createElement('link'); l.rel = css ? 'preload' : 'modulepreload'; if (css) l.as = 'style'; l.href = x.getAttribute('href'); document.head.append(l); }
+  } catch { /* it loads when they get there */ }
+}, { once: true });
 $('#enter').addEventListener('submit', async (e) => {
   e.preventDefault(); if (me) return void location.assign(BASE + '/app');
   const go = $('#enter .btn'); go.disabled = true; note.className = 'fine'; note.textContent = 'Opening the door…';
