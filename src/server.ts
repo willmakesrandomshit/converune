@@ -369,7 +369,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   /** True, or an error the app understands: `legacy` asks it to send the password itself one last time, after which only the derived half is stored. */
   async function checkPassword(u: any, given: unknown): Promise<boolean> {
     const text = String(given ?? ''), ok = await verifyPassword(u?.username ?? '', text, u?.pw_hash);
-    if (ok === 'legacy') throw new HttpError(401, 'invalid credentials', { legacy: true });
+    if (ok === 'legacy') throw new HttpError(401, 'That username and password do not match', { legacy: true });
     if (ok && u.pw_hash.startsWith('scrypt$')) { const next = await hashPassword(u.username, text); run('UPDATE users SET pw_hash = ? WHERE id = ? AND pw_hash = ?', next, u.id, u.pw_hash); u.pw_hash = next; }
     return ok;
   }
@@ -823,7 +823,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (limited && limiter.count(failKey, 900_000) >= 10) throw new HttpError(429, 'too many failed attempts, try again later');
       const u = one<any>('SELECT * FROM users WHERE username = ? AND deleted_at IS NULL AND is_bot = 0', uname);
       const ok = await checkPassword(u, b.password);
-      if (!u || !ok) { limiter.add(failKey); throw new HttpError(401, 'invalid credentials'); }
+      if (!u || !ok) { limiter.add(failKey); throw new HttpError(401, 'That username and password do not match'); }
       if (u.suspended) throw new HttpError(403, 'this account is suspended');
       if (u.totp_enabled) {
         if (!b.totp) throw new HttpError(401, 'two-factor code required', { totp: true });
@@ -3135,7 +3135,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     let perIp = 0; for (const s of sockets) if (s.ip === ip) perIp++;
     if (limited && perIp >= 200) return void ws.close(4429, 'too many connections');
     sockets.add(c);
-    const timer = setTimeout(() => { if (!c.userId) ws.close(4401, 'auth timeout'); }, 5000);
+    const timer = setTimeout(() => { if (!c.userId) ws.close(4408, 'too slow'); }, 20_000); // not 4401: that means signed out, and a bad connection is no reason for that
     const rate = setInterval(() => { c.msgCount = 0; c.frames = 0; }, 10_000);
     ws.on('pong', () => { c.alive = true; });
     ws.on('message', (raw: Buffer, binary) => {

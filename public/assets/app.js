@@ -83,7 +83,7 @@ async function api(method, path, body, raw) {
   if (raw) return r;
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
-    if (r.status === 401 && d.error === 'authentication required' && S.token) signedOut();
+    if (r.status === 401 && d.error === 'authentication required' && S.token) { sessionStorage.setItem('cc_out', '1'); signedOut(); }
     throw Object.assign(new Error(d.error || r.statusText), { status: r.status, data: d });
   }
   return d;
@@ -106,7 +106,7 @@ async function ask(title, fields = [], { ok = 'OK', content, onOpen, cancel, nee
     $('#dlgCancel').textContent = cancel ?? (fields.length ? 'Cancel' : 'Close');
     body.replaceChildren(...fields.map((f) => el('label', {}, f.label, f.type === 'select'
       ? el('select', { name: f.name }, ...f.options.map(([v, t]) => el('option', { value: v, textContent: t, selected: f.value !== undefined && String(f.value) === String(v) })))
-      : el(f.name === 'content' || f.name === 'body' ? 'textarea' : 'input', { name: f.name, ...(f.name === 'content' || f.name === 'body' ? { rows: 4 } : { type: f.type ?? 'text' }), required: f.required !== false, maxLength: f.max ?? 200, placeholder: f.placeholder ?? '', value: f.value ?? '', autocomplete: 'off' }))));
+      : el(f.name === 'content' || f.name === 'body' ? 'textarea' : 'input', { name: f.name, ...(f.name === 'content' || f.name === 'body' ? { rows: 4 } : { type: f.type ?? 'text' }), required: f.required !== false, ...(f.min ? { minLength: f.min } : {}), maxLength: f.max ?? 200, placeholder: f.placeholder ?? '', value: f.value ?? '', autocomplete: 'off' }))));
     if (content) body.append(content);
     const done = () => { if (d.open) return; d.removeEventListener('close', done); resolve(d.returnValue === 'ok' ? Object.fromEntries(new FormData($('#dlgForm'))) : null); };
     d.addEventListener('close', done); d.returnValue = '';
@@ -268,6 +268,7 @@ async function sendPassword(method, path, body, field = 'password', username = S
   try { return { d: await api(method, path, { ...body, [field]: auth }), key }; }
   catch (e) { if (!e.data?.legacy) throw e; return { d: await api(method, path, body), key }; }
 }
+if (!S.token && sessionStorage.getItem('cc_out')) { sessionStorage.removeItem('cc_out'); $('#authErr').textContent = 'You were signed out here, because the password changed or this device was removed. Sign in again.'; }
 const tooShort = (pw) => { if (pw.length >= 10) return false; toast('Use at least 10 characters'); return true; };
 async function manageKey(action,id) {
   closeDlg(); if (needsPassword()) return;
@@ -379,7 +380,7 @@ async function takeDevice() {
 }
 async function keepAccount() {
   if ($('#dlg').open) closeDlg();
-  const v = await ask('Keep your account', [{ name: 'newPassword', label: 'Choose a password (10+ characters)', type: 'password' }], { ok: 'Save', content: el('p', {}, 'You sign in as ', el('b', { textContent: S.me.username }), '. Without a password or another way in, you lose this account if you sign out, clear your browser or change phone.', S.me.guest ? otherWays() : null) });
+  const v = await ask('Keep your account', [{ name: 'newPassword', label: 'Choose a password (10+ characters)', min: 10, type: 'password' }], { ok: 'Save', content: el('p', {}, 'You sign in as ', el('b', { textContent: S.me.username }), '. Without a password or another way in, you lose this account if you sign out, clear your browser or change phone.', S.me.guest ? otherWays() : null) });
   if (!v || tooShort(v.newPassword)) return false;
   try { const { d, key } = await sendPassword('POST', '/me/password', v, 'newPassword'); S.me.passwordSet = true; S.me.guest = false; $('#keepbar').hidden = true; await S.vault?.relock({ password: key, recovery: d.recoveryCode }).catch(() => {}); await showRecovery(d.recoveryCode); toast('Your account is safe to keep'); return true; } catch (e) { toast(e.message); return false; }
 }
@@ -395,7 +396,7 @@ const needsPassword = () => { if (S.me.passwordSet !== false) return false; keep
 $('#forgot').onclick = () => optional(S.config).email ? mailMe('reset') : useRecoveryCode();
 async function useRecoveryCode() {
   if ($('#dlg').open) closeDlg();
-  const v = await ask('Recover your account', [{ name: 'username', label: 'Username', max: 32 }, { name: 'recoveryCode', label: 'Recovery code', max: 40 }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password', max: 200 }], { ok: 'Reset password' });
+  const v = await ask('Recover your account', [{ name: 'username', label: 'Username', max: 32 }, { name: 'recoveryCode', label: 'Recovery code', max: 40 }, { name: 'newPassword', label: 'New password (10+ characters)', min: 10, type: 'password', max: 200 }], { ok: 'Reset password' });
   if (!v || tooShort(v.newPassword)) return;
   try { const { d, key } = await sendPassword('POST', '/recover', v, 'newPassword', v.username); S.vaultKeys = { password: key, recovery: v.recoveryCode, newRecovery: d.recoveryCode }; S.token = d.token; localStorage.setItem('cc_token', d.token); await showRecovery(d.recoveryCode); boot(); } catch (e) { $('#authErr').textContent = e.message; }
 }
@@ -487,7 +488,7 @@ async function fromMail(token) {
     if (!await ask(`Sign in as ${c.username}?`, [], { needsOk: true, ok: 'Sign in', content: el('p', { textContent: 'This signs you in on this device.' }) })) return;
     const d = await withCode((totp) => api('POST', '/email/use', { token, totp })); return d && comeIn(d);
   }
-  const v = await ask('Choose a new password', [{ name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }, ...(c.totp ? [{ name: 'totp', label: 'Two-factor code', max: 6 }] : [])], { ok: 'Save and sign in', content: el('p', {}, 'For ', el('b', { textContent: c.username }), '. Every other device is signed out.') });
+  const v = await ask('Choose a new password', [{ name: 'newPassword', label: 'New password (10+ characters)', min: 10, type: 'password' }, ...(c.totp ? [{ name: 'totp', label: 'Two-factor code', max: 6 }] : [])], { ok: 'Save and sign in', content: el('p', {}, 'For ', el('b', { textContent: c.username }), '. Every other device is signed out.') });
   if (!v) return say('Your password was not changed'); if (tooShort(v.newPassword)) return say('Use at least 10 characters, then open the link again');
   const { d, key } = await sendPassword('POST', '/email/use', { token, ...v }, 'newPassword', c.username);
   if (S.me?.id === d.user.id && S.vault?.raw) { S.token = d.token; await S.vault.relock({ password: key, recovery: d.recoveryCode }).catch(() => {}); }
@@ -3214,7 +3215,7 @@ $('#settings').onclick = async () => {
         S.e2ee ? btn('Encryption device ID',() => ask('Encryption device ID',[],{content:el('div',{},el('p',{textContent:'On a device already in your encrypted DM, open People and select Link my other device. Only use IDs from your own devices.'}),el('code',{className:'blk',textContent:S.e2ee.deviceId}))})) : null,
         S.config.passkeys ? btn('Passkeys',showPasskeys) : null,
         btn('Replace recovery code',() => manageKey('Replace recovery code')),
-        user.passwordSet === false ? btn('Set a password', keepAccount, '') : btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', type: 'password' }], { ok: 'Change' }); if (!v || tooShort(v.newPassword)) return; try { const next = await splitPassword(S.me.username, v.newPassword); await sendPassword('POST', '/me/password', { ...v, newPassword: next.auth }); await S.vault?.relock({ password: next.key }).catch(() => {}); toast('Password changed. Other devices were signed out.'); } catch (e) { toast(e.message); } }),
+        user.passwordSet === false ? btn('Set a password', keepAccount, '') : btn('Change password', async () => { closeDlg(); const v = await ask('Change password', [{ name: 'password', label: 'Current password', type: 'password' }, { name: 'newPassword', label: 'New password (10+ characters)', min: 10, type: 'password' }], { ok: 'Change' }); if (!v || tooShort(v.newPassword)) return; try { const next = await splitPassword(S.me.username, v.newPassword); await sendPassword('POST', '/me/password', { ...v, newPassword: next.auth }); await S.vault?.relock({ password: next.key }).catch(() => {}); toast('Password changed. Other devices were signed out.'); } catch (e) { toast(e.message); } }),
         user.totpEnabled ? btn('Turn off 2FA', async () => { closeDlg(); const v = await ask('Turn off two-factor', [{ name: 'password', label: 'Password', type: 'password' }, { name: 'code', label: 'Current 6-digit code', max: 6 }], { ok: 'Turn off' }); if (v) sendPassword('POST', '/me/totp/disable', v).then(() => toast('2FA is off'), (e) => toast(e.message)); })
           : btn('Turn on 2FA', async () => { closeDlg(); try { const s = await api('POST', '/me/totp/setup'); const v = await ask('Turn on two-factor', [{ name: 'code', label: 'Enter the 6-digit code from your authenticator app', max: 6 }], { ok: 'Confirm', content: el('div', {}, el('p', { textContent: 'In an authenticator app, add a time-based account with this key:' }), el('code', { className: 'blk', textContent: s.secret }), el('p', { className: 'fine', textContent: 'Or paste this URI where your app accepts one: ' + s.uri })) }); if (v) api('POST', '/me/totp/enable', v).then(() => toast('2FA is on'), (e) => toast(e.message)); } catch (e) { toast(e.message); } })),
       el('div', { className: 'row' }, btn('Erase encrypted data on this device', eraseLocalData, 'danger'), btn('Download my data', async () => { const r = await api('GET', '/me/export', undefined, true); if (r.ok) download('converune-export.json', await r.text()); else toast('Export failed'); }),
@@ -3420,7 +3421,9 @@ function connect() {
   ws.onclose = (ev) => {
     if (S.voice) { if (S.voice.forwarder || ev.code === 4401) { leaveVoice(true); toast('The call ended because the connection dropped.'); } else holdCall(); }
     $('#conn').className = '';
-    if (ev.code === 4401) { signedOut(); return; } // session revoked, expired or suspended
+    if (ev.code === 4401) { // signed out, it says. A guest has nothing but this sign-in, so make sure before it is thrown away: a refusal from the server itself does that, nothing else.
+      api('GET', '/me').then(() => setTimeout(connect, 1000), (e) => { if (S.token && e.status !== 401) setTimeout(connect, 3000); }); return;
+    }
     $('#conn').textContent = 'reconnecting…'; setTimeout(connect, Math.min(S.voice ? 3000 : 15000, 500 * 2 ** S.retry++));
   };
 }
@@ -3807,7 +3810,7 @@ $('#vcam').onclick = toggleCamera; $('#vscreen').onclick = toggleScreen;
 $('#vleave').onclick = $('#cleave').onclick = () => leaveVoice();
 $('#ccam').onclick = toggleCamera; $('#cmute').onclick = () => $('#umute').click(); // the same controls, where a thumb can find them on a phone
 // Diagnostic hook used by the automated end-to-end test to prove real audio and video flow between browsers.
-window.__converune = { cut() { S.ws.close(4000); }, historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, relayed() { return [...(S.voice?.relay?.people ?? [])].map(([id, p]) => ({ id, sent: p.sent, pieces: p.pieces, open: !!p.open })); }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
+window.__converune = { cut() { S.ws.close(4000); }, closed(code) { const ws = S.ws, f = ws.onclose; ws.onclose = null; ws.close(4000); f({ code }); }, historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, relayed() { return [...(S.voice?.relay?.people ?? [])].map(([id, p]) => ({ id, sent: p.sent, pieces: p.pieces, open: !!p.open })); }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };
 
 // ---------- keyboard ----------
 document.addEventListener('keydown', (e) => {

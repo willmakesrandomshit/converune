@@ -46,7 +46,7 @@ Moderation: `DELETE /communities/:id/members/:uid` (kick), `POST …/members/:ui
 1. Send `{"type":"auth","token":"…"}` within 5 s → `{"type":"ready"}`.
 2. Server pushes `message.create|update|delete`, `channel.create|delete`, `dm.create`, `community.removed`, `presence`, `voice.state`, `voice.peers`, `voice.signal`.
 3. Client may send `voice.join {channelId}`, `voice.leave`, `voice.signal {to, data}` (WebRTC offer/answer/candidate relay).
-4. Close codes: `4401` unauthorised/revoked/expired, `4429` rate-limited. Reconnect, then call `GET …/messages?since=` to fill gaps.
+4. Close codes: `4401` unauthorised/revoked/expired, `4408` no `auth` message within 20 seconds (just reconnect), `4429` rate-limited. Reconnect, then call `GET …/messages?since=` to fill gaps.
 Membership is rechecked for every event delivered.
 
 ## End-to-end encryption delivery service
