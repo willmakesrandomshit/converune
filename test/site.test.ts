@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -58,9 +58,19 @@ test('a shared link shows the picture: every page names it with a full address, 
   const app = await createApp({ rateLimit: false }), o = `http://localhost:${app.port}`;
   try {
     for (const p of ['/', '/app', '/i/any-invite', '/badges', '/docs', '/changelog', '/safety']) { const t = await (await fetch(o + p)).text(); assert.match(t, /property="og:image" content="https?:\/\/[^"]+\/assets\/brand\/share\.jpg"/, p); }
-    const home = await (await fetch(o + '/')).text(); assert.match(home, /<img src="[^"]*\/assets\/img\/scene\.webp"/, 'the painting is on the front page'); const art = await fetch(o + '/assets/img/scene.webp'); assert.equal(art.status, 200); assert.equal(art.headers.get('content-type'), 'image/webp');
+    const home = await (await fetch(o + '/')).text(); assert.match(home, /<img src="[^"]*\/assets\/img\/scene\.webp(?:\?v=\w+)?"/, 'the painting is on the front page'); const art = await fetch(o + '/assets/img/scene.webp'); assert.equal(art.status, 200); assert.equal(art.headers.get('content-type'), 'image/webp');
     const r = await fetch(o + '/assets/brand/share.jpg'), b = Buffer.from(await r.arrayBuffer()); assert.equal(r.status, 200); assert.equal(r.headers.get('content-type'), 'image/jpeg'); assert.equal(b.readUInt16BE(0), 0xffd8); assert.ok(b.length < 600_000, 'small enough for WhatsApp');
   } finally { await app.close(); }
+});
+
+test('files: a new address whenever anything inside changes, kept for good at that address, and never at any other', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-files-')), pub = join(dir, 'public'); cpSync('public', pub, { recursive: true }); writeFileSync(join(pub, 'assets/zz-a.js'), "import { b } from './zz-b.js'; export const a = b;"); writeFileSync(join(pub, 'assets/zz-b.js'), "import { c } from './zz-c.js'; export const b = c;"); writeFileSync(join(pub, 'assets/zz-c.js'), "import { a } from './zz-a.js'; export const c = 1;"); writeFileSync(join(pub, 'site/zz.html'), '<script type="module" src="%BASE%/assets/zz-a.js"></script><img src="%BASE%/assets/img/scene.webp">');
+  const app = await createApp({ rateLimit: false, publicDir: pub }), o = `http://localhost:${app.port}`, address = async () => (await (await fetch(o + '/zz')).text()).match(/zz-a\.js\?v=(\w+)/)![1]!;
+  try {
+    const v = await address(), r = await fetch(`${o}/assets/zz-a.js?v=${v}`); assert.equal(r.headers.get('cache-control'), 'public, max-age=31536000, immutable'); assert.match(await r.text(), /zz-b\.js\?v=\w+/); assert.match(await (await fetch(o + '/zz')).text(), /scene\.webp\?v=\w+/);
+    for (const q of ['', '?v=older']) assert.equal((await fetch(`${o}/assets/zz-a.js${q}`)).headers.get('cache-control'), 'no-cache', q); assert.equal((await fetch(o + '/')).headers.get('cache-control'), 'no-cache', 'pages are always asked for again');
+    await new Promise((d) => setTimeout(d, 20)); writeFileSync(join(pub, 'assets/zz-c.js'), "import { a } from './zz-a.js'; export const c = 2;"); const next = await address(); assert.notEqual(next, v, 'a change three files deep gives the first one a new address'); assert.equal((await fetch(`${o}/assets/zz-a.js?v=${v}`)).headers.get('cache-control'), 'no-cache'); assert.equal(await address(), next);
+  } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a wrong address: a page for people, a short answer for programs, and never the address echoed back by the server', async () => {

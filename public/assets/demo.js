@@ -1,6 +1,6 @@
 // Live encryption demo. Real code, real server: it creates two throwaway accounts, runs the same MLS client the app
 // uses, sends your text, then shows exactly what the server stored next to what the other account can read.
-import { E2EE, memoryStore } from './e2ee.js';
+let E2EE, memoryStore; const engine = () => import('./e2ee.js').then((m) => { ({ E2EE, memoryStore } = m); }); // large, so only once somebody comes near the demo
 const BASE = document.querySelector('meta[name=base]').content;
 const $ = (s) => document.querySelector(s);
 const form = $('#demoForm'), steps = $('#demoSteps'), vault = $('#demo'), log = $('#demoLog');
@@ -27,6 +27,7 @@ const step = (text) => { const li = document.createElement('li'); li.textContent
 const rand = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => 'abcdefghijkmnpqrstuvwxyz23456789'[b % 32]).join('');
 const sample = (b64) => b64.length > 260 ? b64.slice(0, 260) + '…' : b64;
 
+if (vault && 'IntersectionObserver' in window) { const near = new IntersectionObserver((e) => { if (e.some((x) => x.isIntersecting)) { near.disconnect(); engine().catch(() => {}); } }, { rootMargin: '300px' }); near.observe(vault); }
 form?.addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const text = $('#demoText').value.trim().slice(0, 140); if (!text) return;
@@ -39,7 +40,7 @@ form?.addEventListener('submit', async (ev) => {
     const A = await register('demo_a_' + tag, pw), B = await register('demo_b_' + tag, pw); made.push(A, B);
     s.ok('Created two temporary accounts: ' + A.username + ' and ' + B.username);
     s = step('Generating keys in your browser (MLS, RFC 9420)…');
-    const ca = await new E2EE({ api: client(A.token), store: memoryStore(), userId: A.id }).init();
+    await engine(); const ca = await new E2EE({ api: client(A.token), store: memoryStore(), userId: A.id }).init();
     const cb = await new E2EE({ api: client(B.token), store: memoryStore(), userId: B.id }).init();
     s.ok('Each account generated its own keys. The server only received public key packages.');
     s = step('Starting an encrypted conversation…');

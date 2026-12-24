@@ -2973,13 +2973,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     'content-security-policy': "default-src 'self'; connect-src 'self' ws: wss:; img-src 'self' blob: data:; media-src 'self' blob:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" + (movedFrom ? `; frame-src ${new URL(movedFrom).origin}` : ''),
     'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'permissions-policy': 'microphone=(self), camera=(self), display-capture=(self), geolocation=()',
   };
-  const versions = new Map<string, { mtime: number; v: string }>();
-  async function assetVersion(rel: string): Promise<string | null> {
+  const versions = new Map<string, { mtime: number; v: string; uses: string[] }>(), OURS = /(?:\bfrom\s*|\bimport\s*\(\s*)(['"])(\.\/[\w./-]+\.js)\1/g;
+  /** Changes whenever the file or anything it loads changes, so a new address always means the whole set is new and an old one can be kept for good. */
+  async function assetVersion(rel: string, above: string[] = []): Promise<string | null> {
     const file = resolve(publicDir, normalize(rel).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(resolve(publicDir) + sep)) return null;
     const st = await stat(file).catch(() => null); if (!st) return null;
-    const hit = versions.get(file); if (hit && hit.mtime === st.mtimeMs) return hit.v;
-    const v = sha((await readFile(file)).toString('latin1')).slice(0, 10); versions.set(file, { mtime: st.mtimeMs, v }); return v;
+    let hit = versions.get(file);
+    if (!hit || hit.mtime !== st.mtimeMs) { const text = (await readFile(file)).toString('latin1'), dir = rel.slice(0, rel.lastIndexOf('/') + 1); hit = { mtime: st.mtimeMs, v: sha(text).slice(0, 10), uses: rel.endsWith('.js') && text.length < 2_000_000 ? [...new Set([...text.matchAll(OURS)].map((x) => dir + x[2]!.slice(2)))].sort() : [] }; versions.set(file, hit); }
+    if (!hit.uses.length) return hit.v;
+    const parts = [hit.v]; for (const u of hit.uses) parts.push(above.includes(u) ? '-' : (await assetVersion(u, [...above, rel])) ?? '-'); return sha(parts.join()).slice(0, 10);
   }
   const siteUrl = (req: IncomingMessage) => publicUrl ?? `https://${String(req.headers.host ?? '').replace(/[^\w.:[\]-]/g, '')}${base}`;
   async function serveStatic(req: IncomingMessage, res: ServerResponse, p: string) {
@@ -3016,7 +3019,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (movedFrom) html = html.replace('<meta name="base" content="">', `<meta name="base" content=""><meta name="moved-from" content="${movedFrom}">`);
       // Cache-busting: stamp each local stylesheet and script with a hash of its contents. Proxies such as Cloudflare
       // may hold CSS and JS in browsers for hours regardless of our no-cache header; a new hash forces a fresh fetch.
-      const refs = [...html.matchAll(/(?:href|src)="([^"?#]+\.(?:css|js))"/g)].map((m) => m[1]).filter((u) => u.startsWith(base + '/assets/'));
+      const refs = [...html.matchAll(/(?:href|src|srcset)="([^"?#]+\.(?:css|js|png|webp|svg))"/g)].map((m) => m[1]).filter((u) => u.startsWith(base + '/assets/'));
       for (const u of new Set(refs)) { const v = await assetVersion(u.slice(base.length + 1)); if (v) html = html.replaceAll(`"${u}"`, `"${u}?v=${v}"`); }
       data = Buffer.from(html);
     }
@@ -3024,14 +3027,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       // Module imports between our own scripts get the same content-hash stamp as page references, so a cached copy of
       // an imported module can never outlive the script that imports it.
       let js = data.toString('utf8'); const dir = rel.slice(0, rel.lastIndexOf('/') + 1); let changed = false;
-      for (const m of new Set([...js.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*)(['"])(\.\/[\w./-]+\.js)\1/g)].map((x) => x[2]))) {
+      for (const m of new Set([...js.matchAll(OURS)].map((x) => x[2]))) {
         const v = await assetVersion(dir + m.slice(2)); if (!v) continue;
         js = js.replaceAll(`'${m}'`, `'${m}?v=${v}'`).replaceAll(`"${m}"`, `"${m}?v=${v}"`); changed = true;
       }
       if (changed) data = Buffer.from(js);
     }
     const etag = '"' + sha(data.toString('latin1')).slice(0, 16) + '"';
-    const headers = { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', etag, ...SEC };
+    // Asked for by its exact current version, a file never changes, so browsers may keep it. Fonts have no version but practically never change.
+    const asked = new URL(req.url ?? '/', 'http://x').searchParams.get('v'), keep = rel.startsWith('assets/') && !!asked && asked === await assetVersion(rel);
+    const headers = { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': keep ? 'public, max-age=31536000, immutable' : rel.endsWith('.woff2') ? 'public, max-age=604800' : 'no-cache', etag, ...SEC };
     if (!lost && req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return void res.end(); }
     res.writeHead(lost ? 404 : 200, lost ? { ...headers, 'cache-control': 'no-store', 'x-robots-tag': 'noindex' } : headers); res.end(data);
   }
