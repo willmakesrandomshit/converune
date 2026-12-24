@@ -2631,7 +2631,9 @@ async function communityBadge(c, kept = {}) {
 /** Somebody's very first minutes here: tell them which of the first thousand they are. Once, and never on top of something else. */
 async function ogWelcome() {
   if (!S.me.badges.includes('og')) return; let u; try { u = await api('GET', '/users/' + encodeURIComponent(S.me.username)); } catch { return; }
-  if (!u.og || Date.now() - u.createdAt > 15 * 60_000) return; for (let i = 0; i < 40 && ($('#app').hidden || !S.chan || $('#dlg').open); i++) await new Promise((r) => setTimeout(r, 250)); if ($('#dlg').open || !S.chan) return;
+  if (!u.og || Date.now() - u.createdAt > 15 * 60_000) return;
+  // Rules come first and take as long as they take. Whoever starts writing or calling meanwhile is left alone.
+  const busy = () => $('#app').hidden || !S.chan || $('#dlg').open; let calm = 0; for (let i = 0; i < 1200 && calm < 4; i++) { calm = busy() ? 0 : calm + 1; await new Promise((r) => setTimeout(r, 250)); if ($('#text').value || S.voice) return; } if (calm < 4) return;
   await ask(`You're OG #${u.og}`, [], { cancel: 'Start chatting', content: el('div', { className: 'bigpin' }, pin('og'), el('p', { textContent: 'One of the first 1,000 people here. The badge is yours, and nobody can get one once they are gone.' }), btn('Share my OG card', () => { closeDlg(); ogCard(u); }, 'ghost')) });
 }
 /** Says so once when a badge has arrived since last time on this device. */

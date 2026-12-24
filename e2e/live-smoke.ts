@@ -16,6 +16,7 @@ async function userPage(name: string) {
   if ((await (await fetch(base + '/api/config')).json()).signin.email) { await p.waitForSelector('dialog[open] input[name=email]'); await p.click('#dlgCancel'); } // the optional email step
   await p.waitForSelector('dialog[open] select[name=year]'); await p.selectOption('select[name=month]', '01'); await p.selectOption('select[name=year]', '1990'); await p.click('#dlgOk');
   await p.waitForSelector('#conn.on', { timeout: 15000 }); // WebSocket authenticated through the public edge
+  if (await p.waitForSelector('dialog[open] h2:has-text("Welcome to")', { timeout: 4000 }).then(() => true, () => false)) await p.click('#dlgOk'); // the official rune's rules
   if (await p.waitForSelector('dialog[open] h2:has-text("OG #")', { timeout: 8000 }).then(() => true, () => false)) await p.click('#dlgCancel'); // the greeting for the first 1,000
   return p;
 }
@@ -63,7 +64,7 @@ try {
   });
   assert.ok(rawDm.includes('ciphertext') && !rawDm.includes('live dm ' + tag), 'server returned only ciphertext');
   out.push('encrypted DM A→B through Cloudflare OK (server returned ciphertext only)');
-} catch (e) { failed = true; console.error('LIVE SMOKE FAILED:', e); }
+} catch (e) { for (const x of [A, B]) if (x) console.log('open window:', await x.evaluate(() => (document.querySelector('#dlg') as HTMLDialogElement).open && document.querySelector('#dlgTitle')!.textContent).catch(() => '?')); failed = true; console.error('LIVE SMOKE FAILED:', e); }
 for (const p of [A, B]) if (p) out.push('cleanup account delete → HTTP ' + (await del(p)));
 await browser.close();
 console.log(out.join('\n')); console.log(failed ? 'RESULT: FAIL' : 'RESULT: PASS'); process.exit(failed ? 1 : 0);
