@@ -1,6 +1,6 @@
 # Changelog
 
-## Next release (not live yet)
+## 24 December 2026
 
 **Messages**
 - A message waiting to be sent survives closing the page and is sent once, also when the first try did arrive but the answer got lost.

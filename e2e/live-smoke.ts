@@ -25,7 +25,7 @@ async function del(p: import('playwright').Page) {
   const r = await fetch(base + '/api/me', { method: 'DELETE', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: JSON.stringify({ password: PW }) });
   return r.status;
 }
-let failed = false; let A, B;
+let failed = false; let A, B, openRune: undefined | (() => Promise<void>);
 try {
   const land = await (await fetch(base + '/')).text(); assert.match(land, /Converune/); out.push('landing OK');
   for (const l of ['terms', 'privacy', 'guidelines']) assert.equal((await fetch(`${base}/legal/${l}`)).status, 200); out.push('legal pages OK');
@@ -64,7 +64,21 @@ try {
   });
   assert.ok(rawDm.includes('ciphertext') && !rawDm.includes('live dm ' + tag), 'server returned only ciphertext');
   out.push('encrypted DM A→B through Cloudflare OK (server returned ciphertext only)');
+  // an open rune, through the API with both accounts: files, repeated sends, hidden channels, guides, events, Home, reports
+  const token = (p: import('playwright').Page) => p.evaluate(() => localStorage.getItem('cc_token')!), ta = await token(A), tb = await token(B);
+  const go = async (t: string, method: string, path: string, body?: unknown) => { const r = await fetch(base + '/api' + path, { method, headers: { authorization: 'Bearer ' + t, 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) }); return { status: r.status, data: await r.json().catch(() => null) as any }; };
+  const ok = async (t: string, method: string, path: string, body?: unknown) => { const r = await go(t, method, path, body); assert.ok(r.status < 300, `${method} ${path}: ${r.status} ${JSON.stringify(r.data)}`); return r.data; };
+  const c = await ok(ta, 'POST', '/communities', { name: 'Smoke open ' + tag, encrypted: false }); openRune = async () => { await ok(ta, 'DELETE', '/communities/' + c.id, { confirm: 'Smoke open ' + tag }); };
+  const ch = c.channels[0].id, idB = (await ok(tb, 'GET', '/me')).user.id; await ok(tb, 'POST', `/invites/${(await ok(ta, 'POST', `/communities/${c.id}/invites`, {})).code}/join`);
+  const nonce = crypto.randomUUID(), m1 = await ok(ta, 'POST', `/channels/${ch}/messages`, { content: 'smoke tomatoes', nonce }), m2 = await ok(ta, 'POST', `/channels/${ch}/messages`, { content: 'smoke tomatoes', nonce }); assert.equal(m1.id, m2.id); await ok(tb, 'POST', `/channels/${ch}/messages`, { content: 'two litres', replyTo: m1.id }); out.push('a repeated send is one message OK');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64'), up = await fetch(`${base}/api/channels/${ch}/attachments?name=dot.png`, { method: 'POST', headers: { authorization: 'Bearer ' + ta }, body: png }), file = (await up.json() as any).id; await ok(ta, 'POST', `/channels/${ch}/messages`, { content: 'a file', attachmentIds: [file] }); assert.equal((await fetch(`${base}/api/files/${file}`, { headers: { authorization: 'Bearer ' + tb } })).status, 200); assert.ok((await fetch(`${base}/api/files/${file}`)).status >= 400); out.push('file upload and download OK, and closed to strangers');
+  const staff = (await ok(ta, 'POST', `/communities/${c.id}/channels`, { name: 'staff' })).id, hide = { overrides: [{ roleId: 'everyone', view: -1, send: 0 }] }; assert.ok(JSON.stringify(await ok(ta, 'POST', `/channels/${staff}/access/preview`, hide)).includes('sb_' + tag)); await ok(ta, 'PUT', `/channels/${staff}/overrides`, hide); assert.equal((await go(tb, 'GET', `/channels/${staff}/messages`)).status, 404); assert.equal((await ok(ta, 'GET', `/communities/${c.id}/access?member=${idB}`)).channels.find((x: any) => x.id === staff).view.ok, false); assert.equal((await go(tb, 'GET', `/communities/${c.id}/access`)).status, 403); out.push('hidden channel, preview and inspector OK');
+  const g = await ok(ta, 'POST', `/channels/${ch}/guides`, { title: 'Smoke watering', body: 'two litres', tags: ['water'], quotes: [{ messageId: m1.id }] }); await ok(ta, 'PATCH', `/guides/${g.id}`, { published: true }); assert.equal((await ok(tb, 'GET', `/communities/${c.id}/guides?q=litres`)).guides.length, 1); out.push('guide: written, published, found OK');
+  await ok(ta, 'POST', `/communities/${c.id}/events`, { title: 'Smoke swap', startsAt: Date.now() + 9e7 }); const ev = (await ok(tb, 'GET', `/communities/${c.id}/events`)).events[0]; await ok(tb, 'PUT', `/events/${ev.id}/rsvp`, { state: 'maybe' }); await ok(ta, 'POST', `/events/${ev.id}/cancel`, { note: 'rain' }); assert.match(await (await fetch(`${base}/api/events/${ev.id}.ics`, { headers: { authorization: 'Bearer ' + tb } })).text(), /STATUS:CANCELLED/); out.push('event: answered, called off, calendar file OK');
+  await A.reload(); await A.waitForSelector('#conn.on', { timeout: 15000 }); await A.click('#inbox'); await A.waitForSelector(`dialog[open] .hrow:has-text("sb_${tag} replied to you")`, { timeout: 15000 }); await A.keyboard.press('Escape'); out.push('signed in after a reload, and Home shows the reply OK');
+  await openRune(); openRune = undefined;
 } catch (e) { for (const x of [A, B]) if (x) console.log('open window:', await x.evaluate(() => (document.querySelector('#dlg') as HTMLDialogElement).open && document.querySelector('#dlgTitle')!.textContent).catch(() => '?')); failed = true; console.error('LIVE SMOKE FAILED:', e); }
+if (openRune) await openRune().catch((e) => out.push('cleanup of the open rune failed: ' + e.message));
 for (const p of [A, B]) if (p) out.push('cleanup account delete → HTTP ' + (await del(p)));
 await browser.close();
 console.log(out.join('\n')); console.log(failed ? 'RESULT: FAIL' : 'RESULT: PASS'); process.exit(failed ? 1 : 0);
