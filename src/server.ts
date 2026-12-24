@@ -307,8 +307,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function dmShape(c: any, uid: string) {
     const ch = one<{ id: string }>("SELECT id FROM channels WHERE community_id = ? AND kind = 'text'", c.id)!;
     const cs = channelsOf(c.id, uid).find((x) => x.id === ch.id);
-    const row = one<any>('SELECT owner_id, e2ee, mls_ready, mls_epoch FROM communities WHERE id = ?', c.id);
-    return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), waiting: waitingFor(c.id, uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, expireHours: cs?.expireHours ?? 0, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
+    const row = one<any>('SELECT name, owner_id, e2ee, mls_ready, mls_epoch FROM communities WHERE id = ?', c.id);
+    return { id: c.id, kind: c.kind, name: c.kind === 'group' && row?.name !== 'group' ? row?.name ?? null : null, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), waiting: waitingFor(c.id, uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, expireHours: cs?.expireHours ?? 0, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
   const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, needsAge: safety && !u.is_bot && u.minor_until === null, teen: (u.minor_until ?? 0) > now(), friendsOnly: u.screen_dms === 2, ...signin.mine(u), username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
@@ -413,6 +413,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     broadcast(cid, { type: 'mls.pending', communityId: cid });
   }
   function mlsLeft(cid: string, uid: string) {
+    // Direct chats: the keys of somebody who left stay in the list until it is made anew, so devices that join later must know that name.
+    if (commKind(cid) !== 'community') { if (one('SELECT 1 FROM communities WHERE id = ? AND e2ee = 1 AND mls_ready = 1', cid)) run('INSERT OR IGNORE INTO mls_removed (community_id, user_id) VALUES (?,?)', cid, uid); return; }
     if (!isE2eeCommunity(cid)) return;
     const wasPending = one('SELECT 1 FROM mls_pending WHERE community_id = ? AND user_id = ?', cid, uid);
     run('DELETE FROM mls_pending WHERE community_id = ? AND user_id = ?', cid, uid);
@@ -421,7 +423,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     broadcast(cid, { type: 'mls.pending', communityId: cid });
   }
   function removeUserData(uid: string) {
-    for (const x of all<{ community_id: string }>("SELECT m.community_id FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.kind = 'community' AND c.e2ee = 1", uid)) mlsLeft(x.community_id, uid);
+    for (const x of all<{ community_id: string }>("SELECT m.community_id FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.e2ee = 1", uid)) mlsLeft(x.community_id, uid);
     // Anonymise rather than hard-delete the row so message history keeps referential integrity.
     for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE uploader_id = ?', uid)) rmFile(a.id);
     run('DELETE FROM attachments WHERE uploader_id = ?', uid);
@@ -1894,14 +1896,20 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'POST' && m(`/communities/${ID}/leave`)) {
       const cid = r![1];
-      const rl = requireRole(cid, user.id, 'member');
+      const rl = requireRole(cid, user.id, 'member'), group = commKind(cid) === 'group';
       if (rl === 'owner' && commKind(cid) === 'community') throw new HttpError(400, 'owners must transfer or delete the rune');
       run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, user.id);
       mlsLeft(cid, user.id);
       voiceDropFromCommunity(user.id, cid);
       notifyUser(user.id, { type: 'community.removed', communityId: cid });
-      broadcast(cid, { type: 'member.leave', communityId: cid, userId: user.id });
+      if (group && !one('SELECT 1 FROM members WHERE community_id = ?', cid)) deleteCommunity(cid); // nobody is left to read it
+      else broadcast(cid, group ? { type: 'dm.left', dmId: cid, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username } : { type: 'member.leave', communityId: cid, userId: user.id });
       return [200, { ok: true }];
+    }
+    if (method === 'PUT' && m(`/dms/${ID}/name`)) { // anyone in a group chat can name it
+      const cid = r![1]; requireRole(cid, user.id, 'member'); if (commKind(cid) !== 'group' || dmRequest(cid, user.id)) throw new HttpError(404, 'not found'); lim(`dmname:${user.id}`, 20, 600_000);
+      const raw = (await jbody(req)).name, name = raw === null || raw === '' ? 'group' : str(raw, 1, 40, 'name').replace(/\p{C}/gu, '').trim() || 'group'; if (name !== 'group') decent(name);
+      run('UPDATE communities SET name = ? WHERE id = ?', name, cid); broadcast(cid, { type: 'dm.named', dmId: cid }); return [200, { name: name === 'group' ? null : name }];
     }
     if (m(`/communities/${ID}/badge`)) { // the owner asks for a badge for the whole community, or gives it up
       const cid = r![1]; assertCommunity(cid); requireRole(cid, user.id, 'owner');
@@ -2459,7 +2467,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const rows = change ? all(`SELECT m.id,m.seq,m.author_id,m.ciphertext FROM messages m JOIN channels ch ON ch.id=m.channel_id
         WHERE ch.community_id=? AND COALESCE(m.epoch,1)=? AND m.seq>? AND m.deleted=0 ORDER BY m.seq LIMIT 200`,cid,epoch,Number(url.searchParams.get('after') || 0)) : [];
       return [200,{epoch:c.mls_epoch || 1,owner:c.owner_id,kind:c.kind,
-        members:all('SELECT user_id AS id FROM members WHERE community_id=?',cid),
+        members:all('SELECT user_id AS id FROM members WHERE community_id=?1 UNION SELECT user_id FROM mls_removed WHERE community_id=?1',cid), // whoever made an earlier change may have left since
         messages:rows.map(row => ({id:row.id,seq:row.seq,authorId:row.author_id,ciphertext:Buffer.from(row.ciphertext).toString('base64')})),
         change:change && {deviceChange:JSON.parse(change.device_change),author:change.author_id,data:Buffer.from(change.data).toString('base64')}}];
     }
@@ -2481,6 +2489,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!target || ![b.commit,b.welcome].every(x => typeof x === 'string' && x.length && /^[a-zA-Z0-9+/]+={0,2}$/.test(x))) throw new HttpError(400,'Invalid change');
       const members = all('SELECT user_id AS id FROM members WHERE community_id=?',cid);
       const adding = target.id !== user.id;
+      if (adding && one('SELECT 1 FROM mls_removed WHERE community_id=? AND user_id=?',cid,target.id)) throw new HttpError(409,'They left this group. Start a new one to talk with them again.');
       if (adding && (c.kind !== 'group' || c.owner_id !== user.id || members.length >= 10 ||
           members.some(u => u.id === target.id || blocked(u.id,target.id)) ||
           !one("SELECT 1 FROM friendships WHERE user_a=? AND user_b=? AND status='accepted'",...pair(user.id,target.id))))
@@ -2520,7 +2529,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!dev || dev.user_id !== user.id) throw new HttpError(404, 'unknown device');
       return [200, { welcomes: all<any>('SELECT id, community_id, data, dm_epoch FROM welcomes WHERE device_id = ? ORDER BY id LIMIT 50', did).map((w) => ({
         id: w.id, communityId: w.community_id, welcome: Buffer.from(w.data).toString('base64'),
-        kind: commKind(w.community_id), roster: all<any>('SELECT user_id FROM mls_roster WHERE community_id = ?', w.community_id).map((x) => x.user_id),
+        kind: commKind(w.community_id), roster: all<any>(`SELECT user_id FROM ${commKind(w.community_id) === 'community' ? 'mls_roster' : 'mls_removed'} WHERE community_id = ?`, w.community_id).map((x) => x.user_id),
         members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND m.dm_join_epoch <= ?', w.community_id,w.dm_epoch) })) }];
     }
     if (method === 'DELETE' && m('/e2ee/welcomes/(\\d+)')) {

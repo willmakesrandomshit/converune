@@ -913,7 +913,9 @@ async function refresh() {
   drawNav(); drawSidebar(); updateTitle();
   runE2ee();
   if (!S.chan) {
-    if (S.mode === 'dm') { if (S.dms[0]) openDm(S.dms[0]); else clearChat('No conversations yet'); }
+    const was = !S.cur && S.dms.find((d) => d.id === recalled('last', 'dm')); // back to where you were, also when that was a private chat
+    if (was && S.mode !== 'dm') openDm(was);
+    else if (S.mode === 'dm') { if (S.dms[0]) openDm(S.dms[0]); else clearChat('No conversations yet'); }
     else if (S.communities.length) pick((S.cur ?? S.communities.find((c) => c.id === recalled('last', 'community')) ?? S.communities[0]).id);
     else clearChat('Welcome');
   }
@@ -1124,7 +1126,7 @@ function drawSidebar() {
     }
   } else $('#cname').textContent = '';
 }
-const dmName = (d) => { const o = d.members.filter((m) => m.id !== S.me.id); for (const m of d.members) S.names.set(m.id, m.username); return o.length ? o.map((m) => m.username).join(', ') : 'just you'; };
+const dmName = (d) => { if (d.name) return d.name; const o = d.members.filter((m) => m.id !== S.me.id); for (const m of d.members) S.names.set(m.id, m.username); return o.length ? o.map((m) => m.username).join(', ') : 'just you'; };
 function tabBadge(id, n, loud) { const b = $('#' + id), old = b.querySelector('.tabdot'); if (!n) return void old?.remove(); const d = old ?? b.querySelector('.tabicon').appendChild(el('span', { className: 'tabdot' })); d.classList.toggle('loud', !!loud); d.textContent = loud ? num(n) : ''; }
 function updateTitle() {
   const dms = S.dms.reduce((a, d) => a + (isMuted(d.channelId) ? 0 : d.unread), 0), rooms = S.communities.reduce((a, c) => a + commCounts(c).u, 0), calls = S.communities.reduce((a, c) => a + commCounts(c).m, 0), t = rooms + dms;
@@ -1209,6 +1211,8 @@ function showShortcuts() {
   const rows = [['Ctrl/Cmd + K', 'Quick switcher'], ['Ctrl/Cmd + Shift + F', 'Search messages'], ['Ctrl/Cmd + /', 'This list'], ['Alt + Up / Down', 'Previous / next channel'], ['Esc', 'Close, cancel a reply, or jump to the newest message'], ['Any letter', 'Start writing a message'], ['Ctrl/Cmd + B or I', 'Bold or italic'], ['Up', 'Edit your last message'], ['Shift + click', 'Pick several emoji']];
   ask('Keyboard shortcuts', [], { content: el('dl', { className: 'keys' }, ...rows.flatMap(([k, d]) => [el('dt', {}, el('kbd', { textContent: k })), el('dd', { textContent: d })])) });
 }
+/** The open conversation's name changed, or who is in it. */
+function retitle() { const d = S.chan?.dmId && S.dms.find((x) => x.id === S.chan.dmId); if (!d) return; S.chan.name = dmName(d); headTitle = '👥 ' + dmName(d); $('#chtitle').replaceChildren(...(d.e2ee ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock'))] : []), headTitle); if (d.e2ee) headTitle = '🔒 ' + headTitle; render(); updateTitle(); }
 function openDm(d) { if (!d) return messageRequests(); S.cur = null; S.mode = 'dm'; S.emoji = new Map(); drawNav(); return open({ id: d.channelId, name: dmName(d), kind: 'text', e2ee: d.e2ee, ready: d.ready, owner: d.owner }, (d.e2ee ? '🔒 ' : '') + (d.kind === 'group' ? '👥 ' : '@ ') + dmName(d), d.id); }
 function clearChat(t) {
   threadTools(null); switchDraft(null); $('#present').hidden = $('#newbar').hidden = true; $('#forum').hidden = true; $('#msgs').hidden = false;
@@ -1245,7 +1249,8 @@ async function open(ch, title, dmId) {
   }
   $('#present').textContent = 'Jump to present ↓';
   threadTools(ch); switchDraft(ch.id); timelineStart = null; historical = false; introReady = null; olderFailed = 0; $('#present').hidden = $('#newbar').hidden = true;
-  if (S.cur && !ch.parentChannelId) { remember('last', S.cur.id, ch.id); remember('last', 'community', S.cur.id); }
+  if (S.cur && !ch.parentChannelId) { remember('last', S.cur.id, ch.id); remember('last', 'community', S.cur.id); remember('last', 'dm', null); }
+  if (dmId) remember('last', 'dm', dmId);
   $('#msgs').replaceChildren();
   $('#forum').hidden = true; $('#msgs').hidden = false;
   if (ch.kind === 'forum' && !dmId) return showForum(ch);
@@ -2508,11 +2513,34 @@ const onPhone = matchMedia('(max-width:700px)');
 $('#phoneChannels').onclick = () => { if (S.mode === 'dm' && S.communities.length) { S.mode = 'community'; S.cur = S.communities.find((c) => c.id === recalled('last', 'community')) ?? S.communities[0]; drawNav(); drawSidebar(); if (!$('#channels').classList.contains('open')) $('#menu').click(); } else $('#menu').click(); };
 $('#phoneDms').onclick = () => { S.mode = 'dm'; S.cur = null; drawNav(); drawSidebar(); if (!$('#channels').classList.contains('open')) $('#menu').click(); };
 $('#phoneMe').onclick = () => showProfile(S.me.username); // yourself first; settings are one tap further
+async function nameGroup(d) {
+  const v = await ask('Name this group', [{ name: 'name', label: 'Name, or leave empty to show who is in it', value: d.name ?? '', max: 40, required: false }], { ok: 'Save' }); if (!v) return;
+  try { await api('PUT', `/dms/${d.id}/name`, { name: v.name.trim() || null }); } catch (e) { toast(e.message); }
+}
+async function leaveGroup(d) {
+  if (!await ask(`Leave ${dmName(d)}?`, [], { needsOk: true, ok: 'Leave group', cancel: 'Stay', content: el('p', { textContent: 'You will no longer see this chat or get its messages, and you cannot be added back to it. What you wrote stays for the others.' + (d.owner ? ' You started this group: nobody can be added to it after you leave.' : '') }) })) return;
+  try { await api('POST', `/communities/${d.id}/leave`); toast('You left the group'); await refresh(); } catch (e) { toast(e.message); }
+}
+/** Friends to tap, and a box for somebody who is not one yet. Returns usernames. */
+async function pickPeople(title, ok, { skip = [], typing = true, most = 9 } = {}) {
+  let friends = []; try { friends = (await api('GET', '/friends')).friends.filter((f) => !skip.includes(f.id)).sort((a, b) => b.online - a.online || a.username.localeCompare(b.username)); } catch { /* the box still works */ }
+  const list = el('div', { className: 'pickPeople' }, ...friends.map((f) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'pick_' + f.username }), avatar(f.username), el('span', { textContent: f.username }), f.online ? el('small', { textContent: 'online' }) : null)));
+  if (!typing && !friends.length) { toast('Everyone you are friends with is already here'); return null; }
+  const v = await ask(title, typing ? [{ name: 'names', label: friends.length ? 'Pick friends below, or type a username' : 'Username (use commas for several people)', max: 300, required: false }] : [], { ok, needsOk: true, content: list, focus: friends.length && onPhone.matches ? list.querySelector('input') : undefined }); if (!v) return null;
+  const names = [...new Set([...friends.filter((f) => v['pick_' + f.username]).map((f) => f.username), ...(v.names ?? '').split(',').map((s) => s.trim().replace(/^@/, '')).filter(Boolean)])];
+  if (!names.length) { toast('Pick somebody first'); return null; } if (names.length > most) { toast(`Up to ${most} other people`); return null; } return names;
+}
+async function growGroup(d) {
+  const names = await pickPeople('Add friends', 'Add', { skip: d.members.map((m) => m.id), typing: false, most: 10 - d.members.length }); if (!names) return;
+  for (const n of names) try { await S.e2ee.addToDm(d.id, n); toast(n + ' was added'); } catch (e) { toast(e.message); } await refresh();
+}
 // The conversation's name opens everything the small screen has no room for.
 $('#chtitle').onclick = () => {
   if (!S.chan || !(onPhone.matches || S.chan.dmId)) return;
+  const group = S.dms.find((d) => d.id === S.chan.dmId && d.kind === 'group');
   const via = (label, sel) => { const b = $(sel); return b.hidden ? null : btn(label, () => { closeDlg(); b.click(); }); };
   menu($('#chtitle').textContent, el('div', {}, el('div', { className: 'row' }, via('Pinned messages', '#pinsbtn'), via('Events', '#eventsbtn'), via('Scheduled messages', '#schedbtn'), btn('People', () => { closeDlg(); $('#people').click(); }), S.chan.dmId ? btn('Disappearing messages', () => { closeDlg(); dmExpiry(); }) : null),
+    group ? el('div', { className: 'row' }, btn('Name this group', () => { closeDlg(); nameGroup(group); }), group.owner ? btn('Add a friend', () => { closeDlg(); growGroup(group); }) : null, btn('Leave group', () => { closeDlg(); leaveGroup(group); }, 'danger')) : null,
     el('div', { className: 'row' }, via('Invite people', '#invitebtn'), via('Channel settings', '#chanset'))));
 };
 // Thumbs: drag right anywhere in a conversation to pull the servers in, left to put them away, and pull a message left to reply to it.
@@ -2643,8 +2671,8 @@ async function discover() {
 }
 $('#newChannel').onclick = async () => {
   if (S.mode === 'dm') {
-    const v = await ask('New message', [{ name: 'names', label: 'Username (comma-separate several for a group chat)', max: 300 }], { ok: 'Start' }); if (!v) return;
-    try { const d = await api('POST', '/dms', { usernames: v.names.split(',').map((s) => s.trim()).filter(Boolean) }); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { toast(e.message); }
+    const names = await pickPeople('New message', 'Start'); if (!names) return;
+    try { const d = await api('POST', '/dms', { usernames: names }); await refresh(); openDm(S.dms.find((x) => x.id === d.id)); } catch (e) { toast(e.message); }
   } else {
     const cats = S.cur.categories ?? [];
     const v = await ask('New channel', [{ name: 'name', label: 'Name', max: 64 }, { name: 'kind', label: 'Type', type: 'select', options: [['text', 'Text'], ['voice', 'Voice'], ['announce', 'Announcement (only admins post)'], ['forum', 'Forum (each post is a thread)'], ['stage', 'Stage (speakers and an audience)'], ['category', 'Category (a group of channels)']] }, ...(cats.length ? [{ name: 'categoryId', label: 'Category', type: 'select', options: [['', 'None'], ...cats.map((k) => [k.id, k.name])] }] : [])], { ok: 'Create' }); if (!v) return;
@@ -3305,6 +3333,8 @@ function connect() {
         break;
       case 'device.changed':
         await refresh(); break;
+      case 'dm.left': toast(`${e.username} left the group`); await refresh(); retitle(); break;
+      case 'dm.named': await refresh(); retitle(); break;
       case 'dm.changed':
         toast('Encrypted chat membership changed. Compare safety codes in People.');
         await refresh();
