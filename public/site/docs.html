@@ -38,7 +38,7 @@ PORT=8080 DATA_DIR=./data node src/main.ts</code></pre>
 <p>The repository includes a <code>Dockerfile</code> and <code>docker-compose.yml</code>. The image is built in CI; it has not been run on every platform.</p>
 <h2 id="admin">Admin and backups</h2>
 <pre><code>DATA_DIR=./data node src/cli.ts make-admin &lt;username&gt;</code></pre>
-<p>The database is backed up automatically every six hours (last 14 kept) into <code>DATA_DIR/backups</code>. Copy them off the machine yourself. A restore has not been rehearsed, so test yours.</p>
+<p>The database is backed up automatically at every start and every six hours into <code>DATA_DIR/backups</code>: the newest eight stay, and the last one of each day for two weeks. Copy them off the machine yourself, or set up encrypted off-site copies as in <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/DEPLOY.md">DEPLOY.md</a>. We have restored one and it came back whole; try yours too.</p>
 <h2 id="api">Developer API</h2>
 <p>A JSON REST API with a WebSocket for live events. Every endpoint, with examples, is in <a href="https://github.com/willmakesrandomshit/converune/blob/main/docs/API.md">docs/API.md</a>. Bots and webhooks work only in runes that opted out of encryption, because a bot cannot read messages the server cannot read. There is no public bot SDK yet.</p>
 <h2 id="dev">Develop</h2>
