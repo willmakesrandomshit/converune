@@ -3393,6 +3393,15 @@ async function startForwarding(v) {
     await v.forwarder.start();
   } catch(e) { fail(e); }
 }
+/** Why there is no microphone, and what helps. */
+const micTrouble = (e) => e.name === 'NotAllowedError' ? 'Your microphone is blocked for this site. To talk, allow it in the browser\'s settings for this site.'
+  : e.name === 'NotFoundError' ? 'No microphone was found. To talk, plug one in.' : e.name === 'NotReadableError' ? 'Your microphone is being used by something else. To talk, close that first.' : 'Your microphone could not be started.';
+/** Somebody who cannot talk can still be there and hear everyone. They send silence until a microphone is turned on. */
+async function justListen(ch, e) {
+  $('#toast').classList.remove('show'); const AC = window.AudioContext || window.webkitAudioContext;
+  if (!await ask(`Join ${ch.name} and just listen?`, [], { needsOk: true, ok: 'Just listen', cancel: 'Not now', content: el('p', { textContent: micTrouble(e) + ' You can hear everyone without it, and turn it on later with the microphone button.' }) }) || !AC) return null;
+  const ac = new AC(); ac.resume?.().catch(() => {}); return { ac, stream: ac.createMediaStreamDestination().stream };
+}
 async function joinVoice(ch) {
   if (S.voice?.ch === ch.id) return;
   if (S.config.sfu && !recalled('media','consent')) {
@@ -3404,14 +3413,17 @@ async function joinVoice(ch) {
   if (S.joiningCall) return; S.joiningCall = true; // the phone may be asking about the microphone: a second tap must not start a second call
   let stream; toast(`Joining ${ch.name}…`, 60_000);
   const ways = api('GET', '/voice/ice').then((r) => r.iceServers, () => S.config.iceServers); let iceServers;
-  try { stream = await getMic(); iceServers = await ways; } catch (e) { return toast(e.name === 'NotAllowedError' ? 'The microphone is blocked. Allow it for this site, then join again.' : 'Microphone unavailable: ' + (e.message || e.name)); } finally { S.joiningCall = false; }
-  $('#toast').classList.remove('show');
-  if (S.ws?.readyState !== WebSocket.OPEN) { stream.getTracks().forEach(t => t.stop()); return toast('Reconnect before joining a call'); }
+  let quiet = null;
+  try {
+    try { stream = await getMic(); } catch (e) { quiet = await justListen(ch, e); if (!quiet) return; stream = quiet.stream; }
+    iceServers = await ways;
+  } finally { S.joiningCall = false; $('#toast').classList.remove('show'); }
+  if (S.ws?.readyState !== WebSocket.OPEN) { stream.getTracks().forEach(t => t.stop()); quiet?.ac.close(); return toast('Reconnect before joining a call'); }
   // An IP address says roughly where somebody lives, so nobody in a call learns it unless they choose to connect directly.
   // Hidden, everything goes through a relay; without one (solo) voice goes through this server and no direct connection is ever opened.
   const hide = prefs.route !== 'direct' || S.me.teen || S.me.needsAge, solo = hide && !S.config.sfu && !hasTurn({ iceServers });
   S.voice = { hide, solo, iceServers, settle: 0, hard: new Set(), // people who could not be reached directly
-     stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: null, meterTimer: setInterval(tickMeters, 90) };
+     stage: ch.kind === 'stage', speakers: new Set(), hands: new Set(), hand: false, ch: ch.id, name: ch.name, stream, peers: new Map(), joined: false, local: {}, tiles: new Map(), meters: new Map(), speaking: new Set(), pttDown: false, pttTimer: 0, ac: quiet?.ac ?? null, listening: !!quiet, wasMuted: S.mic.muted, meterTimer: setInterval(tickMeters, 90) };
   $('#voicebar').hidden = false; $('#callname').textContent = ch.name; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : hide ? ' · IP address hidden' : ' · direct');
   $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
   watch(S.me.id, stream); applyMic(); minding(stream); keepAwake();
@@ -3419,7 +3431,7 @@ async function joinVoice(ch) {
   drawSidebar(); drawStage(); drawPeople(); drawStageBar();
 }
 async function leaveVoice(silent) {
-  const v = S.voice; if (!v) return;
+  const v = S.voice; if (!v) return; if (v.listening) S.mic.muted = v.wasMuted;
   v.forwarder?.close(); v.relay?.close?.(); v.lock?.release().catch(() => {}); S.voice = null; clearInterval(v.meterTimer); clearInterval(v.pulse); clearTimeout(v.awayTimer); clearTimeout(v.pttTimer);
   if (!silent) wsSend({ type: 'voice.leave' });
   for (const p of v.peers.values()) { clearTimeout(p.timer); p.pc.close(); p.audio.remove(); }
@@ -3453,7 +3465,7 @@ function tickMeters() {
 }
 // --- mute, deafen, push-to-talk ---
 function applyMic() {
-  const v = S.voice;
+  const v = S.voice; if (v?.listening) S.mic.muted = true; // there is nothing to unmute yet
   if (v) {
     const open = !S.mic.muted && !S.mic.deaf && (!prefs.ptt || v.pttDown) && (!v.stage || v.speakers.has(S.me.id));
     v.stream.getAudioTracks().forEach((t) => { t.enabled = open; });
@@ -3483,12 +3495,12 @@ addEventListener('keydown', (e) => { if (!prefs.ptt || !S.voice || e.code !== pr
 addEventListener('keyup', (e) => { if (e.code === prefs.pttKey) pttSet(false); });
 addEventListener('blur', () => pttSet(false)); // browsers only deliver keys to the focused page, so letting go elsewhere must also release
 $('#vptt').onpointerdown = (e) => { e.preventDefault(); pttSet(true); }; $('#vptt').onpointerup = $('#vptt').onpointerleave = () => pttSet(false);
-$('#umute').onclick = () => { S.mic.muted = !(S.mic.muted || S.mic.deaf); if (!S.mic.muted) S.mic.deaf = false; applyMic(); announceMedia(); };
+$('#umute').onclick = async () => { if (S.voice?.listening) { const v = S.voice; await switchMic(); if (v.listening || S.voice !== v) return; S.mic.muted = true; } S.mic.muted = !(S.mic.muted || S.mic.deaf); if (!S.mic.muted) S.mic.deaf = false; applyMic(); announceMedia(); };
 $('#udeaf').onclick = () => { S.mic.deaf = !S.mic.deaf; applyMic(); announceMedia(); };
 async function switchMic() {
   const v = S.voice; if (!v) return;
-  let st; try { st = await getMic(); } catch (e) { return toast('Microphone unavailable: ' + (e.message || e.name)); }
-  const t = st.getAudioTracks()[0];
+  let st; try { st = await getMic(); } catch (e) { return toast(micTrouble(e), 6000); }
+  if (S.voice !== v) return st.getTracks().forEach((x) => x.stop()); v.listening = false; const t = st.getAudioTracks()[0];
   for (const p of v.peers.values()) for (const snd of p.micSenders) snd.replaceTrack(t).catch(() => {});
   v.stream.getTracks().forEach((x) => { x.onended = null; x.stop(); }); v.stream = st; v.relay?.setMic?.(st); unwatch(S.me.id); watch(S.me.id, st); applyMic(); minding(st);
 }
