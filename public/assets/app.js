@@ -11,6 +11,7 @@ import { BADGES, besideName, known, pin, COMMUNITY_BADGES, communityPin } from '
 import { carry, forgetOld } from './carry.js';
 import { COLS, ROWS, parseStart, parseJoin, startText, joinText, play } from './game.js';
 import { snowSeason, isGreeting, snowfall } from './snow.js';
+import { createOutbox } from './outbox.js';
 await carry(); // before anything reads what this browser has saved
 let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
@@ -251,7 +252,7 @@ function rememberAccount() { if (!S.me || !S.token) return; storeAccounts([{ id:
 function forgetAccount(token) { storeAccounts(savedAccounts().filter((a) => a.token !== token)); }
 function switchAccount(a) { localStorage.setItem('cc_token', a.token); location.reload(); }
 function addAccount() { localStorage.removeItem('cc_token'); location.reload(); } // keeps this account's session for switching back
-function signedOut() { try { sessionStorage.removeItem(DRAFT_KEY()); } catch {} drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); forgetAccount(S.token); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
+function signedOut() { try { sessionStorage.removeItem(DRAFT_KEY()); sessionStorage.removeItem('cc_outbox_' + S.me?.id); } catch {} drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); forgetAccount(S.token); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
 async function showRecovery(code) {
   await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'Keep this somewhere safe. It lets you choose a new password if you forget yours, and it opens your saved messages. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
 }
@@ -792,7 +793,7 @@ async function boot() {
   await blocks; // before the first message is drawn
   $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
   newBadges();
-  try { await refresh(); window.__converuneReady = true; /* a link may ask something first, and people take their time */ if (/^#\/(chat|invite|template|discord|device|auth|mail)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); }
+  try { await refresh(); outbox.resume(); window.__converuneReady = true; /* a link may ask something first, and people take their time */ if (/^#\/(chat|invite|template|discord|device|auth|mail)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
 
@@ -1465,7 +1466,7 @@ function pendingEl(p) {
   const li = el('li', { className: p.status });
   li.style.setProperty('--vc', voiceOf(S.me.username));
   const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: parseStart(p.content) ? '🔴 Starting Connect Four' : p.content || '(image)' }));
-  if (p.status === 'failed') col.append(el('span', { className: 'ed', textContent: `Not sent: ${p.error}. ` }), btn('Retry', () => { p.status = 'pending'; render(); trySend(p); }), btn('Discard', () => { S.pending.delete(p.nonce); render(); }));
+  if (p.status === 'failed') col.append(el('span', { className: 'ed', textContent: `Not sent: ${p.error}. ` }), btn('Retry', () => { trySend(p); render(); }), btn('Copy', () => navigator.clipboard?.writeText(p.content).then(() => toast('Copied'), () => toast('Copy failed'))), btn('Discard', () => outbox.discard(p)));
   else col.append(el('span', { className: 'ed', textContent: p.waiting ? 'Waiting for a connection…' : 'Sending…' }));
   li.append(avatar(S.me.username), col);
   return li;
@@ -1829,7 +1830,7 @@ function linkGames(all) {
 const gameKey = (m) => { if (!m.content?.startsWith('🔴 Connect Four')) return ''; const j = gameLinks.joins.get(m.id); return [wordsOf(m), j && j.id + wordsOf(j), gameLinks.again.has(m.id), gameWait.has(m.id)].join('|'); };
 const gameWait = new Set(); // games being joined or started again from here
 function postNow(content, reply) {
-  const ch = S.chan, p = { nonce: crypto.randomUUID(), content, replyTo: reply.id, reply: { id: reply.id, author: reply.author, snippet: 'Connect Four' }, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, cid: ch.cid, chObj: ch };
+  const ch = S.chan, p = { nonce: crypto.randomUUID(), content, replyTo: reply.id, reply: { id: reply.id, author: reply.author, snippet: 'Connect Four' }, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, cid: ch.cid };
   if (gameWait.has(reply.id)) return; gameWait.add(reply.id); S.pending.set(p.nonce, p); timelineStart = null; render(); timeline.scrollTop = timeline.scrollHeight;
   return trySend(p).finally(() => { gameWait.delete(reply.id); render(); });
 }
@@ -2307,7 +2308,7 @@ async function forwardTo(t, m) {
   try {
     const files = [];
     for (const a of m.attachments) { const b = await mediaBlob(a.id, a.key, a.mime); files.push(await uploadTo(new File([b], a.name, { type: b.type || a.mime }), ch)); }
-    const make = (content, extra = {}) => ({ nonce: crypto.randomUUID(), content, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, chObj: ch, ...extra });
+    const make = (content, extra = {}) => ({ nonce: crypto.randomUUID(), content, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, ...extra });
     const text = m.content.replace(/^@(forwarded|silent)\s+/, '');
     const out = [make(trusted ? m.content : ('@forwarded ' + text).slice(0, 4000), { forwardOf: trusted ? m.id : undefined, attachmentIds: files.map((f) => f.id), files: files.filter((f) => f.key) })];
     if (v.body.trim()) out.push(make(v.body.trim()));
@@ -2425,8 +2426,6 @@ function keepDrafts() {
     const all = Object.fromEntries([...drafts].filter(([, d]) => d.text).map(([k, d]) => [k, { text: d.text, reply: d.reply }]));
     if (draftChannel && field.value) all[draftChannel] = { text: field.value, reply: S.replyTo };
     else if (draftChannel) delete all[draftChannel];
-    // Written but not sent yet: if the page goes away now, the words are back in the box next time.
-    for (const p of [...S.pending.values()].reverse()) if (p.content && !p.forwardOf) all[p.chan] = { text: [p.content, all[p.chan]?.text].filter(Boolean).join('\n').slice(0, 4000), reply: all[p.chan]?.reply ?? p.reply };
     try { if (Object.keys(all).length) sessionStorage.setItem(DRAFT_KEY(), JSON.stringify(all)); else sessionStorage.removeItem(DRAFT_KEY()); } catch {}
 }
 addEventListener('pagehide', keepDrafts); document.addEventListener('visibilitychange', () => { if (document.hidden) keepDrafts(); });
@@ -2546,7 +2545,7 @@ $('#composer').addEventListener('submit', async (ev) => { S.spoke = true;
   ev.preventDefault();
   const content = pollText ?? $('#text').value.trim(); pollText = null;
   if ((!content && !S.staged.length) || !S.chan) return;
-  const p = { nonce: crypto.randomUUID(), content, poll:pollOptions, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid, chObj: S.chan };
+  const p = { nonce: crypto.randomUUID(), content, poll:pollOptions, replyTo: S.replyTo?.id, reply: S.replyTo ?? undefined, attachmentIds: S.staged.map((s) => s.id), files: S.staged.filter((x) => x.key), status: 'pending', chan: S.chan.id, e2ee: S.chan.e2ee, dmId: S.chan.dmId, cid: S.chan.cid };
   S.pending.set(p.nonce, p); $('#text').value = ''; sizeField(); saveDrafts(); $('#ac').hidden = true; clearReply(); S.staged = []; drawStaged(); S.chan.caughtUp = true; timelineStart = null; render(); timeline.scrollTop = timeline.scrollHeight;
   await trySend(p); maybeInstall();
 });
@@ -2561,26 +2560,22 @@ function quickCommand(raw) {
   }
 }
 // ---------- the outbox ----------
-// One message at a time for each channel, so they arrive in the order they were written. Without a connection it waits, and goes on
-// by itself the moment there is one. Every message has a nonce the server accepts once: trying again can never send it twice.
-const outbox = new Map(); let connected = []; const PATIENCE = 10 * 60_000;
-const backOnline = () => { for (const go of connected.splice(0)) go(); };
-const connection = (ms) => new Promise((go) => { const t = setTimeout(go, ms); connected.push(() => { clearTimeout(t); go(); }); });
-function trySend(p) { const next = (outbox.get(p.chan) ?? Promise.resolve()).then(() => deliver(p)).catch((e) => { p.status = 'failed'; p.error = e.message; render(); }); outbox.set(p.chan, next); return next; }
-async function deliver(p) {
-  const since = Date.now(); p.waiting = false;
-  for (let i = 0; S.pending.has(p.nonce); i++) {
-    try {
-      const m = p.e2ee ? await e2eeSend(p.chObj, { t: 'm', text: p.content, reply: p.reply, files: p.files }, p.attachmentIds, p.nonce)
-        : await api('POST', `/channels/${p.chan}/messages`, { content: p.forwardOf ? undefined : p.content, forwardOf: p.forwardOf, poll: p.poll, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
-      if (S.chan?.id === p.chan) { ingest(m, p.e2ee); if (p.e2ee) await rebuild(); } S.pending.delete(p.nonce); saveDrafts(); return render();
-    } catch (e) {
-      const passing = e.offline || e.status === 429 || e.status >= 500; if (!passing || Date.now() - since > PATIENCE) { p.status = 'failed'; p.error = passing ? 'no connection' : e.message; return render(); }
-      if (e.offline && !p.waiting) { p.waiting = true; render(); }
-      await connection(Math.min(8000, 500 * 2 ** i));
-    }
-  }
+/** Where a waiting message goes, looked up each time: the channel can have closed in between. */
+function findPlace(p) {
+  if (S.chan?.id === p.chan) return S.chan;
+  const d = S.dms.find((x) => x.channelId === p.chan) ?? S.requests?.find((x) => x.channelId === p.chan); if (d) return { id: p.chan, dmId: d.id, e2ee: d.e2ee, name: dmName(d) };
+  for (const c of S.communities) { const ch = c.channels.find((x) => x.id === p.chan); if (ch) return { ...ch, e2ee: !!c.e2ee, cid: c.e2ee ? c.id : undefined }; }
 }
+const outbox = createOutbox({ key: () => S.me && 'cc_outbox_' + S.me.id, find: findPlace, changed: () => { if (S.chan) render(); },
+  failed: (p) => { if (S.chan?.id !== p.chan) toast('A message in ' + placeName(p.chan) + ' was not sent. Open Home to try again'); },
+  async send(p, ch) {
+    if (p.e2ee && !ch.e2ee) throw new Error('this conversation is no longer encrypted'); // never fall back to plain text
+    if (ch.e2ee && !S.e2ee) throw new Error('encryption is not available: ' + (S.e2eeError ?? 'still setting up'));
+    const m = ch.e2ee ? await e2eeSend(ch, { t: 'm', text: p.content, reply: p.reply, files: p.files }, p.attachmentIds, p.nonce)
+      : await api('POST', `/channels/${p.chan}/messages`, { content: p.forwardOf ? undefined : p.content, forwardOf: p.forwardOf, poll: p.poll, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
+    if (S.chan?.id === p.chan) { ingest(m, ch.e2ee); if (ch.e2ee) await rebuild(); }
+  } });
+S.pending = outbox.items; const trySend = (p) => outbox.send(p), connection = outbox.pause, backOnline = outbox.online;
 $('#searchForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
   const q = $('#search').value.trim(), id = S.cur?.id ?? S.chan?.dmId; if (q.length < 2 || !id) return;
