@@ -799,6 +799,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       notifyUser(u.id, { type: 'device.signin' });
       return [201, { token, user: { id: u.id, username: u.username } }];
     }
+    // Only a total: never who, or who is online. Demo and removed accounts and bots do not count.
+    if (method === 'GET' && path === '/people') return [200, { people: one<{ n: number }>('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL AND is_bot = 0 AND ephemeral = 0')!.n }];
     if (method === 'GET' && m(`/invites/${ID}`)) {
       lim(`invite:${ip}`, 60, 60_000);
       const card = inviteCard(r![1]); if (!card) throw new HttpError(404, 'invalid invite');

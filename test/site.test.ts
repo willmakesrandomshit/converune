@@ -128,3 +128,16 @@ test('badges: only the operator CLI grants them, users cannot give themselves on
     } finally { await app.close(); }
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('the home page people count is public and leaves out bots, demo accounts and deleted accounts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-people-')), dbPath = join(dir, 't.db'), app = await createApp({ dbPath, rateLimit: false });
+  try {
+    const o = `http://localhost:${app.port}`, people = async () => (await fetch(o + '/api/people')).json();
+    assert.deepEqual(await people(), { people: 0 });
+    for (const username of ['annaperson', 'benperson', 'cleoperson', 'dinaperson']) await call(o, 'POST', '/register', null, { username, password: PW });
+    assert.deepEqual(await people(), { people: 4 }, 'a total and nothing else');
+    const db = new DatabaseSync(dbPath);
+    db.exec("UPDATE users SET is_bot = 1 WHERE username = 'benperson'; UPDATE users SET ephemeral = 1 WHERE username = 'cleoperson'; UPDATE users SET deleted_at = 1 WHERE username = 'dinaperson'"); db.close();
+    assert.deepEqual(await people(), { people: 1 });
+  } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }
+});

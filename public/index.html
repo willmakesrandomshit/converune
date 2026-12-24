@@ -20,6 +20,7 @@
 <form id="enter"><label for="enterName">What should people call you?</label>
 <div class="field"><input id="enterName" name="name" maxlength="40" autocomplete="nickname" placeholder="Your name" required enterkeyhint="go"><button class="btn" type="submit">Go in</button></div>
 <p id="enterNote" class="fine" role="status">That is the whole sign-up. The mark on the stone is yours, and it stays yours everywhere on Converune.</p></form>
+<p class="people" id="people" hidden><span aria-hidden="true"></span><b id="peopleCount"></b><span id="peopleWord"></span></p>
 </div></div></div>
 <svg class="drift" viewBox="0 0 1600 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 60V34C180 8 330 4 520 22S900 52 1120 30s340-22 480-6V60z"/></svg>
 </header>
@@ -76,5 +77,6 @@
 </main>
 %FOOT%
 <script type="module" src="%BASE%/assets/home.js"></script>
+<script type="module" src="%BASE%/assets/people.js"></script>
 <script type="module" src="%BASE%/assets/demo.js"></script>
 </body></html>

@@ -206,3 +206,5 @@ body[data-page=compare] nav a[href$="/compare"],body[data-page=docs] nav a[href$
 .legal .short{padding:4px 22px 14px;border-radius:18px;background:color-mix(in srgb,currentColor 7%,transparent);margin:22px 0}.legal .short h2{margin-top:14px}.legal h3{margin:20px 0 6px}.legal .tablewrap{overflow-x:auto}.legal table{border-collapse:collapse;width:100%;min-width:560px}.legal :is(td,th){text-align:left;vertical-align:top;padding:10px 12px;border-bottom:1px solid color-mix(in srgb,currentColor 18%,transparent)}
 
 .snowy nav.top .brand{position:relative}.snowy nav.top .brand::before{content:"";position:absolute;left:-8px;top:-13px;width:25px;height:21px;background:url(img/hat.svg) center/contain no-repeat;rotate:-24deg;pointer-events:none}
+.people{display:flex;align-items:center;gap:.45em;margin:18px 0 0}.people[hidden]{display:none}.people b{font-variant-numeric:tabular-nums}
+.people [aria-hidden]{width:9px;height:9px;border-radius:50%;background:#3DDC97;margin-right:.25em}
