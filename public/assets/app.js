@@ -1118,6 +1118,16 @@ function categoryHeader(cat, admin) {
   li.addEventListener('drop', (e) => { if (!drag) return; e.preventDefault(); const d = drag; drag = null; if (d.type === 'cat' && cat) moveCategory(d.id, cat.id); else if (d.type === 'ch') moveChannel(d.id, null, cat ? cat.id : null); });
   return li;
 }
+// The official rune's list starts with how many people are on Converune: a total, never who.
+const crowd = { n: 0, at: 0 };
+async function countPeople() {
+  if (!S.cur?.official || document.hidden || Date.now() - crowd.at < 30_000) return;
+  crowd.at = Date.now();
+  const r = await api('GET', '/people').catch(() => null); if (!Number.isInteger(r?.people) || r.people < 1) return;
+  crowd.n = r.people; const b = $('#crowd b'); if (b) b.textContent = crowd.n.toLocaleString(); else if (S.mode !== 'dm' && S.cur?.official) $('#clist').prepend(crowdRow());
+}
+const crowdRow = () => el('li', { id: 'crowd' }, el('span', { className: 'cn' }, icon('users'), el('span', {}, 'Converune users: ', el('b', { textContent: crowd.n.toLocaleString() }))));
+setInterval(countPeople, 30_000);
 function drawSidebar() {
   drawMe();
   $('#channels .communityBanner')?.remove();
@@ -1137,6 +1147,7 @@ function drawSidebar() {
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, el('span', { className: 'cn dm' }, avatar(dmName(d)), dmName(d)), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
     $('#cname').replaceChildren(...(S.cur.e2ee ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock'))] : []), el('span', { className: 'cnm', textContent: S.cur.name }), ...commBadge(S.cur)); $('#cname').title = S.cur.name + (COMMUNITY_BADGES[S.cur.badge] ? ' · ' + COMMUNITY_BADGES[S.cur.badge][0] : '') + (S.cur.e2ee ? ' · end-to-end encrypted' : '');
+    if (S.cur.official) { if (crowd.n) ul.append(crowdRow()); countPeople(); }
     const cats = S.cur.categories ?? [], admin = hasPerm('manage_channels'), known = new Set(cats.map((k) => k.id));
     const groups = [{ cat: null, chans: S.cur.channels.filter((c) => !c.categoryId || !known.has(c.categoryId)) }, ...cats.map((k) => ({ cat: k, chans: S.cur.channels.filter((c) => c.categoryId === k.id) }))];
     for (const g of groups) {

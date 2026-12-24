@@ -969,3 +969,5 @@ button{-webkit-tap-highlight-color:transparent}
 .c4col i.drop{animation:c4drop .38s cubic-bezier(.5,0,.8,.6)}@keyframes c4drop{from{transform:translateY(calc(var(--from)*-118%))}to{transform:none}}
 .gamenote{padding:4px 16px 4px 70px!important;color:var(--mute);font-size:.86rem;min-height:0!important}
 @media(max-width:700px){.c4{padding:5px}.c4board{padding:2px}.c4top,.c4foot{padding-inline:4px}}
+/* the official rune's people count: reads like a channel, but there is nothing to open */
+#crowd{display:flex;align-items:center;min-height:32px;padding:0 8px;font-size:.94rem;font-weight:500;color:var(--mute)}#crowd b{font-variant-numeric:tabular-nums}

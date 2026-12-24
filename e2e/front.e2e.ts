@@ -18,6 +18,8 @@ try {
   await A.click('[role=tab]:has-text("polls")'); await A.waitForSelector('#room-2.open:visible'); assert.equal(await A.isVisible('#room-0'), false);
   await A.click('#enter .btn'); await A.waitForSelector('#conn.on'); await A.waitForSelector('#chtitle:has-text("lobby")');
   assert.equal(await A.isVisible('dialog[open]'), false); await A.fill('#text', '/roll 3d6'); await A.click('#send'); await A.waitForSelector('#msgs li:has-text("3d6:")');
+  await A.tap('#phoneChannels'); await A.waitForSelector('#clist li:first-child:has-text("Converune users: 2")'); if (process.env.SHOTS) { await A.waitForTimeout(400); await A.screenshot({ path: process.env.SHOTS + '/crowd.png' }); }
+  await A.touchscreen.tap(380, 300); await A.waitForFunction(() => !document.querySelector('#channels')!.classList.contains('open'));
   const token = await A.evaluate(() => localStorage.getItem('cc_token')), { code } = (await call(base, 'POST', '/me/device-links', token)).data;
   const B = await page(); await B.goto(base + '/app#/device/' + code); await B.waitForSelector('dialog[open] h2:has-text("Sign in here as Otis?")'); await B.click('#dlgOk'); await B.waitForSelector('#conn.on'); await B.waitForSelector('#msgs li:has-text("3d6:")');
   await A.goto(base + '/'); await A.waitForSelector('#enterNote:has-text("signed in here as Otis")');
