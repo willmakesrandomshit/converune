@@ -44,3 +44,10 @@ Forwarded cameras use two VP8 layers. If the media worker dies, participants dis
 ## Encrypted off-site backups
 `src/offsite.ts` runs as its own scheduled process, never inside the server. It snapshots the database, adds the uploads, encrypts the set with the password from the admin page (AES-256-GCM, scrypt), checks that the file opens, and attaches it to a release in a **private** repository with `gh`. It refuses a repository that is not private, keeps the newest 14, and reports to the admin page. Env: `DATA_DIR`, `BACKUP_REPO=owner/name`, `GH_PATH`. Restore with `node src/ops.ts unpack <file> <folder>`, then `restore`. The password sits in `$DATA_DIR/backup.pass` (owner-only) and is not part of any backup. PostgreSQL uploads are not covered.
 - Email, Google and Discord sign-in: set up in the admin page under *Ways to sign in*. Return addresses are `<origin><base>/api/auth/google/callback` and `.../discord/callback`. Any SMTP service with TLS works.
+
+## Checking, backing up and going back
+- `node src/ops.ts check` reads the settings as the server would and says what is wrong. The server refuses to start (exit code 78) with a wrong one.
+- `node src/ops.ts backup <new-folder>` copies the database and every uploaded file while the server runs, with a checksum of each, and checks the copy. `signin.json`, `giphy.key`, `turn.json`, `bridge-secret` and `backup.pass` are left out on purpose. The folder is not encrypted. With `UPLOAD_BACKEND=postgres` it refuses: back up both databases together.
+- `node src/ops.ts restore <folder>` checks the set first, needs the server stopped, and moves what was there aside as `*.pre-restore-*`.
+- Upgrades only add tables and columns. `node scripts/rehearse-upgrade.ts <folder with the old version>` fills a database with the old version, opens it with the new one, goes back to the old one and forward again, and restores the backup. Run it before an upgrade.
+- To go back: check out the old version and restart. What was written since stays readable; what only the new version knows (guides, saved messages, called-off events) waits unseen.

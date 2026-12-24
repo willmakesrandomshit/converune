@@ -8,3 +8,14 @@
 | 1,000 | 100 | 100,000 / 100,000 | 85 msg/s | 9.4 ms | 12.9 ms | 14.7 ms | 16.5 ms | 360 MB |
 
 **What this does and doesn't show:** a single process fans a message out to 1,000 connected sockets with no loss in ~10 ms on this hardware. It does **not** show behaviour with many *channels* active at once, large histories, voice load, real-world network latency, or multi-node scaling. There is none of the last: the design is one process and one SQLite file.
+
+## Next release against the version before it (24 December 2026)
+Same Mac, one after the other, twice each; Node 24.24. No message was lost in any run.
+
+| | Before | After |
+|---|---|---|
+| 200 listeners, half / 99% within | 1.3 / 2.4 ms | 1.3 / 2.4 to 2.5 ms |
+| 1,000 listeners, half / 99% within | 5.5 to 5.6 / 9.6 to 9.7 ms | 5.6 to 5.7 / 10.2 ms |
+| 1,000 listeners, sent each second | 125 to 126 | 122 to 123 |
+
+About 3% slower in the largest case. `node scripts/bench-home.ts` measures the new pages on 200 people, 60 channels, 100,000 messages and 200 guides: Home 11.5 ms, guide search 6.2 ms, View as 3.5 ms, who can open a channel 8.9 ms (half within; 95% within 15.7 ms for all). One request at a time, no network in between.

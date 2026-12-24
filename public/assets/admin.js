@@ -21,6 +21,12 @@ async function loadStats() {
   for (const [k, v] of [['Users', s.users], ['Runes', s.communities], ['Messages', s.messages], ['Online', s.online], ['Sockets', s.sockets]])
     dl.append(el('div', {}, el('dt', { textContent: k }), el('dd', { textContent: String(v) })));
 }
+const size = (n) => n >= 1e9 ? (n / 1e9).toFixed(1) + ' GB' : Math.round(n / 1e6) + ' MB';
+async function loadServer() {
+  const s = await api('GET', '/admin/capabilities'), WORD = { on: 'On', off: 'Off', warn: 'Look at this' };
+  $('#canstate').textContent = (s.ready.length ? 'Not working: ' + s.ready.join(', ') + '. ' : 'Everything works. ') + `${s.storage.files} uploaded files, ${size(s.storage.bytes)}.` + (s.storage.free === null ? '' : ` ${size(s.storage.free)} free.`);
+  $('#can').replaceChildren(...s.items.map((x) => el('li', { className: 'can ' + x.state }, el('b', { textContent: x.name }), el('span', { className: 'state', textContent: WORD[x.state] }), el('span', { className: 'meta', textContent: x.about }))));
+}
 async function loadReports() {
   const { reports } = await api('GET', '/admin/reports'); const ul = $('#reports'); ul.replaceChildren();
   $('#noreports').hidden = reports.length > 0; $('#childhelp').hidden = !reports.some((r) => r.kind === 'child');
@@ -121,5 +127,6 @@ $('#turnoff').addEventListener('click', async () => { try { await api('DELETE', 
 $('#search').addEventListener('submit', (e) => { e.preventDefault(); loadUsers(new FormData(e.target).get('q') || ''); });
 (async () => {
   try { await loadStats(); } catch { $('#denied').hidden = false; return; }
+  loadServer().catch((e) => { $('#canstate').textContent = 'Could not load: ' + e.message; });
   $('#panel').hidden = false; await Promise.all([loadReports(), loadUsers(), loadGif(), loadBackup(), loadWays(), loadTurn(), loadVerify(), loadRunes(), loadPhase()]);
 })();

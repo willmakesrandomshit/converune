@@ -1,0 +1,25 @@
+# Changelog
+
+## Next release (not live yet)
+
+**Messages**
+- A message waiting to be sent survives closing the page and is sent once, also when the first try did arrive but the answer got lost.
+- Uploads show progress and can be stopped or tried again. Pressing Send during an upload sends when the file is ready.
+
+**New**
+- Home replaces the Inbox: replies, mentions, followed threads, saved messages, coming events and anything not sent, across all runes. Saved messages follow your account.
+- Guides in open runes: turn a good answer into a page with quotes, history, keepers, search and export.
+- View as, and Who can open it: what a member can see, and why. Permission changes show who gains or loses access first.
+- Events: maybe and no, changes, calling off with a note, calendar files, and repeats that keep their local time.
+- Forums: accept an answer, filter by unanswered. Follow a thread. Snooze a chat.
+- Reports: one entry for each message, with what happened before and a one-hour timeout.
+
+**Running a server**
+- Wrong settings stop the start with a reason. `ops.ts check`, `/readyz`, and a "This server" section on the admin page.
+- `ops.ts backup`, `verify` and `restore` cover uploaded files too.
+- Stopping twice no longer fails.
+- Example bots in JavaScript and Python.
+
+**Good to know**
+- An invalid `ICE_SERVERS`, `PORT` or similar used to be ignored and now stops the start.
+- The server now knows which message ids you save. See the privacy page.

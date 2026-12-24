@@ -36,13 +36,13 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Channel permission overrides / private channels | Partial | View and send for everyone, roles and individual members. Community encryption still uses one shared group. Channel restrictions are enforced by the server. |
 | Kick / ban / timeout | Yes | |
 | Audit log | Yes | |
-| Reports + moderation queue | Yes | |
+| Reports + moderation queue | Yes | One entry for each message however many reported it, with earlier deletions, delete, and a one-hour timeout. Reporters are not named. |
 | Auto-moderation rules, raid protection | Partial | Blocked words with `*` wildcards (look-alike and invisible characters are folded), links, invite links, mention and capital-letter limits, floods and repeats, optional timeout, exempt roles. Applies to edits too. Unencrypted communities only (the server cannot read encrypted ones). Each block is audited without the text. Join rate limits and temporary pauses are available. |
 | Onboarding / rules screening / membership screening | Partial | A welcome message plus rules that new members must accept before posting. Admins can mark roles as pickable; members who joined in the last hour are offered them once, and anyone can change them from the community menu. Pickable roles cannot grant permissions (channel overrides can still open channels to them). Up to 5 questions whose answers give pickable roles. Verification levels: account 5 minutes old, or also 10 minutes in the community (no email or phone checks; self-picked roles are not an exemption). |
 | Server boosts, premium tiers | No | Out of scope (no payments). |
 | Server templates | Yes | Four built-in starting layouts, and admins can save their own community as a template link (channel names, kinds, categories and roles with their permissions). Messages, members and channel permission overrides are never included. Saving again updates the same link; deleting it stops the link working. |
 | Community export | Yes | |
-| Scheduled events | Yes | Admins schedule, members RSVP, optional channel. Fixed UTC intervals and in-app RSVP reminders. |
+| Scheduled events | Yes | Going, maybe or no; changed and called-off events are announced; repeats keep their local time over clock changes; calendar files. In-app reminders. |
 | Vanity URLs | Yes | Owners set a permanent custom invite link (3 to 32 lowercase letters, digits or hyphens; unique). Join settings and bans still apply. Invite codes are now shared as links that open a join prompt. |
 
 ## Channels
@@ -54,7 +54,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | NSFW flag | Partial | Warning before entering a flagged chat. No identity or age verification. |
 | Categories and drag-reorder | Partial | Reorder by drag and drop. Collapse by category, with unread and active channel exceptions. |
 | Threads | Yes | Start from any message in a text or announcement channel. Inherit the parent channel's permissions. Manual archive and reopen, or automatic after 1, 3 or 7 quiet days (off by default, set per thread). |
-| Forum channels | Partial | Title and tag filters with sorting. |
+| Forum channels | Partial | Title and tag filters with sorting, an accepted answer, and filters for answered and unanswered. |
 | Stage channels | Partial | Speakers and audience with raise-hand. The optional SFU enforces speaker status. Mesh clients cooperate. Media has transport encryption. |
 | Announcement channels | Partial | Only admins and authorized roles can post. Following: a manager of another community can copy new posts into one of their text channels, labelled with the source. Text only: edits, deletions and attachments are not copied, and encrypted communities can neither follow nor be followed (the server cannot read them). |
 | Voice channel text chat | Yes | Open the envelope beside a voice channel to chat without using the mic. |
@@ -86,7 +86,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Scheduled messages | Partial | Clock button in a text or announcement channel header (up to 30 days ahead, 25 pending per person). Plaintext communities only: the server cannot encrypt for you, so encrypted communities and DMs refuse it. Sent by the server as you through the normal posting path, so permissions, timeouts, slowmode and auto-moderation are re-checked at send time; a removed member's message is marked failed. Delivery sweeps every 10 s. Attachments are not supported. |
 | Ban appeals | Yes | A banned person who tries an invite or public join is offered an appeal (10 to 1,000 characters, one waiting at a time, 7 day wait after a decline). Admins review in Manage → Ban appeals and accept (lifts the ban) or decline with an optional note the person can read. Submissions and decisions are in the moderation log. Works for unencrypted and encrypted communities (the appeal text is not end-to-end encrypted). |
 | Message forwarding | Yes | Text and attachments, with an optional comment. Between unencrypted channels the server copies the text and names the original author, and the forward cannot be edited. To or from an encrypted conversation your device re-encrypts it and it is only labelled "Forwarded", because nobody can verify the source. |
-| Bookmarks, drafts | Partial | Saved message IDs on the device. Draft text per conversation survives a reload in the same tab (session storage, cleared when the tab closes or you sign out); attachments in a draft do not. The app reopens the community and channel you were last in. |
+| Bookmarks, drafts | Partial | Saved messages follow the account; older ones on a device move there with a button. Draft text per conversation survives a reload in the same tab (session storage, cleared when the tab closes or you sign out); attachments in a draft do not. The app reopens the community and channel you were last in. |
 | Search (unencrypted channels) | Yes | |
 | Search in encrypted channels | Partial | Runs on your device over messages it has decrypted; pages back through history first. Opt-in local encrypted snapshots of up to 1,050 messages. |
 | Message history paging | Yes | |

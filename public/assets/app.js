@@ -3218,8 +3218,7 @@ $('#manage').onclick = async () => {
             api('GET', `/communities/${c.id}/vanity`).then((d) => show(d.vanity)).catch(() => show(null));
             return el('div', {}, el('div', { className: 'row' }, inp, btn('Save link', async () => { try { const d = await api('PUT', `/communities/${c.id}/vanity`, { code: inp.value.trim() || null }); show(d.vanity); toast(d.vanity ? 'Custom link saved' : 'Custom link removed'); } catch (e) { toast(e.message); } }, ''), btn('Copy', () => inp.value && copyText(inviteLink(inp.value.trim()), 'Invite link copied'))), shown); })()) : null);
       const { reports } = await api('GET', `/communities/${c.id}/reports`);
-      box.append(section(`Reports (${reports.length})`), ...(reports.length ? reports.map((r) => item(el('span', {}, el('b', { textContent: 'Reason: ' }), r.reason, el('div', { className: 'fine', textContent: 'Message: ' + r.snapshot.slice(0, 200) })),
-        btn('Delete message', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'delete' }); fill(); }, 'danger'), btn('Dismiss', async () => { await api('POST', `/reports/${r.id}/resolve`, { action: 'dismiss' }); fill(); }))) : [el('p', { className: 'fine', textContent: 'No open reports.' })]));
+      box.append(reportQueue(c, reports, fill));
       if (c.e2ee) { box.append(section('Encryption'), el('p', { className: 'fine', textContent: 'This rune is end-to-end encrypted. Webhooks, bots, public listing and server search are off because the server cannot read messages. Names, channels and who is a member stay visible to the server.' })); }
       const { webhooks } = c.e2ee ? { webhooks: [] } : await api('GET', `/communities/${c.id}/webhooks`);
       if (!c.e2ee) box.append(section('Webhooks'), ...webhooks.map((w) => item(el('span', { textContent: `${w.name} → #${c.channels.find((x) => x.id === w.channel_id)?.name ?? '?'}` }), btn('Delete', async () => { await api('DELETE', `/webhooks/${w.id}`); fill(); }, 'danger'))),
@@ -3244,6 +3243,16 @@ $('#manage').onclick = async () => {
   await ask('Manage · ' + c.name, [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
 };
 
+/** Open reports, one entry for each message however many people reported it. Who reported it is never shown. */
+function reportQueue(c, reports, again) {
+  const cases = new Map(); for (const r of reports) { const x = cases.get(r.message_id) ?? cases.set(r.message_id, { ...r, ids: [], reasons: [] }).get(r.message_id); x.ids.push(r.id); if (!x.reasons.includes(r.reason)) x.reasons.push(r.reason); }
+  const settle = (x, action, after) => async () => { try { await after?.(); for (const id of x.ids) await api('POST', `/reports/${id}/resolve`, { action }).catch((e) => { if (e.status !== 404) throw e; }); } catch (e) { toast(e.message); } again(); }; // 404: another moderator was quicker
+  const card = (x) => { const quiet = x.timeout_until > Date.now(), who = x.author ?? 'a deleted account';
+    return el('div', { className: 'case' }, el('p', {}, el('b', { textContent: who }), x.channel_id ? ' in ' + placeName(x.channel_id) : '', el('span', { className: 'fine', textContent: `, reported ${x.ids.length > 1 ? x.ids.length + ' times, first ' : ''}${new Date(x.created_at).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}` })), el('blockquote', { textContent: x.snapshot.slice(0, 400) }), el('p', {}, el('b', { textContent: x.reasons.length > 1 ? 'Reasons: ' : 'Reason: ' }), x.reasons.join('; ')),
+      el('p', { className: 'fine', textContent: [x.gone ? 'The message is already gone.' : '', x.before ? `${x.before} earlier message${x.before > 1 ? 's' : ''} from ${who} deleted after a report.` : '', quiet ? 'Timed out until ' + new Date(x.timeout_until).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) + '.' : ''].filter(Boolean).join(' ') }),
+      el('div', { className: 'row' }, x.gone ? null : btn('See it in the chat', () => { closeDlg(); navigate(x.channel_id, x.message_id); }), x.gone ? null : btn('Delete message', settle(x, 'delete'), 'danger'), x.author && !quiet ? btn(x.gone ? 'Time out for an hour' : 'Delete and time out for an hour', settle(x, x.gone ? 'dismiss' : 'delete', () => api('POST', `/communities/${c.id}/members/${x.author_id}/timeout`, { minutes: 60 })), 'danger') : null, btn('No action needed', settle(x, 'dismiss')))); };
+  return el('div', {}, section(`Reports (${cases.size})`), ...(cases.size ? [...cases.values()].map(card) : [el('p', { className: 'fine', textContent: 'No open reports.' })]));
+}
 // ---------- settings ----------
 // ---------- voice & video settings ----------
 async function listDevices() { try { const d = await navigator.mediaDevices.enumerateDevices(); return { mic: d.filter((x) => x.kind === 'audioinput'), spk: d.filter((x) => x.kind === 'audiooutput'), cam: d.filter((x) => x.kind === 'videoinput') }; } catch { return { mic: [], spk: [], cam: [] }; } }

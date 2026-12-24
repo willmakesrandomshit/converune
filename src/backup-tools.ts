@@ -1,7 +1,7 @@
 // Backup verification, restore and encrypted off-site copies. Pure Node, no extra dependencies.
 import { DatabaseSync } from 'node:sqlite';
-import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, rmSync, statSync, openSync, readSync, closeSync, writeSync, renameSync } from 'node:fs';
-import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from 'node:crypto';
+import { chmodSync, constants, copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, openSync, readSync, closeSync, writeSync, renameSync, writeFileSync } from 'node:fs';
+import { createCipheriv, createDecipheriv, createHash, randomBytes, scryptSync } from 'node:crypto';
 import { basename, dirname, join } from 'node:path';
 import { pipeline } from 'node:stream/promises';
 
@@ -129,4 +129,54 @@ export async function offsiteCopy(backupDir: string, offsiteDir: string, passphr
   const files = readdirSync(offsiteDir).filter((x) => isBackup(x.replace(/\.enc$/, '')) && x.endsWith('.enc')).sort();
   for (const old of files.slice(0, Math.max(0, files.length - keep))) rmSync(join(offsiteDir, old), { force: true });
   return dest;
+}
+
+// ---------- a whole server in one folder: the database, every uploaded file, and a list of both ----------
+const SET = 'converune-set-1', FILE = /^[0-9a-f-]{36}$/;
+/** Private files that stay behind on purpose. They hold keys for other services; the owner enters those again. */
+export const LEFT_OUT = ['signin.json', 'giphy.key', 'turn.json', 'bridge-secret', 'backup.pass'];
+interface Manifest { format: string; createdAt: string; database: string; files: Record<string, string>; alreadyMissing: string[] }
+export interface SetResult { ok: boolean; problems: string[]; users: number; communities: number; messages: number; files: number; alreadyMissing: number; createdAt: string | null }
+
+async function hashOf(file: string): Promise<string> { const h = createHash('sha256'); await pipeline(createReadStream(file), h); return h.digest('hex'); }
+/** Files the database expects on disk. Older databases have no `backend` column. */
+function expected(dbFile: string): { files: string[]; elsewhere: number } {
+  const db = new DatabaseSync(dbFile, { readOnly: true });
+  try {
+    const cols = (db.prepare('PRAGMA table_info(attachments)').all() as { name: string }[]).map((c) => c.name), rows = db.prepare(`SELECT id, ${cols.includes('backend') ? 'backend' : 'NULL AS backend'} FROM attachments`).all() as { id: string; backend: string | null }[];
+    return { files: rows.filter((r) => r.backend !== 'postgres').map((r) => r.id), elsewhere: rows.filter((r) => r.backend === 'postgres').length };
+  } finally { db.close(); }
+}
+
+/** Copies a running or stopped server into `dest`, a new folder. Database first: a file added a moment later is a harmless extra, a missing one would be a broken picture. */
+export async function backupSet(dbPath: string, dataDir: string, dest: string): Promise<SetResult> {
+  if (existsSync(dest)) throw new Error('that folder already exists; choose a new one'); if (!existsSync(dbPath)) throw new Error('there is no database at ' + dbPath);
+  const tmp = dest.replace(/\/+$/, '') + '.partial'; rmSync(tmp, { recursive: true, force: true }); mkdirSync(join(tmp, 'uploads'), { recursive: true, mode: 0o700 }); chmodSync(tmp, 0o700);
+  try {
+    const db = new DatabaseSync(dbPath, { readOnly: true }), copy = join(tmp, 'converune.db'); try { db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`); } finally { db.close(); }
+    const want = expected(copy); if (want.elsewhere) throw new Error(`${want.elsewhere} uploads are kept in PostgreSQL. This tool only copies files on disk; back up that database together with this one, see docs/DEPLOY.md`);
+    const m: Manifest = { format: SET, createdAt: new Date().toISOString(), database: await hashOf(copy), files: {}, alreadyMissing: [] };
+    for (const id of want.files) { const from = join(dataDir, 'uploads', id), to = join(tmp, 'uploads', id); if (!FILE.test(id) || !existsSync(from)) { m.alreadyMissing.push(id); continue; } try { copyFileSync(from, to, constants.COPYFILE_FICLONE); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; m.alreadyMissing.push(id); continue; } /* deleted this very moment */ m.files[id] = await hashOf(to); }
+    writeFileSync(join(tmp, 'manifest.json'), JSON.stringify(m, null, 1)); const r = await verifySet(tmp); if (!r.ok) throw new Error('the copy did not pass its own check: ' + r.problems.join('; '));
+    renameSync(tmp, dest); return r;
+  } catch (e) { rmSync(tmp, { recursive: true, force: true }); throw e; }
+}
+/** Every byte against the list, and the list against the database. */
+export async function verifySet(dir: string): Promise<SetResult> {
+  const v = verifyBackup(join(dir, 'converune.db')), problems = [...v.problems], out: SetResult = { ok: false, problems, users: v.users, communities: v.communities, messages: v.messages, files: 0, alreadyMissing: 0, createdAt: null };
+  let m: Manifest; try { m = JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8')); if (m.format !== SET || typeof m.files !== 'object' || !Array.isArray(m.alreadyMissing)) throw 0; } catch { problems.push('manifest.json is missing or not from this tool'); return out; }
+  out.createdAt = m.createdAt; out.alreadyMissing = m.alreadyMissing.length; if (!v.ok) return out;
+  if (await hashOf(join(dir, 'converune.db')) !== m.database) problems.push('the database is not the one that was backed up');
+  for (const [id, hash] of Object.entries(m.files)) { const f = join(dir, 'uploads', id); if (!FILE.test(id)) problems.push('a file has a name that cannot be right'); else if (!existsSync(f)) problems.push(`file ${id} is missing`); else if (await hashOf(f) !== hash) problems.push(`file ${id} is damaged`); else out.files++; }
+  const listed = new Set([...Object.keys(m.files), ...m.alreadyMissing]); for (const id of expected(join(dir, 'converune.db')).files) if (!listed.has(id)) problems.push(`the database expects file ${id}, which is not in this backup`);
+  if (problems.length > 10) problems.splice(10, problems.length, `and ${problems.length - 10} more`); out.ok = !problems.length; return out;
+}
+/** Puts a set in place. What was there is moved aside, never deleted. The server must be stopped. */
+export async function restoreSet(dir: string, dbPath: string, dataDir: string): Promise<{ verified: SetResult; movedAside: string[] }> {
+  const verified = await verifySet(dir); if (!verified.ok) throw new Error('backup failed verification: ' + verified.problems.join('; ')); if (databaseInUse(dbPath)) throw new Error('database is in use; stop the server before restoring');
+  const uploads = join(dataDir, 'uploads'), fresh = uploads + '.restoring', movedAside: string[] = []; rmSync(fresh, { recursive: true, force: true }); mkdirSync(fresh, { recursive: true, mode: 0o700 });
+  try { for (const id of readdirSync(join(dir, 'uploads'))) if (FILE.test(id)) copyFileSync(join(dir, 'uploads', id), join(fresh, id), constants.COPYFILE_FICLONE); } catch (e) { rmSync(fresh, { recursive: true, force: true }); throw e; } // nothing has changed yet
+  const r = restoreBackup(join(dir, 'converune.db'), dbPath); if (r.movedAside) movedAside.push(r.movedAside);
+  if (existsSync(uploads)) { const old = `${uploads}.pre-restore-${new Date().toISOString().replace(/[:.]/g, '-')}`; renameSync(uploads, old); movedAside.push(old); } renameSync(fresh, uploads);
+  return { verified, movedAside };
 }

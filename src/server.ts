@@ -3,8 +3,8 @@ import { crude } from './names.ts';
 import { offsiteCopy, outdated } from './backup-tools.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
-import { readFile, writeFile, rm, stat, statfs } from 'node:fs/promises';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { access, readFile, writeFile, rm, stat, statfs } from 'node:fs/promises';
+import { constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -2116,7 +2116,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/reports`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
-      return [200, { reports: all("SELECT id, message_id, author_id, snapshot, reason, created_at FROM reports WHERE community_id = ? AND status = 'open' AND kind != 'child' ORDER BY created_at", r![1]) }];
+      return [200, { reports: all("SELECT r.id, r.message_id, r.author_id, r.snapshot, r.reason, r.created_at, COALESCE(u.username, r.author_name) AS author, m.channel_id, COALESCE(m.deleted, 1) AS gone, (SELECT timeout_until FROM members WHERE community_id = r.community_id AND user_id = r.author_id) AS timeout_until, (SELECT COUNT(DISTINCT x.message_id) FROM reports x WHERE x.community_id = r.community_id AND x.author_id = r.author_id AND x.resolution = 'delete' AND x.kind != 'child') AS before FROM reports r LEFT JOIN users u ON u.id = r.author_id AND u.deleted_at IS NULL LEFT JOIN messages m ON m.id = r.message_id WHERE r.community_id = ? AND r.status = 'open' AND r.kind != 'child' ORDER BY r.created_at", r![1]) }];
     }
     if (method === 'GET' && m(`/communities/${ID}/webhooks`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
@@ -2901,6 +2901,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         users: one<any>('SELECT COUNT(*) AS n FROM users WHERE deleted_at IS NULL AND is_bot = 0')!.n,
         communities: one<any>("SELECT COUNT(*) AS n FROM communities WHERE kind = 'community'")!.n,
         messages: one<any>('SELECT COUNT(*) AS n FROM messages')!.n, online: online.size, sockets: sockets.size }];
+      if (method === 'GET' && path === '/admin/capabilities') return [200, await capabilities()];
       if (path.startsWith('/admin/signin')) { const out = await signin.admin(req, method, path, user); if (out) return out; }
       if (path === '/admin/gif-key') { // write-only: the key can be replaced or removed here, never read back
         if (method === 'GET') return [200, { set: !!gifKey, fixed: !!opts.gifKey }];
@@ -3055,6 +3056,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', 'x-robots-tag': 'noindex', ...SEC });
       return void res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><meta property="og:site_name" content="Converune"><meta property="og:title" content="${title}"><meta property="og:description" content="${about}"><meta property="og:type" content="website"><meta property="og:image" content="${origin}${base}/assets/brand/share.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta name="twitter:card" content="summary_large_image"><meta name="theme-color" content="#5CF2B8"><meta http-equiv="refresh" content="0;url=${to}"></head><body><p><a href="${to}">${title}</a></p></body></html>`);
     }
+    else if (p === '/readyz') { const bad = await notReady(); res.writeHead(bad.length ? 503 : 200, { 'content-type': 'application/json', 'cache-control': 'no-store' }); return void res.end(JSON.stringify({ ready: !bad.length, failing: bad })); }
     else if (p === '/healthz') { res.writeHead(200, { 'content-type': 'text/plain' }); return void res.end('ok'); }
     else throw new HttpError(404, 'not found');
     const file = resolve(publicDir, rel);
@@ -3104,7 +3106,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           res.writeHead(200, { 'content-type': MIME['.html'], 'cache-control': 'no-store', ...SEC, 'content-security-policy': `default-src 'none'; script-src 'self'; frame-ancestors ${new URL(publicUrl!).origin}; base-uri 'none'; form-action 'none'` });
           return void res.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="robots" content="noindex"><meta name="moved-to" content="${new URL(publicUrl!).origin}"><title>Converune has moved</title></head><body><script type="module" src="${oldBase}/assets/carry-old.js?v=${await assetVersion('assets/carry-old.js')}"></script></body></html>`);
         }
-        const served = rest === '/api' || rest.startsWith('/api/') || rest.startsWith('/assets/') || rest === '/healthz' || rest === '/sw.js';
+        const served = rest === '/api' || rest.startsWith('/api/') || rest.startsWith('/assets/') || rest === '/healthz' || rest === '/readyz' || rest === '/sw.js';
         // 302, so that no browser remembers it for ever. What follows the # (an invite, a message) is kept by the browser.
         if (!served) { res.writeHead(302, { location: publicUrl + (rest === '/' ? '/' : rest) + url.search, 'cache-control': 'no-store' }); return void res.end(); }
         // A tab still open at the old address must stop: two copies of one device would break its encryption. Bots and webhooks carry on.
@@ -3262,6 +3264,31 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }, 30_000);
 
   // ---------- backups ----------
+  /** Can this server do its work right now? Names of what is failing, without details: anybody may ask. */
+  async function notReady(): Promise<string[]> {
+    const bad: string[] = []; if (closing) bad.push('stopping');
+    try { one('SELECT 1 FROM users LIMIT 1'); db.exec('BEGIN IMMEDIATE'); db.exec('ROLLBACK'); /* may write, and wrote nothing */ } catch { bad.push('database'); }
+    if (!blobs) try { await access(uploadDir, constants.W_OK); } catch { bad.push('uploads'); }
+    return bad;
+  }
+  /** What is switched on, for the people who run this. States and counts only: no key, address or password is in here. */
+  async function capabilities() {
+    const days = (t: number) => Math.round((now() - t) / 86400_000 * 10) / 10, newest = opts.backupDir && existsSync(opts.backupDir) ? readdirSync(opts.backupDir).filter((f) => /^converune-.*\.db$/.test(f)).sort().at(-1) : undefined, age = newest ? days(statSync(join(opts.backupDir!, newest)).mtimeMs) : null, off = readStatus(dataDir), ways = signin.config();
+    const d = await statfs(uploadDir).catch(() => null), files = one<any>('SELECT COUNT(*) AS n, COALESCE(SUM(size), 0) AS b FROM attachments')!, on = (name: string, state: 'on' | 'off' | 'warn', about: string) => ({ name, state, about });
+    return { ready: await notReady(), node: process.version, storage: { files: files.n, bytes: files.b, free: d ? d.bavail * d.bsize : null }, items: [
+      on('Address', publicUrl ? 'on' : 'warn', publicUrl ? 'Links and emails use the address in PUBLIC_URL.' : 'PUBLIC_URL is not set, so links in emails and invites follow whatever address a visitor used.'),
+      on('New accounts', registration === 'open' ? 'on' : 'off', registration === 'open' ? 'Anybody can make an account.' : 'Closed.'),
+      on('Real visitor addresses', trustProxy ? 'on' : 'warn', trustProxy ? 'Taken from the proxy in front. Only that proxy may be able to reach this server.' : 'TRUST_PROXY is off. Behind a proxy, all visitors then share one set of limits.'),
+      on('Passkeys', keys ? 'on' : 'off', keys ? 'People can sign in without a password.' : 'Set PASSKEY_ORIGIN to turn them on.'),
+      on('Email', ways.email ? 'on' : 'off', ways.email ? 'Sign-in links and password resets are sent.' : 'Nobody can reset a forgotten password by email.'),
+      on('Other sign-ins', ways.providers.length ? 'on' : 'off', ways.providers.length ? ways.providers.join(', ') : 'None.'),
+      on('Calls', media ? 'warn' : 'on', media ? 'Forwarded by this server, which could listen in. Members are told.' : 'Voice goes through this server without showing anybody\'s IP address.'),
+      on('Camera and screen in calls', media || turn ? 'on' : 'off', media ? 'Forwarded by this server.' : turn ? 'Through the relay, so IP addresses stay hidden.' : 'Needs a call relay, see below.'),
+      on('GIFs', gifKey ? 'on' : 'off', gifKey ? 'Searched through this server.' : 'Needs a key, see below.'),
+      on('Uploaded files', 'on', blobs ? 'Kept in PostgreSQL. Back it up together with the main database.' : 'Kept as files in the data folder.'),
+      on('Backups on this machine', age === null || age > 1 ? 'warn' : 'on', age === null ? 'There are none.' : `The newest is ${age < .1 ? 'fresh' : age + ' days old'}. They hold the database, not uploaded files; \`ops.ts backup\` copies both.`),
+      on('Backups elsewhere', off?.ok && now() - off.at < 2 * 86400_000 ? 'on' : 'warn', off ? (off.ok ? `The last one was ${days(off.at)} days ago.` : 'The last try failed.') : 'None yet. If this machine breaks, everything is lost.')] };
+  }
   function backup() {
     if (!opts.backupDir) return;
     try {
@@ -3309,11 +3336,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   sweepUnsent(); sweepDemo(); const sweepTimer = setInterval(() => { sweepUnsent(); sweepDemo(); try { archiveQuietThreads(); } catch (e) { console.error('thread archive sweep failed', e); } }, 5 * 60_000);
 
   await new Promise<void>((done) => server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', done));
-  const port = (server.address() as { port: number }).port;
+  const port = (server.address() as { port: number }).port; let stopped: Promise<void> | undefined;
   return {
     server, port,
     archiveQuietThreads, deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
-    close: () => new Promise<void>((done) => {
+    close: () => stopped ??= new Promise<void>((done) => { // a second signal to stop waits for the first
       closing = true; for (const c of sockets) hangUp(c); media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(turnTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       server.closeIdleConnections(); setTimeout(() => server.closeAllConnections(), 3000).unref(); // somebody's slow upload may finish, but must not keep everybody else waiting; the app sends it again

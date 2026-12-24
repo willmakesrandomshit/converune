@@ -124,3 +124,31 @@ The GitHub Actions `sdk` job builds, installs and checks the JavaScript tarball 
 
 ## App logins (OAuth 2)
 Create an app under Settings → Developers. Send people to `<server>/authorize?response_type=code&client_id=…&redirect_uri=…&scope=identify%20communities&state=…&code_challenge=…&code_challenge_method=S256`. PKCE is required and the redirect address must match a registered one exactly. Then, from your server: `POST /api/oauth/token` (form or JSON) with `grant_type=authorization_code, code, redirect_uri, client_id, client_secret, code_verifier`. Codes last 2 minutes and work once. With the returned Bearer token: `GET /api/oauth/me` and `GET /api/oauth/communities`. App tokens work nowhere else. `POST /api/oauth/revoke` `{token, client_id, client_secret}` ends one.
+
+## What bots can do, by kind of rune
+Two examples that run as they are: [JavaScript](../examples/bot.mjs) and [Python](../examples/bot.py). Both show a refused request.
+
+| | Open rune | Encrypted rune or DM |
+|---|---|---|
+| Bots, commands, buttons, forms | Yes | No: the server refuses them, because it cannot read or write there |
+| Webhooks | Yes | No |
+| Server search, scheduled messages, forwarding by id | Yes | No; search runs on the device |
+| Guides | Yes | No |
+| Channels, roles, events, reports, access inspector | Yes | Yes: names and settings are visible to the server |
+
+`400` the request is wrong · `401` the token no longer works · `403` not allowed, do not repeat it · `404` not there, or not visible to you (the two look alike on purpose) · `409` changed meanwhile or already done · `429` wait `Retry-After` seconds. Send a `nonce` with every message: the same nonce in the same channel returns the first message instead of a second one.
+
+## Home and saved messages
+`GET /api/home` replies and mentions in open runes, followed threads with news, saved messages, coming events · `GET /api/me/saved` → `{ids}` · `POST /api/me/saved` `{messageIds}` · `DELETE /api/me/saved/:messageId` · `PUT|DELETE /api/threads/:id/follow` · `PUT|DELETE /api/threads/:id/answer` `{messageId}` (whoever asked, or a moderator).
+
+## Guides (open runes)
+`GET /api/communities/:id/guides?q=&tag=` · `POST /api/channels/:id/guides` `{title, body, tags, quotes: [{messageId}]}` makes a draft · `GET|PATCH|DELETE /api/guides/:id` (`PATCH` takes the version you started from and answers `409` when somebody else saved in between; `published: true` shows it to everybody who can open the channel) · `PUT /api/guides/:id/keepers` · `GET /api/guides/:id/versions[/:n]`. The role permission is `manage_guides`.
+
+## Who can open what
+For people who may manage channels. `GET /api/communities/:id/access?member=` or `?roles=` lists every channel with `view`, `send` and why · `GET /api/channels/:id/access` lists everybody for one channel · `POST /api/channels/:id/access/preview` `{overrides}` says who would gain or lose access and changes nothing.
+
+## Events
+`PATCH /api/events/:id` · `POST /api/events/:id/cancel` `{note?}` keeps the event and marks it called off · `PUT /api/events/:id/rsvp` `{state: going|maybe|no}` (without a state: going) · `GET /api/events/:id.ics` and `GET /api/communities/:id/events.ics`. Repeating events keep their local time over a clock change when created with a time zone. Sockets get `event.changed` and `event.cancelled`.
+
+## Health
+`GET /healthz` the process answers · `GET /readyz` `200 {ready: true}` or `503 {ready: false, failing: [...]}` · `GET /api/admin/capabilities` (platform admins).

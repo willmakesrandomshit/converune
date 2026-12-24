@@ -1,0 +1,38 @@
+// Rehearses an upgrade and the way back with made-up data:  node scripts/rehearse-upgrade.ts <folder with the old version>
+// The old version fills a database, this version opens it, uses it, and then the old version has to be able to open it again.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { DatabaseSync } from 'node:sqlite';
+import { backupSet, restoreSet } from '../src/backup-tools.ts';
+import { call, reg, PNG } from '../test/helpers.ts';
+
+const old = process.argv[2]; if (!old) { console.error('usage: node scripts/rehearse-upgrade.ts <folder with the old version>'); process.exit(2); }
+const before = await import(pathToFileURL(resolve(old, 'src/server.ts')).href), after = await import('../src/server.ts'), dir = mkdtempSync(join(tmpdir(), 'cv-upgrade-')), db = join(dir, 'converune.db'), opts = { dbPath: db, dataDir: dir, rateLimit: false }, PEOPLE = 40, LINES = 5000;
+const count = () => { const d = new DatabaseSync(db, { readOnly: true }); try { return Object.fromEntries((d.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all() as { name: string }[]).map(({ name }) => [name, Number((d.prepare(`SELECT COUNT(*) AS n FROM "${name}"`).get() as any).n)])); } finally { d.close(); } };
+const step = (t: string) => console.log('ok  ' + t);
+try {
+  let app = await before.createApp(opts), base = `http://localhost:${app.port}`; const people: any[] = []; for (let i = 0; i < PEOPLE; i++) people.push(await reg(base, 'person_' + i)); const [a, b] = people;
+  const ok = async (method: string, path: string, who: any, body?: unknown) => { const r = await call(base, method, path, who.token, body); assert.ok(r.status < 300, `${method} ${path}: ${r.status} ${JSON.stringify(r.data)}`); return r.data; };
+  const c = await ok('POST', '/communities', a, { name: 'Before', encrypted: false }), ch = c.channels[0].id, code = (await ok('POST', `/communities/${c.id}/invites`, a, {})).code; for (const p of people.slice(1)) await ok('POST', `/invites/${code}/join`, p);
+  await ok('POST', '/communities', a, { name: 'Sealed', encrypted: true });
+  const role = (await ok('POST', `/communities/${c.id}/roles`, a, { name: 'Crew', perms: ['pin'] })).id; await ok('PUT', `/communities/${c.id}/members/${b.id}/roles`, a, { roles: [role] });
+  const hidden = (await ok('POST', `/communities/${c.id}/channels`, a, { name: 'crew' })).id; await ok('PUT', `/channels/${hidden}/overrides`, a, { overrides: [{ roleId: 'everyone', view: -1, send: 0 }, { roleId: role, view: 1, send: 1 }] }); await ok('POST', `/channels/${hidden}/messages`, a, { content: 'crew only' });
+  const forum = (await ok('POST', `/communities/${c.id}/channels`, a, { name: 'questions', kind: 'forum' })).id, post = (await ok('POST', `/channels/${forum}/posts`, b, { title: 'Old question', tags: [] })).id; await ok('POST', `/channels/${post}/messages`, b, { content: 'from before' });
+  const event = Date.now() + 86400_000; await ok('POST', `/communities/${c.id}/events`, a, { title: 'Old event', startsAt: event, count: 3, everyDays: 7 }); const first = (await ok('GET', `/communities/${c.id}/events`, b)).events[0]; await ok('PUT', `/events/${first.id}/rsvp`, b);
+  const up = await fetch(`${base}/api/channels/${ch}/attachments?name=dot.png`, { method: 'POST', headers: { authorization: `Bearer ${a.token}` }, body: PNG }), file = ((await up.json()) as any).id; await ok('POST', `/channels/${ch}/messages`, a, { content: 'with a picture', attachmentIds: [file] }); await app.close();
+  { const d = new DatabaseSync(db), like = d.prepare('SELECT * FROM messages WHERE channel_id = ? LIMIT 1').get(ch) as any, keys = Object.keys(like).filter((k) => k !== 'seq'), put = d.prepare(`INSERT INTO messages (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`); let rev = Number((d.prepare("SELECT v FROM meta WHERE k = 'rev'").get() as any).v); d.exec('BEGIN'); for (let i = 0; i < LINES; i++) put.run(...keys.map((k) => (k === 'id' ? crypto.randomUUID() : k === 'content' ? 'line ' + i : k === 'rev' ? ++rev : k === 'nonce' ? null : k === 'author_id' ? people[i % PEOPLE].id : like[k]))); d.prepare("UPDATE meta SET v = ? WHERE k = 'rev'").run(rev); d.exec('COMMIT'); d.close(); }
+  const was = count(); step(`old version: ${was.users} accounts, ${was.messages} messages, ${was.events} events`);
+
+  const set = join(dir, 'before-the-upgrade'); await backupSet(db, dir, set); step('backup of the old data, checked');
+  const t0 = performance.now(); app = await after.createApp(opts); const took = Math.round(performance.now() - t0); base = `http://localhost:${app.port}`; const now = count(); for (const [table, n] of Object.entries(was)) assert.ok(now[table]! >= n, `${table}: ${n} rows became ${now[table]}`); step(`new version opened it in ${took} ms; no table lost a row; new tables: ${Object.keys(now).filter((x) => !(x in was)).join(', ')}`);
+  assert.equal((await ok('GET', `/channels/${hidden}/messages`, b)).messages.at(-1).content, 'crew only'); assert.equal((await call(base, 'GET', `/channels/${hidden}/messages`, people[2].token)).status, 404); assert.equal((await ok('GET', `/communities/${c.id}/access?member=${b.id}`, a)).channels.find((x: any) => x.id === hidden).view.why, 'role'); step('people are still signed in, and hidden channels are still hidden');
+  const events = (await ok('GET', `/communities/${c.id}/events`, b)).events; assert.equal(events.length, 3); assert.equal(events[0].mine, 'going', 'an old answer still counts'); assert.equal(events[0].startsAt, event); assert.ok((await fetch(`${base}/api/files/${file}`, { headers: { authorization: `Bearer ${a.token}` } })).ok); step('events, answers and files are intact');
+  await ok('POST', `/events/${first.id}/cancel`, a, { note: 'rain' }); await ok('PUT', `/events/${events[1].id}/rsvp`, b, { state: 'maybe' }); const said = await ok('POST', `/channels/${ch}/messages`, b, { content: 'written after' }); await ok('POST', '/me/saved', a, { messageIds: [said.id] }); const g = await ok('POST', `/channels/${ch}/guides`, a, { title: 'New guide', body: 'text', tags: [], quotes: [{ messageId: said.id }] }); await ok('PATCH', `/guides/${g.id}`, a, { published: true }); const answer = (await ok('GET', `/channels/${post}/messages`, a)).messages[0].id; assert.ok((await call(base, 'PUT', `/threads/${post}/answer`, a.token, { messageId: answer })).status < 300); step('new features work on old data'); await app.close();
+
+  app = await before.createApp(opts); base = `http://localhost:${app.port}`; assert.ok((await ok('GET', `/channels/${ch}/messages`, b)).messages.some((m: any) => m.content === 'written after')); await ok('POST', `/channels/${ch}/messages`, b, { content: 'back on the old version' }); const back = (await ok('GET', `/communities/${c.id}/events`, b)).events; await ok('DELETE', '/messages/' + said.id, b); await app.close(); step(`way back: the old version opens the upgraded database and keeps what was written since (it shows ${back.length} events, called off or not)`);
+  app = await after.createApp(opts); base = `http://localhost:${app.port}`; assert.equal((await ok('GET', `/guides/${g.id}`, b)).quotes[0].state, 'gone', 'deleted by the old version, gone from the guide'); assert.ok((await ok('GET', `/channels/${ch}/messages`, b)).messages.some((m: any) => m.content === 'back on the old version')); await app.close(); step('and forward again');
+  await restoreSet(set, db, dir); assert.deepEqual(count(), was); step('full restore: exactly the rows from before the upgrade');
+} finally { rmSync(dir, { recursive: true, force: true }); }
