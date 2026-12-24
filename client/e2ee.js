@@ -386,10 +386,11 @@ export class E2EE {
     });
   }
 
-  async sendCommunity(cid, channelId, payload, attachmentIds = []) {
+  /** With a `nonce` of its own the caller tries again by itself: the server takes each nonce once, so nothing is ever sent twice. */
+  async sendCommunity(cid, channelId, payload, attachmentIds = [], own) {
     const clean = sanitizePayload({ ...payload, ch: channelId });
     if (!clean) throw new Error('invalid message');
-    const nonce = crypto.randomUUID();
+    const nonce = own ?? crypto.randomUUID();
     let last;
     for (let i = 0; i < 6; i++) {
       const { bytes, epoch } = await this._lock(cid, async () => {
@@ -403,7 +404,7 @@ export class E2EE {
         const m = await this.api('POST', `/channels/${channelId}/messages`, { ciphertext: bytes, epoch, nonce, attachmentIds, quiet: quietly(clean) });
         await this.store.set('pt:' + m.id, { ...clean, _mine: true });
         return m;
-      } catch (e) { last = e; if (e.status === 409) continue; if (e.status && e.status < 500 && e.status !== 429) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i)); }
+      } catch (e) { last = e; if (e.status === 409) continue; if (own || (e.status && e.status < 500 && e.status !== 429)) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i)); }
     }
     throw last;
   }
@@ -538,10 +539,10 @@ export class E2EE {
   }
 
   /** Encrypt and send. Retries repeat the same POST (the server dedupes on nonce) unless the group moved on, which means encrypting again. */
-  async send(dmId, channelId, payload, attachmentIds = []) {
+  async send(dmId, channelId, payload, attachmentIds = [], own) {
     const clean = sanitizePayload(payload);
     if (!clean) throw new Error('invalid message');
-    const nonce = crypto.randomUUID();
+    const nonce = own ?? crypto.randomUUID();
     const seal = () => this._lock(dmId, async () => {
       const st = await this._load(dmId);
       const x = await createApplicationMessage({ context: this.ctx, state: st, message: te.encode(JSON.stringify(clean)) });
@@ -557,7 +558,7 @@ export class E2EE {
       } catch (e) {
         last = e;
         if (e.status === 409) { await this.syncDm(dmId); sealed = await seal(); continue; } // somebody's new device joined in between: encrypt for it too
-        if (e.status && e.status < 500 && e.status !== 429) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i));
+        if (own || (e.status && e.status < 500 && e.status !== 429)) throw e; await new Promise((r) => setTimeout(r, 400 * 2 ** i));
       }
     }
     throw last;

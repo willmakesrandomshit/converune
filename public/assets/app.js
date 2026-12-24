@@ -79,7 +79,7 @@ async function api(method, path, body, raw) {
     method,
     headers: { ...(body !== undefined && !isBlob ? { 'content-type': 'application/json' } : {}), ...(S.token ? { authorization: 'Bearer ' + S.token } : {}) },
     body: body === undefined ? undefined : isBlob ? body : JSON.stringify(body),
-  });
+  }).catch((e) => { throw Object.assign(new Error('no connection'), { offline: true, cause: e }); });
   if (raw) return r;
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
@@ -699,7 +699,7 @@ async function rebuild() {
   S.msgs = new Map(view.map((m) => [m.id, m])); render();
 }
 const gidOf = (ch) => ch.dmId ?? ch.cid;
-function e2eeSend(ch, payload, attachmentIds = []) { return ch.cid ? S.e2ee.sendCommunity(ch.cid, ch.id, payload, attachmentIds) : S.e2ee.send(ch.dmId, ch.id, payload, attachmentIds); }
+function e2eeSend(ch, payload, attachmentIds = [], nonce) { return ch.cid ? S.e2ee.sendCommunity(ch.cid, ch.id, payload, attachmentIds, nonce) : S.e2ee.send(ch.dmId, ch.id, payload, attachmentIds, nonce); }
 async function sendEvent(payload) { const msg = await e2eeSend(S.chan, payload); ingest(msg); return msg; }
 
 const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => setTimeout(() => rej(new Error(what + ' timed out')), ms))]);
@@ -1374,7 +1374,7 @@ function pendingEl(p) {
   li.style.setProperty('--vc', voiceOf(S.me.username));
   const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: p.content || '(image)' }));
   if (p.status === 'failed') col.append(el('span', { className: 'ed', textContent: `Not sent: ${p.error}. ` }), btn('Retry', () => { p.status = 'pending'; render(); trySend(p); }), btn('Discard', () => { S.pending.delete(p.nonce); render(); }));
-  else col.append(el('span', { className: 'ed', textContent: 'Sending…' }));
+  else col.append(el('span', { className: 'ed', textContent: p.waiting ? 'Waiting for a connection…' : 'Sending…' }));
   li.append(avatar(S.me.username), col);
   return li;
 }
@@ -2205,16 +2205,17 @@ let draftChannel, uploadCount = 0;
 const DRAFT_KEY = () => 'cc_drafts_' + (S.me?.id ?? '');
 function loadDrafts() { try { for (const [k, v] of Object.entries(JSON.parse(sessionStorage.getItem(DRAFT_KEY()) || '{}'))) if (!drafts.has(k) && typeof v?.text === 'string') drafts.set(k, { text: v.text.slice(0, 4000), files: [], reply: v.reply ?? null, pos: v.text.length }); } catch {} }
 let draftSaveTimer;
-function saveDrafts() {
-  clearTimeout(draftSaveTimer);
-  draftSaveTimer = setTimeout(() => {
-    if (!S.me) return;
+function saveDrafts() { clearTimeout(draftSaveTimer); draftSaveTimer = setTimeout(keepDrafts, 300); }
+function keepDrafts() {
+    clearTimeout(draftSaveTimer); if (!S.me) return;
     const all = Object.fromEntries([...drafts].filter(([, d]) => d.text).map(([k, d]) => [k, { text: d.text, reply: d.reply }]));
     if (draftChannel && field.value) all[draftChannel] = { text: field.value, reply: S.replyTo };
     else if (draftChannel) delete all[draftChannel];
+    // Written but not sent yet: if the page goes away now, the words are back in the box next time.
+    for (const p of [...S.pending.values()].reverse()) if (p.content && !p.forwardOf) all[p.chan] = { text: [p.content, all[p.chan]?.text].filter(Boolean).join('\n').slice(0, 4000), reply: all[p.chan]?.reply ?? p.reply };
     try { if (Object.keys(all).length) sessionStorage.setItem(DRAFT_KEY(), JSON.stringify(all)); else sessionStorage.removeItem(DRAFT_KEY()); } catch {}
-  }, 300);
 }
+addEventListener('pagehide', keepDrafts); document.addEventListener('visibilitychange', () => { if (document.hidden) keepDrafts(); });
 function sizeField() {
   field.style.height = 'auto';
   field.style.height = Math.min(190, field.scrollHeight) + 'px';
@@ -2259,14 +2260,16 @@ field.addEventListener('paste', e => { if (e.clipboardData.files.length) { e.pre
 $('#chat').ondragover = e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); if (!$('#composer').hidden) { $('#chat').dataset.drop = 'Drop to add to ' + $('#chtitle').textContent.trim(); $('#chat').classList.add('dropping'); } } };
 $('#chat').addEventListener('dragleave', (e) => { if (!$('#chat').contains(e.relatedTarget)) $('#chat').classList.remove('dropping'); });
 $('#chat').ondrop = e => { $('#chat').classList.remove('dropping'); if (e.dataTransfer.files.length) { e.preventDefault(); if (!$('#composer').hidden) stageFiles([...e.dataTransfer.files]); } };
+/** Bad signal halfway through a file: start it again when there is a connection, for up to two minutes. */
+async function sendFile(path, body) { const since = Date.now(); for (let i = 0; ; i++) try { return await api('POST', path, body); } catch (e) { if (!e.offline || Date.now() - since > 120_000) throw e; toast('Waiting for a connection…'); await connection(Math.min(8000, 700 * 2 ** i)); } }
 async function uploadTo(f, channel) { // encrypted here, before it leaves the browser, when the conversation is
   const limit = S.config.limits?.upload ?? 5e6;
   f = await prepareFile(f, f.type.startsWith('image/') ? Math.min(limit, 10e6) : limit); // pictures stay quick to load on a phone
   if (f.size > limit) throw new Error(`File is too large (${Math.floor(limit / 1048576)} MB max)`);
-  if (!channel.e2ee) return api('POST', `/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}`, f);
+  if (!channel.e2ee) return sendFile(`/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}`, f);
   if (!S.e2eeLib.MEDIA_TYPES.includes(f.type)) throw new Error('Unsupported media format');
   const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer()));
-  const a = await api('POST', `/channels/${channel.id}/attachments`, new Blob([blob]));
+  const a = await sendFile(`/channels/${channel.id}/attachments`, new Blob([blob]));
   return { id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size };
 }
 async function stageFile(f, channel) {
@@ -2333,22 +2336,26 @@ function quickCommand(raw) {
     case 'roll': { const m = (arg || '1d6').match(/^(\d{1,2})?d?(\d{1,4})?$/i); if (!m) return null; const [n, sides] = /d/i.test(arg || 'd') ? [Number(m[1] ?? 1), Number(m[2] ?? 6)] : [1, Number(arg)]; if (n < 1 || n > 20 || sides < 2) return null; const r = Array.from({ length: n }, () => 1 + fair(sides)); return `🎲 ${n}d${sides}: ` + (n > 1 ? `${r.join(' + ')} = **${r.reduce((a, b) => a + b)}**` : `**${r[0]}**`); }
   }
 }
-async function trySend(p) {
-  if (p.e2ee) {
-    try { const m = await e2eeSend(p.chObj, { t: 'm', text: p.content, reply: p.reply, files: p.files }, p.attachmentIds); if (S.chan?.id === p.chan) { ingest(m,true); await rebuild(); } S.pending.delete(p.nonce); render(); }
-    catch (e) { p.status = 'failed'; p.error = e.message; render(); }
-    return;
-  }
-  for (let i = 0; i < 5; i++) {
-    try { // safe to retry: the server dedupes by nonce
-      const m = await api('POST', `/channels/${p.chan}/messages`, { content: p.forwardOf ? undefined : p.content, forwardOf: p.forwardOf, poll:p.poll, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
-      S.pending.delete(p.nonce); if (S.chan?.id === p.chan) ingest(m); render(); return;
+// ---------- the outbox ----------
+// One message at a time for each channel, so they arrive in the order they were written. Without a connection it waits, and goes on
+// by itself the moment there is one. Every message has a nonce the server accepts once: trying again can never send it twice.
+const outbox = new Map(); let connected = []; const PATIENCE = 10 * 60_000;
+const backOnline = () => { for (const go of connected.splice(0)) go(); };
+const connection = (ms) => new Promise((go) => { const t = setTimeout(go, ms); connected.push(() => { clearTimeout(t); go(); }); });
+function trySend(p) { const next = (outbox.get(p.chan) ?? Promise.resolve()).then(() => deliver(p)).catch((e) => { p.status = 'failed'; p.error = e.message; render(); }); outbox.set(p.chan, next); return next; }
+async function deliver(p) {
+  const since = Date.now(); p.waiting = false;
+  for (let i = 0; S.pending.has(p.nonce); i++) {
+    try {
+      const m = p.e2ee ? await e2eeSend(p.chObj, { t: 'm', text: p.content, reply: p.reply, files: p.files }, p.attachmentIds, p.nonce)
+        : await api('POST', `/channels/${p.chan}/messages`, { content: p.forwardOf ? undefined : p.content, forwardOf: p.forwardOf, poll: p.poll, nonce: p.nonce, replyTo: p.replyTo, attachmentIds: p.attachmentIds });
+      if (S.chan?.id === p.chan) { ingest(m, p.e2ee); if (p.e2ee) await rebuild(); } S.pending.delete(p.nonce); saveDrafts(); return render();
     } catch (e) {
-      if (e.status && e.status < 500 && e.status !== 429) { p.status = 'failed'; p.error = e.message; render(); return; }
-      await sleep(500 * 2 ** i);
+      const passing = e.offline || e.status === 429 || e.status >= 500; if (!passing || Date.now() - since > PATIENCE) { p.status = 'failed'; p.error = passing ? 'no connection' : e.message; return render(); }
+      if (e.offline && !p.waiting) { p.waiting = true; render(); }
+      await connection(Math.min(8000, 500 * 2 ** i));
     }
   }
-  p.status = 'failed'; p.error = 'no connection'; render();
 }
 $('#searchForm').addEventListener('submit', async (ev) => {
   ev.preventDefault();
@@ -2459,7 +2466,14 @@ async function installApp() {
   await ask('Put Converune on your phone', [], { cancel: 'Close', content: el('ol', { className: 'steps' }, ...(APPLE_TOUCH ? ['Open this page in Safari', 'Tap the Share button', 'Choose Add to Home Screen, then Add', 'Open it from there: it fills the screen and can send notifications'] : ['Open your browser menu', 'Choose Install app or Add to Home screen']).map((t) => el('li', { textContent: t }))) });
 }
 let sentHere = 0;
-function maybeInstall() { setTimeout(offerPush, 1500); if (++sentHere === 3 && onPhone.matches && !installed() && !localStorage.getItem('cc_install_shown')) { localStorage.setItem('cc_install_shown', '1'); setTimeout(() => { if (!$('#dlg').open) installApp(); }, 1200); } }
+function maybeInstall() { setTimeout(offerPush, 1500); sentHere++; if (sentHere >= 3) setTimeout(offerInstall, 1800); }
+/** A bar to take or leave, never a window on top of somebody who is writing. One bar at a time. */
+function offerInstall() {
+  if (!onPhone.matches || installed() || localStorage.getItem('cc_install_shown')) return void ($('#installbar').hidden = true);
+  $('#installbar').hidden = ['#keepbar', '#unlockbar', '#notifybar', '#remindbar'].some((x) => !$(x).hidden);
+}
+$('#installnow').onclick = () => { localStorage.setItem('cc_install_shown', '1'); $('#installbar').hidden = true; installApp(); };
+$('#installlater').onclick = () => { localStorage.setItem('cc_install_shown', '1'); $('#installbar').hidden = true; };
 $('#phoneJump').onclick = () => quickSwitch();
 $('#phoneInbox').onclick = () => $('#inbox').click();
 const closeDrawer = () => { $('#channels').classList.remove('open'); $('#menu').setAttribute('aria-expanded', 'false'); };
@@ -3133,7 +3147,7 @@ function connect() {
     if (typeof ev.data !== 'string') return void S.voice?.relay?.receive?.(ev.data);
     const e = JSON.parse(ev.data);
     switch (e.type) {
-      case 'ready':
+      case 'ready': backOnline();
         S.retry = 0; $('#conn').textContent = 'live'; $('#conn').className = 'on';
         if (S.voice?.away) wsSend({ type: 'voice.join', channelId: S.voice.ch, resume: true });
         // During first open the latest-page request already covers history.
