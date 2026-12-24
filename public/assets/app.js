@@ -1896,14 +1896,16 @@ async function pickRoles(id, list, first = false) {
   try { await api('PUT', `/communities/${id}/my-roles`, { roles: list.filter((r) => v['pick_' + r.id] === 'on').map((r) => r.id) }); toast('Roles saved'); await refresh(); } catch (e) { toast(e.message); }
 }
 // events
-async function eventsDialog() {
+async function eventsDialog(again = false) {
+  const old = again === true ? $('#eventsbox') : null, busy = $('#dlg').open; if (again === true && !(busy && old)) return;
   if (!S.cur) return; const c = S.cur;
   let events; try { ({ events } = await api('GET', `/communities/${c.id}/events`)); } catch (e) { return toast(e.message); }
+  if (S.cur !== c || (old ? !$('#dlg').open || !old.isConnected : !busy && $('#dlg').open)) return; // closed, or something else was opened meanwhile
   const admin = hasPerm('manage_events');
-  const box = el('div', {}, ...(events.length ? events.map((e) => el('div', { className: 'event' }, el('b', { textContent: e.title }), el('time', { textContent: new Date(e.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }), e.description ? el('p', { textContent: e.description }) : null,
-    el('div', { className: 'row' }, btn(e.going ? 'Going ✓' : 'I am going', async () => { try { await api(e.going ? 'DELETE' : 'PUT', `/events/${e.id}/rsvp`); eventsDialog(); } catch (x) { toast(x.message); } }, e.going ? 'btn' : 'ghost'), el('span', { className: 'fine', textContent: `${e.count} going` }),
+  const box = el('div', { id: 'eventsbox' }, ...(events.length ? events.map((e) => el('div', { className: 'event' }, el('b', { textContent: e.title }), el('time', { textContent: new Date(e.startsAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) }), e.description ? el('p', { textContent: e.description }) : null,
+    el('div', { className: 'row' }, btn(e.going ? 'Going ✓' : 'I am going', async () => { try { await api(e.going ? 'DELETE' : 'PUT', `/events/${e.id}/rsvp`); eventsDialog(true); } catch (x) { toast(x.message); } }, e.going ? 'btn' : 'ghost'), el('span', { className: 'fine', textContent: `${e.count} going` }),
       e.channelId && c.channels.some((x) => x.id === e.channelId) ? btn('Open channel', () => { closeDlg(); const ch = c.channels.find((x) => x.id === e.channelId); (isVoice(ch.kind) ? joinVoice(ch) : open(ch)); }) : null,
-      admin ? btn('Delete', async () => { try { await api('DELETE', `/events/${e.id}`); eventsDialog(); } catch (x) { toast(x.message); } }, 'danger') : null))) : [el('p', { textContent: 'No upcoming events.' })]),
+      admin ? btn('Delete', async () => { try { await api('DELETE', `/events/${e.id}`); eventsDialog(true); } catch (x) { toast(x.message); } }, 'danger') : null))) : [el('p', { textContent: 'No upcoming events.' })]),
     admin ? btn('New event', async () => {
       closeDlg(); const v = await ask('New event', [{ name: 'title', label: 'Title', max: 100 }, { name: 'description', label: 'Details (optional)', max: 500, required: false }, { name: 'when', label: 'Starts', type: 'datetime-local' },
       {name:'count',label:'Occurrences (1–26)',type:'number',value:'1'},
@@ -1911,6 +1913,7 @@ async function eventsDialog() {
       try { await api('POST', `/communities/${c.id}/events`, { title: v.title, description: v.description || null, startsAt: new Date(v.when).getTime(), count:Number(v.count), everyDays:Number(v.everyDays), channelId: v.channelId || null }); } catch (x) { toast(x.message); }
       eventsDialog();
     }, 'btn') : null);
+  if (old) return old.replaceWith(box);
   await ask('Events', [], { content: box });
 }
 $('#eventsbtn').onclick = eventsDialog;
@@ -2648,9 +2651,12 @@ async function messageRequests() {
 }
 /** How many people are waiting for an answer: shown on Friends and on the Messages tab. */
 async function loadAsks() { try { S.asks = (await api('GET', '/friends')).incoming.length; } catch { return; } updateTitle(); if (S.mode === 'dm') drawSidebar(); }
-async function openFriends() {
+/** With `again` the open list is brought up to date where it is; it never comes back after it was closed. */
+async function openFriends(again = false) {
+  const old = again === true ? $('#friendsbox') : null, busy = $('#dlg').open; if (again === true && !(busy && old)) return;
   let d; try { d = await api('GET', '/friends'); S.asks = d.incoming.length; updateTitle(); if (S.mode === 'dm') drawSidebar(); } catch (e) { return toast(e.message); }
-  const act = (fn) => async () => { try { await fn(); } catch (e) { toast(e.message); } openFriends(); };
+  if (old ? !$('#dlg').open || !old.isConnected : !busy && $('#dlg').open) return; // closed, or something else was opened meanwhile
+  const act = (fn) => async () => { try { await fn(); } catch (e) { toast(e.message); } openFriends(true); };
   const row = (u, ...acts) => item(el('span', { className: 'frow' }, avatar(u.username), el('span', { textContent: u.username + (u.online ? ' · online' : '') })), ...acts);
   const box = el('div', { id: 'friendsbox' },
     el('div', { className: 'row' }, btn('Add friend', async () => { closeDlg(); const v = await ask('Add friend', [{ name: 'username', label: 'Username', max: 32 }], { ok: 'Send request' }); if (!v) return openFriends(); const who = v.username.trim().replace(/^@/, ''), send = async () => { try { const r = await api('POST', '/friends', { username: who }); toast(r.status === 'accepted' ? 'You are now friends' : 'Request sent'); openFriends(); } catch (e) { if (e.data?.guest) return guestFirst(e, `add ${who} as a friend`, send); toast(e.status === 404 ? `Nobody here is called ${who}` : e.message); openFriends(); } }; await send(); }, 'btn')),
@@ -2660,7 +2666,7 @@ async function openFriends() {
     section(`Friends (${d.friends.length})`),
     ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [el('p', { textContent: 'No friends yet. Add someone by their username, or press a name in a chat.' })]));
   const filter = el('input',{type:'search',placeholder:'Find a friend','aria-label':'Find a friend'});
-  let scope = 'All';
+  let scope = old?.view.scope() ?? 'All'; filter.value = old?.view.filter.value ?? '';
   const rows = [...box.querySelectorAll('.item')], users = [...d.incoming,...d.outgoing,...d.friends];
   const refreshList = () => rows.forEach((r,i) => {
     const pending = i < d.incoming.length+d.outgoing.length;
@@ -2670,8 +2676,9 @@ async function openFriends() {
   filter.oninput = refreshList;
   const tabs = el('div',{className:'row'}, ...['All','Online','Pending'].map(label => btn(label, () => {
     scope = label; for (const b of tabs.children) b.className = b.textContent === label ? 'btn' : 'ghost'; refreshList();
-  }, label === 'All' ? 'btn' : 'ghost')));
-  box.prepend(tabs,filter);
+  }, label === scope ? 'btn' : 'ghost')));
+  box.prepend(tabs,filter); box.view = { filter, scope: () => scope }; refreshList();
+  if (old) { const typing = document.activeElement === old.view.filter, pos = filter.value.length && old.view.filter.selectionStart; old.replaceWith(box); if (typing) { filter.focus(); filter.setSelectionRange(pos, pos); } return; }
   await ask('Friends', [], { content: box, focus: onPhone.matches ? tabs.firstElementChild : undefined }); // no keyboard over the list on a phone
 }
 const dayOf = (t) => new Date(t).toLocaleDateString(undefined, { dateStyle: 'medium' });
@@ -3261,7 +3268,7 @@ function connect() {
       case 'reminder': checkReminders(); break;
       case 'device.signin': toast('You signed in on another device'); break;
       case 'avatar': refreshMembersSoon(true); break;
-      case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(); else if (e.what) toast(e.what === 'request' ? `${e.from} wants to be your friend` : `${e.from} is your friend now`); loadAsks(); break;
+      case 'friends': if ($('#dlg').open && $('#friendsbox')) openFriends(true); else if (e.what) toast(e.what === 'request' ? `${e.from} wants to be your friend` : `${e.from} is your friend now`); loadAsks(); break;
       case 'member.update': { const m = roster.list.find((x) => x.id === e.userId); if (m) { m.nickname = e.nickname; drawMembers(); if (S.chan) render(); } break; }
       case 'layout': refreshMembersSoon(true); await refresh(); break;
       case 'commands.changed': await loadCommands(); break;
@@ -3285,7 +3292,7 @@ function connect() {
       case 'interaction.reply': toast('Only you · '+e.bot+' · '+e.content); break;
       case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
       case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
-      case 'events': if ($('#dlg').open && $('#dlgTitle').textContent === 'Events') eventsDialog(); break;
+      case 'events': eventsDialog(true); break;
       case 'voice.left': if (S.voice?.ch === e.channelId && S.voice.joined) leaveVoice(true); break;
       case 'voice.state': {
         for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) { ch.voiceUsers = e.users; ch.voiceMedia = e.media ?? {}; }

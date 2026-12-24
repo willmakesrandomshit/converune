@@ -55,11 +55,11 @@ try {
   const cdp = await context.newCDPSession(page);
   await cdp.send('HeapProfiler.collectGarbage');
   const baseline = await cdp.send('Runtime.getHeapUsage');
-  for (let i=0;i<35;i++) {
+  for (let i=0;i<70;i++) {
     if (await page.locator('#msgs li:has-text("Archived 0")').count()) break;
     const first = await page.locator('#msgs li').first().getAttribute('data-id');
     if (i%5===0) console.log('Paging',i,'loaded rows',await page.evaluate(() => (window as any).__converune.historySize()));
-    await page.click('#older');
+    await page.evaluate(() => { document.querySelector('#msgs')!.scrollTop = 0; });
     await page.waitForFunction(id => document.querySelector('#msgs li')?.getAttribute('data-id') !== id,first);
     assert.ok(await page.evaluate(() => (window as any).__converune.historySize()<=1200));
   }
