@@ -9,6 +9,7 @@ import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
 import { BADGES, besideName, known, pin, COMMUNITY_BADGES, communityPin } from './badges.js';
 import { carry, forgetOld } from './carry.js';
+import { COLS, ROWS, parseStart, parseJoin, startText, joinText, play } from './game.js';
 import { snowSeason, isGreeting, snowfall } from './snow.js';
 await carry(); // before anything reads what this browser has saved
 let localIndex;
@@ -1395,19 +1396,20 @@ function fileCard(a) {
   return b;
 }
 function msgEl(m, cont) {
+  if (!m.deleted && m.replyTo && parseJoin(m.content)) return joinedEl(m);
   if (m.via) m = { ...m, author: m.via.name, badges: [], bot: false };
   const li = el('li', { 'data-id': m.id, className: cont ? 'cont' : '' });
   li.style.setProperty('--vc', voiceOf(m.author));
   if (m.lost) { li.className = 'lostnote'; li.textContent = /before you joined/.test(m.content) ? '🔒 Messages from before you joined are private.' : m.content; return li; } // nobody's words, so nobody's name
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
-  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt && !parseStart(m.content) ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.forward) col.append(el('div', { className: 'xpost fwd', textContent: `↪ Forwarded from ${m.forward.author} · ${new Date(m.forward.createdAt).toLocaleDateString()}` }));
   if (m.crosspost) col.prepend(el('div', { className: 'xpost', textContent: `From ${m.crosspost.community} #${m.crosspost.channel}` }));
   if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${shownName(m.replyTo.author)}: ${m.replyTo.snippet || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); w.textContent = shownName(m.replyTo.author) ?? 'unknown'; return w; })(), el('span', { className: 'rtext', textContent: [...S.blocked.values()].includes(m.replyTo.author) ? 'somebody you blocked' : m.replyTo.snippet || 'message deleted' })));
   const body = el('div', { className: 'body', dir:'auto' });
-  { const poll = parsePoll(m.content), stk = stickerOf(m.content);
-    if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
+  { const poll = parsePoll(m.content), stk = stickerOf(m.content), game = !m.via && !m.forward && parseStart(m.content);
+    if (game) col.append(gameEl(m, game)); else if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
   if (m.components?.length) col.append(componentsEl(m));
   if (m.thread) col.append(threadBtn(m));
   if (prefs.linkPreviews && !m.deleted) previewEl(m, col);
@@ -1436,7 +1438,7 @@ function msgEl(m, cont) {
   const act = (name, ic, onclick) => { const b = btn('', onclick); b.append(typeof ic === 'string' ? icon(ic) : ic); b.title = name; b.setAttribute('aria-label', name); return b; };
   const quick = [...new Set([...oftenUsed(3), '👍', '❤️', '😂'])].slice(0, 3); // the three this person reaches for most
   const actions = el('div', { className:'fastActions' }, ...quick.map((e) => { const b = act('React with ' + e, emojiNode(e), () => { emojiUsed(e); react(m, e, !m.reactions.find((r) => r.emoji === e)?.users.includes(S.me.id)); }); b.classList.add('quick'); return b; }),
-    act('React', 'smile', (e) => openEmojiPicker(v => react(m,v,true), 'React with…', { anchor: e.currentTarget })), act('Reply', 'reply', () => setReply(m)), m.authorId === S.me.id && !m.bot && !m.poll && !m.via ? act('Edit', 'edit', () => editMessage(m)) : null);
+    act('React', 'smile', (e) => openEmojiPicker(v => react(m,v,true), 'React with…', { anchor: e.currentTarget })), act('Reply', 'reply', () => setReply(m)), m.authorId === S.me.id && !m.bot && !m.poll && !m.via && !parseStart(m.content) ? act('Edit', 'edit', () => editMessage(m)) : null);
   const face = li.querySelector(':scope > .av'); if (face && m.author && !m.via) { face.classList.add('tap'); face.onclick = () => showProfile(m.author, face); }
   li.append(actions);
   li.oncontextmenu = e => { if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
@@ -1451,7 +1453,7 @@ const whoReacted = (r) => { const names = r.users.map((id) => id === S.me.id ? '
 function pendingEl(p) {
   const li = el('li', { className: p.status });
   li.style.setProperty('--vc', voiceOf(S.me.username));
-  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: p.content || '(image)' }));
+  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: parseStart(p.content) ? '🔴 Starting Connect Four' : p.content || '(image)' }));
   if (p.status === 'failed') col.append(el('span', { className: 'ed', textContent: `Not sent: ${p.error}. ` }), btn('Retry', () => { p.status = 'pending'; render(); trySend(p); }), btn('Discard', () => { S.pending.delete(p.nonce); render(); }));
   else col.append(el('span', { className: 'ed', textContent: p.waiting ? 'Waiting for a connection…' : 'Sending…' }));
   li.append(avatar(S.me.username), col);
@@ -1488,7 +1490,8 @@ function hushEl(m, run) {
   return li;
 }
 function render() {
-  const stick = atPresent(), all = ordered();
+  const stick = atPresent(), all = ordered(); linkGames(all);
+  const held = document.activeElement?.closest?.('.c4col'), hold = held && [held.closest('li')?.dataset.id, held.dataset.col]; // a keyboard player keeps their place
   const start = timelineStart === null ? Math.max(0, all.length - windowSize) : timelineStart;
   const rows = [], day = m => new Date(m.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' });
   const old = new Map([...timeline.children].map(row => [row.dataset.id,row]));
@@ -1499,7 +1502,7 @@ function render() {
     const cont = !hush && !hushed(prev) && !boundary && !unread && !prev.deleted && !m.deleted && !prev.lost && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
     let row = old.get(m.id);
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
-    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author)].join(':');
+    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author), gameKey(m), parseJoin(m.content) && gameLinks.joins.get(m.replyTo?.id)?.id].join(':');
     if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
       if (!hush && m.content && arrivedLive.has(m.id) && !greeted.has(m.id)) { greeted.add(m.id); if (isGreeting(m.content)) snow?.burst(); }
       row = hush ? hushEl(m, run) : msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
@@ -1514,6 +1517,7 @@ function render() {
   const keep = new Set(rows);
   for (const node of [...timeline.children]) if (!keep.has(node)) node.remove();
   rows.forEach((row,i) => { if (timeline.children[i] !== row) timeline.insertBefore(row, timeline.children[i] ?? null); });
+  if (hold && !held.isConnected) timeline.querySelector(`li[data-id="${CSS.escape(hold[0] ?? '')}"] .c4col[data-col="${hold[1]}"]`)?.focus({ preventScroll: true });
   pruneMedia();
   if (stick) timeline.scrollTop = timeline.scrollHeight;
   pinned = atPresent();
@@ -1748,7 +1752,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     }
     const sl = /^\/([a-z0-9_-]*)$/.exec(input.value);
     if (sl && S.mode === 'community') {
-      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, ...S.commands.filter(c => !c.channelId || c.channelId === S.chan?.id)].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
+      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, { name: 'connect4', description: 'Play Connect Four here, or @somebody' }, ...S.commands.filter(c => !c.channelId || c.channelId === S.chan?.id)].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
       if (!items.length) return hide(); range = [0, input.value.length]; sel = 0; box.hidden = false; return draw();
     }
     const pos = input.selectionStart ?? input.value.length, m = /(?:^|\s):([A-Za-z0-9_]{2,})$/.exec(input.value.slice(0, pos));
@@ -1760,6 +1764,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     if (box.hidden || e.isComposing || e.shiftKey) return;
     if (e.key === 'ArrowDown') { e.preventDefault(); sel = (sel + 1) % items.length; draw(); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); sel = (sel + items.length - 1) % items.length; draw(); }
+    else if (e.key === 'Enter' && items[sel]?.value.startsWith('/') && field.value.trim() === items[sel].value.trim()) { box.hidden = true; } // the command is already written out: send it
     else if (e.key === 'Tab' || e.key === 'Enter') { e.preventDefault(); e.stopImmediatePropagation(); accept(sel); }
     else if (e.key === 'Escape') { e.stopPropagation(); hide(); }
   }, true);
@@ -1797,6 +1802,57 @@ function parsePoll(text) {
 /** "today at 18:00", "tomorrow at 18:00", or the day. */
 function soonDay(t) {
   const day = (x) => new Date(x).toDateString(), at = fmtTime(t); return day(t) === day(Date.now()) ? 'today at ' + at : day(t) === day(Date.now() + 86400_000) ? 'tomorrow at ' + at : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ' at ' + at;
+}
+// ---------- Connect Four ----------
+const laid = new Map(), gameSeen = new Map(); // my message -> what it says once the move being sent has arrived; game -> pieces already shown
+const wordsOf = (m) => { const mine = laid.get(m.id); if (mine && mine.length <= m.content.length) laid.delete(m.id); return laid.get(m.id) ?? m.content; };
+let gameLinks = { joins: new Map(), again: new Set() };
+/** Who joined each game first, and which games already have a rematch. */
+function linkGames(all) {
+  gameLinks = { joins: new Map(), again: new Set() };
+  for (const m of all) { if (m.deleted || !m.replyTo || m.via) continue;
+    if (parseStart(m.content)) gameLinks.again.add(m.replyTo.id);
+    else if (parseJoin(m.content)) { const g = S.msgs.get(m.replyTo.id), start = g && parseStart(g.content); if (start && !gameLinks.joins.has(g.id) && m.authorId !== g.authorId && (!start.versus || start.versus === m.author)) gameLinks.joins.set(g.id, m); }
+  }
+}
+const gameKey = (m) => { if (!m.content?.startsWith('🔴 Connect Four')) return ''; const j = gameLinks.joins.get(m.id); return [wordsOf(m), j && j.id + wordsOf(j), gameLinks.again.has(m.id), gameWait.has(m.id)].join('|'); };
+const gameWait = new Set(); // games being joined or started again from here
+function postNow(content, reply) {
+  const ch = S.chan, p = { nonce: crypto.randomUUID(), content, replyTo: reply.id, reply: { id: reply.id, author: reply.author, snippet: 'Connect Four' }, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, cid: ch.cid, chObj: ch };
+  if (gameWait.has(reply.id)) return; gameWait.add(reply.id); S.pending.set(p.nonce, p); timelineStart = null; render(); timeline.scrollTop = timeline.scrollHeight;
+  return trySend(p).finally(() => { gameWait.delete(reply.id); render(); });
+}
+function joinedEl(m) {
+  const first = gameLinks.joins.get(m.replyTo.id), g = S.msgs.get(m.replyTo.id), late = g && first?.id !== m.id, li = el('li', { 'data-id': m.id, className: 'gamenote' });
+  li.append(el('span', { textContent: `${shownName(m.author)} ${late ? 'wanted to play too' : `joined ${shownName(m.replyTo.author)}'s game`}` })); return li;
+}
+function gameEl(m, start) {
+  const join = gameLinks.joins.get(m.id), red = parseStart(wordsOf(m))?.moves ?? start.moves, yellow = join ? parseJoin(wordsOf(join))?.moves ?? [] : [], s = play(red, yellow);
+  const me = m.authorId === S.me.id ? 'red' : join?.authorId === S.me.id ? 'yellow' : null, who = { red: m.author, yellow: join?.author ?? start.versus }, name = (c) => c === me ? 'You' : shownName(who[c]) ?? 'Somebody';
+  const sending = laid.has(me === 'red' ? m.id : join?.id), canSend = !S.chan?.archived && S.chan?.canSend !== false, mine = !!join && s.turn === me && !!me && !sending && canSend;
+  const before = gameSeen.get(m.id); if (s.count !== before?.count) { const next = !!before && s.count === before.count + 1; gameSeen.set(m.id, { count: s.count, at: next ? performance.now() : -1e9 }); if (next && s.winner) snow?.burst(); }
+  const since = performance.now() - gameSeen.get(m.id).at, fresh = since < 380; // drawn again halfway, a falling piece carries on from where it was
+  const drop = async (col) => {
+    const own = me === 'red' ? m : join, text = me === 'red' ? startText(start.versus, start.score, [...red.slice(0, s.count >> 1), col]) : joinText([...yellow.slice(0, (s.count + 1) >> 1), col]);
+    laid.set(own.id, text); render();
+    try { if (S.chan?.e2ee) { await sendEvent({ t: 'edit', target: own.id, text }); await rebuild(); } else ingest(await api('PATCH', `/messages/${own.id}`, { content: text })); }
+    catch (e) { toast(e.message); }
+    laid.delete(own.id); render();
+  };
+  const cols = Array.from({ length: COLS }, (_, c) => {
+    const full = s.board[c].length >= ROWS, b = el('button', { type: 'button', className: 'c4col', disabled: !mine || full, 'data-col': c, 'aria-label': `Column ${c + 1}: ${s.board[c].map((x) => x === me ? 'yours' : x).join(', ') || 'empty'}`, onclick: () => drop(c) });
+    for (let r = ROWS - 1; r >= 0; r--) { const hole = el('i', { className: s.board[c][r] ?? '' }); if (s.line?.some(([x, y]) => x === c && y === r)) hole.classList.add('won'); if (s.last?.[0] === c && s.last[1] === r) { hole.classList.add('last'); if (fresh) { hole.classList.add('drop'); hole.style.setProperty('--from', ROWS - r); hole.style.animationDelay = `-${Math.round(since)}ms`; } } b.append(hole); }
+    return b;
+  });
+  const waiting = gameWait.has(m.id), may = !me && (!start.versus || start.versus === S.me.username) && canSend;
+  const says = !join ? (me ? (start.versus ? `Waiting for ${shownName(start.versus)}` : 'Waiting for somebody to join') : start.versus && !may ? `${shownName(m.author)} is waiting for ${shownName(start.versus)}` : `${shownName(m.author)} wants to play`)
+    : s.winner ? `${name(s.winner)} won` : !s.turn ? "It's a draw" : s.turn === me ? 'Your turn' : `${name(s.turn)}${s.turn === me ? 'r' : "'s"} turn`;
+  const score = [start.score[0] + (s.winner === 'red'), start.score[1] + (s.winner === 'yellow')], player = (c, n) => el('span', { className: 'c4who' + (s.turn === c && join ? ' on' : '') }, el('i', { className: c }), who[c] ? shownName(who[c]) : '…', score[0] || score[1] ? el('b', { textContent: n }) : null);
+  const again = () => me === 'red' ? postNow(startText(join.author, score), m) : postNow(startText(m.author, [score[1], score[0]]), m);
+  return el('div', { className: 'c4', role: 'group', 'aria-label': 'Connect Four' }, el('div', { className: 'c4top' }, player('red', score[0]), player('yellow', score[1])),
+    el('div', { className: 'c4board' + (mine ? ' ' + me : '') + (s.winner ? ' over' : '') }, ...cols), el('div', { className: 'c4foot' }, el('b', { className: 'c4says' + (mine ? ' go' : ''), textContent: says }),
+      !join && may ? el('button', { type: 'button', className: 'btn', textContent: waiting ? 'Joining…' : 'Join', disabled: waiting, onclick: () => postNow(joinText(), m) }) : null,
+      join && !s.turn && me && !gameLinks.again.has(m.id) && canSend ? el('button', { type: 'button', className: 'btn', textContent: 'Rematch', disabled: waiting, onclick: again }) : null));
 }
 function pollEl(m, poll) {
   const ended = m.poll && m.poll.endsAt <= Date.now();
@@ -2206,7 +2262,7 @@ async function messageActions(m) {
       btn('Copy message link', () => { closeDlg(); copyLink(S.chan.id, m.id); }),
       btn(recalled('saved',m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); remember('saved',m.id,recalled('saved',m.id) ? null : S.chan.id); toast(recalled('saved',m.id) ? 'Saved on this device' : 'Removed'); }),
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
-      mine && !m.bot && !m.poll ? btn('Edit', () => editMessage(m)) : null,
+      mine && !m.bot && !m.poll && !parseStart(m.content) && !parseJoin(m.content) ? btn('Edit', () => editMessage(m)) : null,
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); if (!await ask('Delete this message?', [], { needsOk: true, ok: 'Delete', cancel: 'Keep it', content: el('blockquote', { textContent: (m.content ?? '').replace(/\u200b/g, '').slice(0, 200) || (m.attachments?.length ? `${m.attachments.length} file${m.attachments.length === 1 ? '' : 's'}` : 'This message') }) })) return; try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', () => { closeDlg(); report('message', m.author, (b) => api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...b, snapshot: m.content.slice(0, 4000) || '(no text)' } : b)); }) : null));
@@ -2276,7 +2332,7 @@ $('#attach').onclick = () => {
   if ($('#text').disabled) return;
   const b = $('#attach'), go = (label, fn) => btn(label, () => { closeDlg(); fn(); }), plain = S.mode === 'community' && !S.chan?.e2ee;
   menu('Add', el('div', {}, el('div', { className: 'row' }, go('Photo or file', () => $('#file').click()), S.config.gifs ? go('GIF', () => composePick('gifs')) : null, go('Draw something', draw), go('Voice message', () => $('#recordNote').click())),
-    el('div', { className: 'row' }, go('Start a poll', newPoll), plain && !S.chan?.parentChannelId && S.chan?.kind === 'text' ? go('Start a thread', newThread) : null, plain && !$('#schedbtn').hidden ? go('Schedule a message', () => $('#schedbtn').click()) : null)), b);
+    el('div', { className: 'row' }, go('Start a poll', newPoll), go('Play Connect Four', async () => { if (historical) await open(S.chan, headTitle, S.chan.dmId); const had = field.value; field.value = '/connect4'; $('#composer').requestSubmit(); field.value = had; sizeField(); }), plain && !S.chan?.parentChannelId && S.chan?.kind === 'text' ? go('Start a thread', newThread) : null, plain && !$('#schedbtn').hidden ? go('Schedule a message', () => $('#schedbtn').click()) : null)), b);
 };
 async function newPoll() {
   const v = await ask('New poll', [{ name: 'question', label: 'Question', max: 200 }, ...[1, 2, 3, 4].map((n) => ({ name: 'o' + n, label: 'Choice ' + n, max: 80, required: n < 3 }))], { ok: 'Post poll' }); if (!v) return;
@@ -2447,6 +2503,10 @@ $('#composer').addEventListener('submit', async (ev) => { S.spoke = true;
     const parts = question.split('|').map((x) => x.trim()).filter(Boolean);
     if (parts.length < 3 || parts.length > 11) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('Use /poll Question | option | option (2 to 10 options)'); }
     pollText = ['📊 ' + parts[0], ...parts.slice(1).map((o, i) => `${POLL_NUM[i]} ${o}`)].join('\n'); // the input strips newlines, so carry the poll text separately
+  } else if (/^\/connect4\b/i.test(raw) && !S.commands.some((c) => c.name === 'connect4')) {
+    const who = raw.slice(9).trim().replace(/^@/, ''); if (/\s/.test(who) || who.length > 40) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('Use /connect4, or /connect4 @name to play one person'); }
+    if (who.toLowerCase() === S.me.username.toLowerCase()) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('You need somebody else to play'); }
+    pollText = startText(who ? roster.list.find((u) => u.username.toLowerCase() === who.toLowerCase())?.username ?? who : null);
   } else if (/^\/(roll|flip|choose|shrug)\b/i.test(raw) && !S.commands.some((c) => c.name === raw.slice(1).split(/\s/)[0].toLowerCase())) {
     const text = quickCommand(raw); if (!text) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast(/^\/roll/i.test(raw) ? 'Use /roll 2d20, or just /roll' : 'Use /choose pizza | tacos | sushi'); }
     pollText = text;
