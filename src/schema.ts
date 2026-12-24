@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import { GUIDE_SCHEMA } from './guides.ts';
 import { ROOM_TABLES } from './rooms.ts';
+import { BULK_TABLES } from './bulk.ts';
 import { CATCHUP_SCHEMA } from './catchup.ts';
 
 const SCHEMA = `
@@ -217,7 +218,7 @@ CREATE TABLE IF NOT EXISTS welcomes (id INTEGER PRIMARY KEY AUTOINCREMENT, commu
 export function initDb(db: DatabaseSync) {
   db.exec(SCHEMA);
   db.exec(E2EE_SCHEMA);
-  db.exec(GUIDE_SCHEMA); db.exec(CATCHUP_SCHEMA); db.exec(ROOM_TABLES);
+  db.exec(GUIDE_SCHEMA); db.exec(CATCHUP_SCHEMA); db.exec(ROOM_TABLES); db.exec(BULK_TABLES);
   for (const [t, c, def] of COLUMNS) {
     if (!(db.prepare(`PRAGMA table_info(${t})`).all() as any[]).some((x) => x.name === c)) db.exec(`ALTER TABLE ${t} ADD COLUMN ${c} ${def}`);
   }

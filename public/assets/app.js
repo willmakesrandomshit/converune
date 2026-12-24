@@ -2242,7 +2242,7 @@ function sections(text) {
 const kit = { S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const events = async (again) => { if (again && !$('#eventsbox')) return; (await part('events')).show(again); };
@@ -3135,6 +3135,7 @@ $('#manage').onclick = async () => {
       box.append(section(`Roles (${roles.length}/25)`), el('p', { className: 'fine', textContent: 'Order from highest to lowest. Moderators with custom roles can act only on lower ranks. Assign roles from a profile.' }),
         ...roles.map((ro,i) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : ''), ro.selfAssign ? el('span', { className: 'rtag', textContent: 'members pick' }) : null), i>0 && btn('Move up',()=>reorder(i,-1)), i<roles.length-1 && btn('Move down',()=>reorder(i,1)), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
         btn('New role', () => roleForm(null)), hasPerm('manage_channels') ? btn('View as…', () => { closeDlg(); access('viewAs').catch((e) => toast(e.message)); }) : null);
+      box.append(section('Many at once'), el('p', { className: 'fine', textContent: 'Change many people or channels in one go. You see what will happen first, and most changes can be undone for a week.' }), ...[['People…', 'people'], ['Channels…', 'channels'], ['Recent changes', 'recent']].map(([t, f]) => btn(t, async () => { closeDlg(); (await part('bulk'))[f]().catch((e) => toast(e.message)); })));
       for (const sw of box.querySelectorAll('.swatch')) { const ro = roles[[...box.querySelectorAll('.swatch')].indexOf(sw)]; if (ro?.color) sw.style.setProperty('background', ro.color); }
       { const { appeals } = await api('GET', `/communities/${c.id}/appeals`).catch(() => ({ appeals: [] }));
         const decide = async (a, action) => {

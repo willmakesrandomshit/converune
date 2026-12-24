@@ -153,3 +153,8 @@ For people who may manage channels. `GET /api/communities/:id/access?member=` or
 
 ## Health
 `GET /healthz` the process answers · `GET /readyz` `200 {ready: true}` or `503 {ready: false, failing: [...]}` · `GET /api/admin/capabilities` (platform admins).
+
+## Many at once
+
+- `GET /communities/:id/bulk/people` everybody with rank, roles, joining date and whether they ever wrote. `POST /communities/:id/bulk/preview` and `POST /communities/:id/bulk` take `{ do, ids, ... }` with up to 500 ids. For people: `role.add` and `role.remove` (`role`), `timeout` (`minutes`, 0 lifts it), `kick`. For channels: `category` (`category` or null), `slowmode` (`seconds`), `permissions` (`from`, the channel to copy). Every target needs what the single change needs; the others come back in `skipped` with a reason. The preview adds `effect`: channels people may get into or lose.
+- `GET /communities/:id/bulk` changes of the last 7 days, `POST /communities/:id/bulk/:change/undo` puts back what is still as the change left it and lists the rest in `left`. Removing people cannot be undone.

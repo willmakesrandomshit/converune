@@ -986,3 +986,4 @@ button{-webkit-tap-highlight-color:transparent}
 .case{padding:12px 14px;margin:8px 0;border-radius:12px;background:var(--raise);overflow-wrap:anywhere}.case p{margin:4px 0}.case blockquote{margin:8px 0;white-space:pre-wrap}.case p:empty{display:none}
 [data-theme=contrast] .tagchip{background:#1c1c1c;border:1px solid var(--line)}
 dialog .guide a:not(.btn),dialog .gquote a{color:var(--ember)}
+.bulk{display:flex;flex-direction:column;gap:10px}.bulk .row{align-items:center}.bulk .row>:is(select,input){flex:1 1 160px;margin:0}.bulk .row p{flex:1;margin:0}.bulk .row span.row{flex:1 1 160px;margin:0}.bulklist{max-height:min(42vh,360px);overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 10px}.bulklist .chk{min-height:44px;margin:0}.bulklist .chk input{flex:none;width:20px;height:20px;min-height:0;margin:0 6px 0 0;accent-color:var(--on)}.bulklist .chk{color:var(--ink)}.bulklist .chk small{display:block;font-weight:400}

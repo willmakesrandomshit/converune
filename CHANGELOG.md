@@ -6,6 +6,9 @@
 - Hidden channels in encrypted runes have keys of their own. Losing access changes the keys before the next message.
 - An encrypted rune with more than about 150 devices no longer fails when somebody joins.
 
+**Running a rune**
+- Change many people or channels at once: roles, timeouts, removing, categories, slow mode, permissions. You see who is affected and who gains or loses a channel first, and can undo it for a week. Undo leaves alone what somebody changed since.
+
 
 ## 24 December 2026
 

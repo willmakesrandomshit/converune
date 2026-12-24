@@ -21,6 +21,7 @@ import { createEvents } from './events.ts';
 import { createCatchup } from './catchup.ts';
 import { createInspector, type Who, type Access } from './inspector.ts';
 import { createRooms } from './rooms.ts';
+import { createBulk } from './bulk.ts';
 import { passwordFile, readStatus } from './offsite.ts';
 import { makeVapid, vapidHeaders, type Vapid, readWants, worthTelling } from './push.ts';
 import { HttpError, Limiter, clientIp, network, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, isMedia, sniffAudio, sniffDoc, sniffImage, totpVerify, verifyPassword } from './lib.ts';
@@ -764,11 +765,19 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     tell: (uid, event, about) => { notifyUser(uid, event); if (!watching(uid) && !one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", uid)) pushUser(uid, { ...about, dm: false, mention: true, crowd: false }); } };
   const guides = createGuides(deps), events = createEvents(deps, publicUrl ?? ''), catchup = createCatchup(deps, (uid) => events.upcoming(uid), roleIdsOf);
   /** Everybody who may see a channel. Reads people once instead of once each; the rule itself is the same as everywhere. */
-  const viewers = (ch: { id: string; community_id: string }) => {
+  const viewers = (ch: { id: string; community_id: string }, planned?: Map<string, Override[]>) => {
     const roles = new Map<string, Set<string>>(); for (const x of all<any>('SELECT user_id, role_id FROM member_roles WHERE community_id = ?', ch.community_id)) (roles.get(x.user_id) ?? roles.set(x.user_id, new Set()).get(x.user_id)!).add(x.role_id);
-    const none = new Set<string>(), door = doorOf(ch.id); return new Set(all<any>('SELECT m.user_id AS id, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0 AND u.deleted_at IS NULL', ch.community_id).filter((x) => through(door, { uid: x.id, rank: x.role, roles: () => roles.get(x.id) ?? none, young: () => young(x.id) }, 'view').ok).map((x) => x.id as string));
+    const none = new Set<string>(), door = doorOf(ch.id, planned); return new Set(all<any>('SELECT m.user_id AS id, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0 AND u.deleted_at IS NULL', ch.community_id).filter((x) => through(door, { uid: x.id, rank: x.role, roles: () => roles.get(x.id) ?? none, young: () => young(x.id) }, 'view').ok).map((x) => x.id as string));
   };
   const rooms = createRooms({ ...deps, viewers, restricted, big: (req) => bigBody(req), notify: notifyUser });
+  /** People in a call they may no longer hear leave it. */
+  const clearCalls = (cid: string) => { for (const peer of sockets) if (peer.voiceCommunity === cid && peer.userId && peer.voiceChannel && !chanAccess({ id: peer.voiceChannel, community_id: cid }, peer.userId, 'view')) voiceLeave(peer); };
+  function removeMember(cid: string, actor: string, target: string, action: 'member.ban' | 'member.kick') {
+    run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, target); mlsLeft(cid, target); voiceDropFromCommunity(target, cid); audit(cid, actor, action, target);
+    notifyUser(target, { type: 'community.removed', communityId: cid }); broadcast(cid, { type: 'member.leave', communityId: cid, userId: target });
+  }
+  const bulk = createBulk({ ...deps, viewers, requireRole, remove: (cid, actor, target) => removeMember(cid, actor, target, 'member.kick'), hush: (cid, uid) => voiceDropFromCommunity(uid, cid), settle: (cid) => { clearCalls(cid); broadcast(cid, { type: 'layout', communityId: cid }); },
+    mayActOn: (cid, actor, target, self) => { if (self && actor === target) return; if (RANK[role(cid, target)!] >= RANK[role(cid, actor) === 'owner' ? 'owner' : 'admin']) throw new HttpError(403, 'cannot act on equal or higher role'); checkRank(cid, actor, target); } });
   const inspector = createInspector({ ...deps, accessTo, rolesOf: roleIdsOf, rank: role, restricted, readRules, perms: PERMS });
 
   // ---------- HTTP ----------
@@ -923,7 +932,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
@@ -1063,7 +1072,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         run('UPDATE roles SET name = ?, color = ?, perms = ?, self_assign = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), perms, selfAssign ? 1 : 0, ro.id);
         audit(ro.community_id, user.id, 'role.update', ro.id, ro.name);
       }
-      for (const peer of sockets) if (peer.voiceCommunity === ro.community_id && peer.userId && peer.voiceChannel && !chanAccess({id:peer.voiceChannel,community_id:ro.community_id},peer.userId,'view')) voiceLeave(peer);
+      clearCalls(ro.community_id);
       broadcast(ro.community_id, { type: 'layout', communityId: ro.community_id });
       return [200, { ok: true }];
     }
@@ -2094,12 +2103,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (RANK[theirs] >= RANK[mine]) throw new HttpError(403, 'cannot act on equal or higher role');
       checkRank(cid,user.id,target);
       if (ban) { const b = await jbody(req); run('INSERT OR REPLACE INTO bans (community_id, user_id, banned_by, reason, created_at) VALUES (?,?,?,?,?)', cid, target, user.id, typeof b.reason === 'string' ? b.reason.slice(0, 500) : null, now()); }
-      run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, target);
-      mlsLeft(cid, target);
-      voiceDropFromCommunity(target, cid);
-      audit(cid, user.id, ban ? 'member.ban' : 'member.kick', target);
-      notifyUser(target, { type: 'community.removed', communityId: cid });
-      broadcast(cid, { type: 'member.leave', communityId: cid, userId: target });
+      removeMember(cid, user.id, target, ban ? 'member.ban' : 'member.kick');
       return [200, { ok: true }];
     }
     if (method === 'POST' && m(`/communities/${ID}/members/${ID}/role`)) {
