@@ -296,9 +296,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null; expire_hours: number }>('SELECT id, name, kind, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id, expire_hours FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
-      const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND quiet = 0', ch.id, last, uid)!.n;
+      const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND quiet = 0 AND author_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)', ch.id, last, uid, uid)!.n;
       const roleLikes = roleIdsOf(cid, uid).map((id) => `%<@&${esc(id)}>%`);
-      const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')} OR EXISTS (SELECT 1 FROM messages q WHERE q.id = messages.reply_to AND q.author_id = ?))`, ch.id, last, uid, `%@${esc(uname)}%`, ...roleLikes, uid)!.n : 0;
+      const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND author_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')} OR EXISTS (SELECT 1 FROM messages q WHERE q.id = messages.reply_to AND q.author_id = ?))`, ch.id, last, uid, uid, `%@${esc(uname)}%`, ...roleLikes, uid)!.n : 0;
       return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, autoArchiveDays: ch.auto_archive_days, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, expireHours: ch.expire_hours, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
     });
   }
@@ -510,6 +510,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     for (const mrow of all<{ user_id: string; username: string }>('SELECT m.user_id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND m.user_id != ? AND EXISTS (SELECT 1 FROM push_subs p WHERE p.user_id = m.user_id)', ch.community_id, authorId)) {
       const uid = mrow.user_id;
       if (watching(uid)) continue; // the live connection tells them
+      if (one('SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?', uid, authorId)) continue; // in a rune too: nobody is called to the phone by somebody they blocked
       if (dm && (blocked(uid, authorId) || dmRequest(ch.community_id,uid))) continue;
       if (!dm && !chanAccess({ id: ch.id, community_id: ch.community_id }, uid, 'view')) continue;
       const mention = everyone || new RegExp(`@${mrow.username}\\b`, 'i').test(text) || m.replyTo?.author === mrow.username || (!dm && text.includes('<@&') && roleIdsOf(ch.community_id, uid).some((x) => text.includes(`<@&${x}>`)));
@@ -1719,6 +1720,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!one('SELECT 1 FROM users WHERE id = ?', r![1])) throw new HttpError(404, 'not found');
       if (method === 'POST') run('INSERT OR IGNORE INTO blocks (blocker_id, blocked_id, created_at) VALUES (?,?,?)', user.id, r![1], now());
       else run('DELETE FROM blocks WHERE blocker_id = ? AND blocked_id = ?', user.id, r![1]);
+      notifyUser(user.id, { type: 'blocks' }); // their other devices; the blocked person is never told
       return [200, { ok: true }];
     }
 

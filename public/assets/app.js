@@ -760,7 +760,7 @@ async function report(what, name, send) {
     el('p', {}, 'Do not save or send on any pictures. ', safetyLink('Who else can help'))) });
 }
 const reportUser = (u) => report(u.username, u.username, (b) => api('POST', `/users/${u.id}/report`, b));
-async function blockUser(u) { if (!await ask(`Block ${u.username}?`, [], { needsOk: true, ok: 'Block', cancel: 'Cancel', content: el('p', { textContent: 'You will not get messages, calls or friend requests from each other. They are not told.' }) })) return; try { await api('POST', '/blocks/' + u.id); toast('Blocked ' + u.username); await refresh(); } catch (e) { toast(e.message); } }
+async function blockUser(u) { if (!await ask(`Block ${u.username}?`, [], { needsOk: true, ok: 'Block', cancel: 'Cancel', content: el('p', { textContent: 'You will not get private messages, calls or friend requests from each other. In runes you share, what they write is folded away, they cannot ping you, and you do not hear them in calls. They are not told.' }) })) return; try { await api('POST', '/blocks/' + u.id); peeked.clear(); await loadBlocks(); toast('Blocked ' + u.username); await refresh(); } catch (e) { toast(e.message); } }
 
 async function boot() {
   if (!S.token && closedNote()) { $('#auth').hidden = false; window.__converuneReady = true; return; }
@@ -776,8 +776,9 @@ async function boot() {
   catch (e) { if (S.token) { window.__converuneFail?.('Could not reach the server: ' + (e.message || e)); } return; }
   if (S.me.needsAge && !await askAge()) return;
   S.names.set(S.me.id, S.me.username); rememberAccount();
-  S.early = lists(); S.early.catch(() => {}); // asked for while encryption gets ready, instead of after it
+  const blocks = loadBlocks(); S.early = lists(); S.early.catch(() => {}); // asked for while encryption gets ready, instead of after it
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
+  await blocks; // before the first message is drawn
   $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
   newBadges();
   try { await refresh(); window.__converuneReady = true; /* a link may ask something first, and people take their time */ if (/^#\/(chat|invite|template|discord|device|auth|mail)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); }
@@ -788,7 +789,7 @@ async function boot() {
 // ---------- typing indicators ----------
 const typers = new Map(); // channelId -> Map(userId -> expiry timer)
 function onTyping(e) {
-  if (e.userId === S.me.id) return;
+  if (e.userId === S.me.id || S.blocked.has(e.userId)) return;
   const m = typers.get(e.channelId) ?? new Map(); typers.set(e.channelId, m);
   clearTimeout(m.get(e.userId)); m.set(e.userId, setTimeout(() => { m.delete(e.userId); drawTyping(); }, 6000)); drawTyping();
 }
@@ -1393,7 +1394,7 @@ function msgEl(m, cont) {
   col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.forward) col.append(el('div', { className: 'xpost fwd', textContent: `↪ Forwarded from ${m.forward.author} · ${new Date(m.forward.createdAt).toLocaleDateString()}` }));
   if (m.crosspost) col.prepend(el('div', { className: 'xpost', textContent: `From ${m.crosspost.community} #${m.crosspost.channel}` }));
-  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${shownName(m.replyTo.author)}: ${m.replyTo.snippet || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); w.textContent = shownName(m.replyTo.author) ?? 'unknown'; return w; })(), el('span', { className: 'rtext', textContent: m.replyTo.snippet || 'message deleted' })));
+  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${shownName(m.replyTo.author)}: ${m.replyTo.snippet || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); w.textContent = shownName(m.replyTo.author) ?? 'unknown'; return w; })(), el('span', { className: 'rtext', textContent: [...S.blocked.values()].includes(m.replyTo.author) ? 'somebody you blocked' : m.replyTo.snippet || 'message deleted' })));
   const body = el('div', { className: 'body', dir:'auto' });
   { const poll = parsePoll(m.content), stk = stickerOf(m.content);
     if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
@@ -1465,20 +1466,32 @@ function introEl() { // the very beginning of a conversation says where you are
   return introRow = el('li', { className: 'intro' }, ch.dmId ? avatar(name) : el('span', { className: 'imark' }, icon(ch.kind === 'announce' ? 'horn' : ch.kind === 'thread' ? 'thread' : isVoice(ch.kind) ? 'speaker' : 'hash')),
     el('h2', { textContent: ch.dmId ? name : 'Welcome to ' + (ch.kind === 'text' ? '#' : '') + name }), el('p', { textContent: ch.topic || (ch.dmId ? 'This is where your conversation begins.' : ch.kind === 'thread' ? 'This is the start of the thread.' : 'This is the start of the channel.') + (ch.e2ee ? ' Messages here are end-to-end encrypted.' : '') }));
 }
+// People you blocked, by id and by name. What they write in a rune you share is folded away until you ask for it.
+S.blocked = new Map(); const peeked = new Set();
+async function loadBlocks() { try { S.blocked = new Map((await api('GET', '/blocks')).blocks.map((b) => [b.id, b.username])); } catch { return; } applyBlocks(); if (S.chan) render(); }
+function applyBlocks() { for (const p of S.voice?.peers.values() ?? []) { p.audio.volume = Math.min(1, prefs.volume / 100) * userVol(p.id); p.audio.muted = S.mic.deaf || S.blocked.has(p.id); } }
+const hushed = (m) => !!m && S.blocked.has(m.authorId) && !m.via && !m.deleted && !peeked.has(m.id);
+/** One line for a whole run of them; the rest of the run takes no room. */
+function hushEl(m, run) {
+  const li = el('li', { 'data-id': m.id, className: 'hush' + (run ? '' : ' rest') });
+  if (run) li.append(el('span', { textContent: run.length === 1 ? 'Message from somebody you blocked' : `${run.length} messages from somebody you blocked` }), btn('Show', () => { for (const id of run) peeked.add(id); render(); }));
+  return li;
+}
 function render() {
   const stick = atPresent(), all = ordered();
   const start = timelineStart === null ? Math.max(0, all.length - windowSize) : timelineStart;
   const rows = [], day = m => new Date(m.createdAt).toLocaleDateString(undefined, { dateStyle: 'long' });
   const old = new Map([...timeline.children].map(row => [row.dataset.id,row]));
   for (let i = start; i < Math.min(start + windowSize, all.length); i++) {
-    const m = all[i], prev = all[i-1], boundary = !prev || day(prev) !== day(m);
+    const m = all[i], prev = all[i-1], boundary = !prev || day(prev) !== day(m), hush = hushed(m), head = hush && (i === start || boundary || !hushed(prev)); let run = null;
+    if (head) { run = [m.id]; for (let k = i + 1; k < all.length && hushed(all[k]) && day(all[k]) === day(m); k++) run.push(all[k].id); }
     const unread = S.chan?.unread && m.seq > S.chan.lastRead && (!prev || prev.seq <= S.chan.lastRead);
-    const cont = !boundary && !unread && !prev.deleted && !m.deleted && !prev.lost && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
+    const cont = !hush && !hushed(prev) && !boundary && !unread && !prev.deleted && !m.deleted && !prev.lost && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
     let row = old.get(m.id);
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
-    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author)].join(':');
+    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author)].join(':');
     if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
-      row = msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
+      row = hush ? hushEl(m, run) : msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
     }
     if (boundary || unread) row.dataset.separator = unread ? 'New messages' : day(m);
     else delete row.dataset.separator;
@@ -2830,7 +2843,7 @@ async function showProfile(username, anchor = null) {
     if (v) try { await api('PUT', `/communities/${S.cur.id}/members/${u.id}/roles`, { roles: roles.filter((ro) => v['r_' + ro.id] === 'on').map((ro) => ro.id) }); refreshMembersSoon(true); toast('Roles updated'); } catch (e) { toast(e.message); }
   };
   const canRole = here && isAdminRole(S.cur.role) && !u.bot, tools = el('div', { className: 'ptools' });
-  if (!u.bot || mine) tools.append(round('more', 'More', (e) => { const from = anchor ?? e.currentTarget; closeDlg(); menu(name, el('div', {}, el('div', { className: 'row' }, btn('Copy username', () => { closeDlg(); copyText(u.username); }), canRole ? btn('Manage roles', then(setRoles)) : null, u.friend === 'yes' ? btn('Remove friend', then(async () => { try { await api('DELETE', '/friends/' + u.id); toast('Removed'); } catch (x) { toast(x.message); } })) : null), mine ? null : el('div', { className: 'row' }, btn('Block', then(() => blockUser(u)), 'danger'), btn('Report', then(() => reportUser(u)), 'danger'))), from); }));
+  if (!u.bot || mine) tools.append(round('more', 'More', (e) => { const from = anchor ?? e.currentTarget; closeDlg(); menu(name, el('div', {}, el('div', { className: 'row' }, btn('Copy username', () => { closeDlg(); copyText(u.username); }), canRole ? btn('Manage roles', then(setRoles)) : null, u.friend === 'yes' ? btn('Remove friend', then(async () => { try { await api('DELETE', '/friends/' + u.id); toast('Removed'); } catch (x) { toast(x.message); } })) : null), mine ? null : el('div', { className: 'row' }, S.blocked.has(u.id) ? btn('Unblock', then(async () => { try { await api('DELETE', '/blocks/' + u.id); await loadBlocks(); await refresh(); toast('Unblocked ' + u.username); } catch (e) { toast(e.message); } })) : btn('Block', then(() => blockUser(u)), 'danger'), btn('Report', then(() => reportUser(u)), 'danger'))), from); }));
   tools.append(round('close', 'Close', closeDlg));
   const befriend = async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); again(); } catch (e) { guestFirst(e, `add ${name} as a friend`, befriend); } };
   const acts = mine ? [btn('Edit profile', then(editProfile), 'btn'), u.og ? btn('Share my OG card', then(() => ogCard(u)), 'ghost') : null, btn('Settings', then(() => $('#settings').click()), 'ghost')] : u.bot ? [] : [btn('Message', () => startDmWith(u.username), 'btn'), u.friend === 'yes' ? null : u.friend === 'asked' ? el('button', { type: 'button', className: 'ghost', disabled: true, textContent: 'Request sent' }) : btn(u.friend === 'asks' ? 'Accept friend' : 'Add friend', befriend)];
@@ -3236,8 +3249,8 @@ $('#settings').onclick = async () => {
       section('Signed-in devices'),
       ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
       section('Blocked users'),
-      ...(blocks.length ? blocks.map((b) => item(el('span', { textContent: b.username }), btn('Unblock', async () => { await api('DELETE', '/blocks/' + b.id); fill(); }))) : [el('p', { className: 'fine', textContent: 'No one blocked.' })]),
-      btn('Block a user…', async () => { closeDlg(); const v = await ask('Block a user', [{ name: 'u', label: 'Username', max: 32 }], { ok: 'Block' }); if (v) { try { const u = await api('GET', '/users/' + encodeURIComponent(v.u)); await api('POST', '/blocks/' + u.id); toast('Blocked ' + u.username); } catch (er) { toast(er.message); } } }),
+      ...(blocks.length ? blocks.map((b) => item(el('span', { textContent: b.username }), btn('Unblock', async () => { await api('DELETE', '/blocks/' + b.id); await loadBlocks(); fill(); }))) : [el('p', { className: 'fine', textContent: 'No one blocked.' })]),
+      btn('Block a user…', async () => { closeDlg(); const v = await ask('Block a user', [{ name: 'u', label: 'Username', max: 32 }], { ok: 'Block' }); if (v) { try { const u = await api('GET', '/users/' + encodeURIComponent(v.u)); await api('POST', '/blocks/' + u.id); await loadBlocks(); toast('Blocked ' + u.username); } catch (er) { toast(er.message); } } }),
       section('Connected apps'),
       ...(connected.length ? connected.map((a) => item(el('span', { textContent: `${a.name} · since ${new Date(a.createdAt).toLocaleDateString()}` }), btn('Disconnect', async () => { try { await api('DELETE', `/oauth/apps/${a.id}/connection`); toast('Disconnected'); } catch (e) { toast(e.message); } fill(); }, 'danger'))) : [el('p', { className: 'fine', textContent: 'Apps you log in to with Converune appear here.' })]),
       section('Developers'),
@@ -3306,7 +3319,7 @@ function inQuietHours() {
   return a <= b ? cur >= a && cur < b : cur >= a || cur < b;
 }
 function onIncoming(m) {
-  if (m.authorId === S.me.id) return;
+  if (m.authorId === S.me.id || S.blocked.has(m.authorId)) return;
   const here = S.chan?.id === m.channelId && !document.hidden && atPresent();
   if (here) { markRead(); return; }
   let list = S.dms.find((d) => d.channelId === m.channelId), isDm = !!list, ch = null;
@@ -3395,6 +3408,7 @@ function connect() {
         break;
       case 'channel.create': case 'channel.delete': case 'dm.request': case 'dm.create': case 'mls.pending': case 'mls.welcome': await refresh(); if (e.type === 'dm.request' && S.chan?.dmId) composerState(S.chan); break;
       case 'community.removed': for (const ch of S.communities.find(c => c.id === e.communityId)?.channels ?? []) forgetChannel(ch.id); S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
+      case 'blocks': await loadBlocks(); await refresh(); break;
       case 'typing': onTyping(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembersSoon(); break;
@@ -3465,7 +3479,7 @@ function updateForwarding(v) {
 }
 function adjustForwardAudio(v) {
   for (const [audio,id] of v?.receivers ?? []) {
-    setSink(audio); audio.volume *= userVol(id); audio.muted = S.mic.deaf;
+    setSink(audio); audio.volume *= userVol(id); audio.muted = S.mic.deaf || S.blocked.has(id);
   }
 }
 async function startForwarding(v) {
@@ -3568,7 +3582,7 @@ function applyMic() {
     const open = !S.mic.muted && !S.mic.deaf && (!prefs.ptt || v.pttDown) && (!v.stage || v.speakers.has(S.me.id));
     v.stream.getAudioTracks().forEach((t) => { t.enabled = open; });
     updateForwarding(v); adjustForwardAudio(v);
-    for (const p of v.peers.values()) p.audio.muted = S.mic.deaf;
+    for (const p of v.peers.values()) p.audio.muted = S.mic.deaf || S.blocked.has(p.id); // iPhones do not let a page change the volume, but muting works
     for (const t of v.tiles.values()) if (!t.local) { const vid = t.el.querySelector('video'); if (vid) vid.muted = S.mic.deaf; }
   }
   updateMicUI();
@@ -3604,7 +3618,7 @@ async function switchMic() {
 }
 function applySpeaker() { adjustForwardAudio(S.voice); for (const p of S.voice?.peers.values() ?? []) setSink(p.audio); for (const t of S.voice?.tiles.values() ?? []) { const vid = t.el.querySelector('video'); if (vid && !t.local) setSink(vid); } }
 // --- peer connections ---
-const userVol = (id) => { const v = prefs.vol?.[id]; return typeof v === 'number' && v >= 0 && v <= 1 ? v : 1; };
+const userVol = (id) => { if (S.blocked.has(id)) return 0; const v = prefs.vol?.[id]; return typeof v === 'number' && v >= 0 && v <= 1 ? v : 1; };
 async function volumeDialog(id) {
   const name = S.names.get(id) ?? 'someone';
   const slider = el('input', { type: 'range', min: '0', max: '100', value: String(Math.round(userVol(id) * 100)), 'aria-label': 'Volume for ' + name });
@@ -3622,7 +3636,7 @@ function makePeer(id) {
   const v = S.voice; if (!v) return null;
   if (v.peers.has(id)) return v.peers.get(id);
   const pc = v.solo ? noPath() : new RTCPeerConnection({ iceServers: v.iceServers, iceTransportPolicy: v.hide ? 'relay' : 'all' });
-  const audio = el('audio', { autoplay: true }); audio.muted = S.mic.deaf; audio.volume = userVol(id); setSink(audio); $('#audio').append(audio);
+  const audio = el('audio', { autoplay: true }); audio.muted = S.mic.deaf || S.blocked.has(id); setSink(audio); audio.volume *= userVol(id); $('#audio').append(audio);
   const peer = { id, pc, audio, own: crypto.randomUUID(), tries: 0, direct: null, queue: [], meta: new Map(), senders: new Map(), micSenders: [], making: false, ignore: false, polite: S.me.id < id };
   v.peers.set(id, peer);
   peer.micSenders = v.stream.getTracks().map((t) => pc.addTrack(t, v.stream));
