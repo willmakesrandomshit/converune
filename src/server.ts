@@ -27,7 +27,7 @@ const VOICE_CAP = 8;
 const MAX_UPLOAD = 25 * 1024 * 1024;
 const USER_QUOTA = 500 * 1024 * 1024;
 const KEEP_FREE = 15 * 1024 ** 3; // uploads stop before the server's disk is full
-const SESSION_TTL = 30 * 24 * 3600_000;
+const DAY = 24 * 3600_000, SESSION_TTL = 30 * DAY, GUEST_TTL = 365 * DAY; // since the last visit. A guest has no other way back in, so theirs lasts much longer
 
 import {passkeys} from './passkeys.ts';
 import { createBridge } from './bridge.ts';
@@ -319,6 +319,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent) VALUES (?,?,?,?,?)', sha(token), uid, now(), ttl ? now() + ttl : null, ua?.slice(0, 200) ?? null);
     return token;
   }
+  /** Being here keeps a sign-in alive. Written at most once a day; bots' keys have no end and are left alone. */
+  function keepSession(tokenHash: string, uid: string) {
+    const until = now() + (isGuest(uid) ? GUEST_TTL : SESSION_TTL); run('UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at IS NOT NULL AND ABS(expires_at - ?) > ?', until, tokenHash, until, DAY);
+  }
+  // Guests from before this was so.
+  run('UPDATE sessions SET expires_at = created_at + ?1 WHERE expires_at IS NOT NULL AND expires_at < created_at + ?1 AND expires_at > ?2 AND user_id IN (SELECT u.id FROM users u WHERE u.pw_unset = 1 AND u.email IS NULL AND u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id))', GUEST_TTL, now());
   // Disappearing messages: after this many hours the rows and files are gone from the server, and open apps drop them too.
   const EXPIRY = [0, 1, 24, 168, 720];
   function setExpiry(chId: string, hours: unknown) {
@@ -901,6 +907,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200,await keys!.enrollment(user.id,u.username,user.token_hash)];
     }
     if (method === 'POST' && path === '/logout') { run('DELETE FROM sessions WHERE token_hash = ?', user.token_hash); dropSessionSockets(user.token_hash); return [200, { ok: true }]; }
+    if (method === 'GET' && path === '/me' && !user.is_bot) keepSession(user.token_hash, user.id);
     if (method === 'GET' && path === '/me') { const p = phase(); if (p && !user.is_bot) setBadge(user.id, p); } // being here is what earns it
     if (method === 'GET' && path === '/me') return [200, { user: me(fullUser()) }];
     if (method === 'PUT' && path === '/me/status') {
@@ -3154,6 +3161,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           if (!u) return void ws.close(4401, 'unauthorized');
           c.userId = u.id; c.tokenHash = sha(m.token);
           const n = (online.get(u.id) ?? 0) + 1; online.set(u.id, n);
+          if (!u.is_bot) keepSession(u.token_hash, u.id);
           send(ws, { type: 'ready', user: { id: u.id, username: u.username }, build });
           if (n === 1) presence(u.id, true);
           return;
