@@ -39,6 +39,14 @@ export async function decryptFile(blob, keyB64) {
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: blob.slice(0, 12) }, key, blob.slice(12)));
 }
 
+// Keys that wait on the server for somebody to use them have an end date. The library's own choice is two weeks, far too short for people who
+// are away for a while; four months is the most it accepts from others. A device renews its keys every month it is used.
+const DAY = 86400, lifetime = () => { const t = Math.floor(Date.now() / 1000); return { notBefore: BigInt(t - DAY), notAfter: BigInt(t + 115 * DAY) }; };
+const inTime = (kp) => { const l = kp.leafNode.lifetime, t = BigInt(Math.floor(Date.now() / 1000)); return !l || (l.notBefore <= t && l.notAfter > t + 60n); };
+const opened = (p) => { const msg = decode(mlsMessageDecoder, base64ToBytes(p.keyPackage)); return msg?.wireformat === wireformats.mls_key_package ? msg.keyPackage : null; };
+/** Keys past their date cannot be used to let somebody in. That device lets itself in instead, the next time it is opened. */
+const usable = (packages) => packages.filter((p) => { const kp = opened(p); return !kp || inTime(kp); });
+
 export function memoryStore() {
   const m = new Map();
   return { async get(k) { return m.get(k); }, async set(k, v) { m.set(k, v); }, async del(k) { m.delete(k); }, _map: m };
@@ -63,14 +71,14 @@ export class E2EE {
   /** Keep a pool of single-use key packages on the server so others can add this device to groups. */
   async replenish() {
     const st = await this.api('GET', `/e2ee/devices/${this.deviceId}/keypackages`);
-    if (st.registered && st.unused >= 10) return;
+    if (st.registered && st.unused >= 10 && st.newest > Date.now() - 30 * DAY * 1000) return;
     const made = [];
-    for (let i = 0; i < 25; i++) made.push(await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl }));
+    for (let i = 0; i < 25; i++) made.push(await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl, lifetime: lifetime() }));
     const stored = (await this.store.get('kps')) ?? [];
     for (const k of made) stored.push({ pub: encode(keyPackageEncoder, k.publicPackage), priv: encode(privateKeyPackageEncoder, k.privatePackage) });
-    await this.store.set('kps', stored); // persist private halves BEFORE publishing the public halves
+    await this.store.set('kps', stored.slice(-150)); // persist private halves BEFORE publishing the public halves
     const wire = made.map((k) => bytesToBase64(encode(mlsMessageEncoder, { keyPackage: k.publicPackage, wireformat: wireformats.mls_key_package, version: protocolVersions.mls10 })));
-    await this.api('PUT', `/e2ee/devices/${this.deviceId}/keypackages`, { keyPackages: wire });
+    await this.api('PUT', `/e2ee/devices/${this.deviceId}/keypackages`, { keyPackages: wire, replace: !(st.newest > Date.now() - 30 * DAY * 1000) }); // older ones that nobody used are not handed out any more
   }
 
   _lock(id, fn) {
@@ -98,12 +106,12 @@ export class E2EE {
   /** Creator: build the MLS group for a freshly created DM/group chat and publish the Welcome. */
   async setupGroup(dm) {
     const others = dm.members.filter((m) => m.id !== this.userId);
-    const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl });
+    const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl, lifetime: lifetime() });
     let state = await createGroup({ context: this.ctx, groupId: te.encode(dm.id), keyPackage: me.publicPackage, privateKeyPackage: me.privatePackage });
     const proposals = [], devices = [];
     for (const o of others) {
-      const { packages } = await this.api('GET', `/e2ee/users/${encodeURIComponent(o.username)}/keypackages`);
-      if (!packages.length) throw new Error(`${o.username} has not set up encryption yet. They need to open Converune once while signed in.`);
+      const { packages: all, devices: known } = await this.api('GET', `/e2ee/users/${encodeURIComponent(o.username)}/keypackages`), packages = usable(all);
+      if (!known) throw new Error(`${o.username} has not set up encryption yet. They need to open Converune once while signed in.`);
       for (const p of packages) {
         const msg = decode(mlsMessageDecoder, base64ToBytes(p.keyPackage));
         if (!msg || msg.wireformat !== wireformats.mls_key_package) throw new Error('malformed key package');
@@ -118,7 +126,7 @@ export class E2EE {
     // Kept aside until the server accepts it: another tab or device may have finished first, and its keys must not be overwritten.
     const info = await this._info(state), kept = encode(clientStateEncoder, state);
     await this.store.set('setup:' + dm.id, { info, state: kept });
-    try { await this.api('POST', `/dms/${dm.id}/mls`, { welcome: bytesToBase64(encode(mlsMessageEncoder, r.welcome)), devices, info }); }
+    try { await this.api('POST', `/dms/${dm.id}/mls`, { welcome: r.welcome ? bytesToBase64(encode(mlsMessageEncoder, r.welcome)) : undefined, devices, info }); }
     catch (e) { if (e.status !== 409) throw e; await this.syncWelcomes(); if (!await this.joinSelf(dm.id)) throw e; return; }
     await this.store.set('grp:' + dm.id, kept); await this.store.del('setup:' + dm.id);
   }
@@ -179,7 +187,7 @@ export class E2EE {
         const setup = await this.store.get('setup:' + id); if (setup) { await this.store.del('setup:' + id); if (setup.info === got.info) return adopt(setup.state); }
         const msg = decode(mlsMessageDecoder, base64ToBytes(got.info));
         if (msg?.wireformat !== wireformats.mls_group_info || td.decode(msg.groupInfo.groupContext.groupId) !== id || Number(msg.groupInfo.groupContext.epoch) !== got.epoch) throw new Error('The keys for this conversation do not match it');
-        const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl });
+        const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl, lifetime: lifetime() });
         const enter = (resync) => joinGroupExternal({ context: this.ctx, groupInfo: msg.groupInfo, keyPackage: me.publicPackage, privateKeys: me.privatePackage, resync });
         const mineIn = (st) => E2EE.leaves(st).filter((l) => td.decode(l.credential.identity) === this.identity).length;
         let { commit, newState } = await enter(false);
@@ -197,13 +205,13 @@ export class E2EE {
   }
   /** Nobody left the public half of the keys and the devices that had them are not here: begin again, for every device each member has. */
   async _restart(id, got) {
-    const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl });
+    const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl, lifetime: lifetime() });
     let state = await createGroup({ context: this.ctx, groupId: te.encode(id), keyPackage: me.publicPackage, privateKeyPackage: me.privatePackage });
     while (Number(state.groupContext.epoch) < got.epoch) { const r = await createCommit({ context: this.ctx, state }); state = r.newState; r.consumed?.forEach(zeroOutUint8Array); }
     const proposals = [], devices = [];
     for (const p of got.people ?? []) {
       const { packages } = await this.api('GET', `/e2ee/users/${encodeURIComponent(p.username)}/keypackages`).catch((e) => { if (e.status === 404) return { packages: [] }; throw e; });
-      for (const k of packages) {
+      for (const k of usable(packages)) {
         if (k.deviceId === this.deviceId) continue;
         const msg = decode(mlsMessageDecoder, base64ToBytes(k.keyPackage));
         if (msg?.wireformat !== wireformats.mls_key_package || td.decode(msg.keyPackage.leafNode.credential.identity) !== `${p.id}.${k.deviceId}`) continue;
@@ -288,7 +296,7 @@ export class E2EE {
   // One MLS group per community. The server orders messages and commits by epoch; every message names its epoch,
   // so a client replays "messages of epoch N, then the commit that ends epoch N" and never needs old keys.
   async createCommunityGroup(cid) {
-    const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl });
+    const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl, lifetime: lifetime() });
     const state = await createGroup({ context: this.ctx, groupId: te.encode(cid), keyPackage: me.publicPackage, privateKeyPackage: me.privatePackage });
     await this._save(cid, state);
     await this.api('POST', `/communities/${cid}/mls/init`, {});
@@ -367,7 +375,7 @@ export class E2EE {
         for (const p of waiting) {
           const { packages } = await this.api('GET', `/e2ee/users/${encodeURIComponent(p.username)}/keypackages`);
           let ok = 0;
-          for (const k of packages) {
+          for (const k of usable(packages)) {
             const msg = decode(mlsMessageDecoder, base64ToBytes(k.keyPackage));
             if (!msg || msg.wireformat !== wireformats.mls_key_package) continue;
             if (td.decode(msg.keyPackage.leafNode.credential.identity) !== `${p.id}.${k.deviceId}`) continue;
@@ -501,7 +509,7 @@ export class E2EE {
       });
       if (action !== 'remove') {
         const {packages} = await this.api('GET',`/e2ee/users/${encodeURIComponent(username)}/keypackages?device=${encodeURIComponent(device)}`);
-        if (!packages.length) throw Error('Open the other device to refresh its encryption setup');
+        if (!usable(packages).length) throw Error('Open the other device to refresh its encryption setup');
         const msg = decode(mlsMessageDecoder,base64ToBytes(packages[0].keyPackage));
         if (td.decode(msg.keyPackage.leafNode.credential.identity) !== target) throw Error('Device identity mismatch');
         proposals.push(await processKeyPackage({context:this.ctx,state,keyPackage:msg.keyPackage}));
@@ -521,7 +529,8 @@ export class E2EE {
       await this._syncDm(id);
       const state = await this._load(id), epoch = Number(state.groupContext.epoch);
       const {userId,packages} = await this.api('GET',`/e2ee/users/${encodeURIComponent(username)}/keypackages`+(device?'?device='+encodeURIComponent(device):''));
-      const p = packages[0];
+      const p = usable(packages)[0];
+      if (!p && packages.length) throw Error(username + ' has been away for a while. They need to open Converune once before you can add them.');
       if (!p || (device && (device !== p.deviceId || this.userId !== userId))) throw Error('No matching encryption device');
       const msg = decode(mlsMessageDecoder,base64ToBytes(p.keyPackage));
       const ident = userId+'.'+p.deviceId;

@@ -2325,22 +2325,22 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`kp:${user.id}`, 30, 3600_000);
       const dev = one<any>('SELECT * FROM devices WHERE id = ?', r![1]);
       if (dev && dev.user_id !== user.id) throw new HttpError(403, 'not your device');
-      const list = (await jbody(req)).keyPackages;
+      const b = await jbody(req), list = b.keyPackages;
       if (!Array.isArray(list) || !list.length || list.length > 50 || list.some((x: unknown) => typeof x !== 'string' || x.length > 30_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(x))) throw new HttpError(400, 'invalid key packages');
       if (!dev) {
         // Browsers that cleared their storage leave dead devices behind; the one unused for longest makes room.
         if (one<{ n: number }>('SELECT COUNT(*) AS n FROM devices WHERE user_id = ?', user.id)!.n >= 10) run('DELETE FROM devices WHERE id = (SELECT id FROM devices WHERE user_id = ? ORDER BY MAX(last_seen, created_at) LIMIT 1)', user.id);
         run('INSERT INTO devices (id, user_id, created_at, last_seen) VALUES (?,?,?,?)', r![1], user.id, now(), now());
       }
-      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', r![1])!.n + list.length > 200) throw new HttpError(409, 'enough key packages already stored');
-      tx(() => { for (const x of list) run('INSERT INTO key_packages (device_id, user_id, data) VALUES (?,?,?)', r![1], user.id, Buffer.from(x, 'base64')); });
+      if (!b.replace && one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', r![1])!.n + list.length > 200) throw new HttpError(409, 'enough key packages already stored');
+      tx(() => { if (b.replace) run('DELETE FROM key_packages WHERE device_id = ? AND used = 0', r![1]); for (const x of list) run('INSERT INTO key_packages (device_id, user_id, data, created_at) VALUES (?,?,?,?)', r![1], user.id, Buffer.from(x, 'base64'), now()); });
       return [200, { ok: true }];
     }
     if (method === 'GET' && m(`/e2ee/devices/${ID}/keypackages`)) {
       const dev = one<any>('SELECT * FROM devices WHERE id = ?', r![1]);
       if (dev && dev.user_id !== user.id) throw new HttpError(403, 'not your device');
       if (dev) run('UPDATE devices SET last_seen = ? WHERE id = ?', now(), dev.id);
-      return [200, { registered: !!dev, unused: dev ? one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', dev.id)!.n : 0 }];
+      return [200, { registered: !!dev, unused: dev ? one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', dev.id)!.n : 0, newest: dev ? one<any>('SELECT MAX(created_at) AS t FROM key_packages WHERE device_id = ? AND used = 0', dev.id)?.t ?? 0 : 0 }];
     }
     if (method === 'GET' && m('/e2ee/users/([A-Za-z0-9_]{3,32})/keypackages')) {
       lim(`kpfetch:${user.id}`, 400, 3600_000);
@@ -2356,7 +2356,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           packages.push({ deviceId: d.id, keyPackage: Buffer.from(kp.data).toString('base64') });
         }
       });
-      return [200, { userId: tu.id, packages }];
+      return [200, { userId: tu.id, packages, devices: one<{ n: number }>('SELECT COUNT(*) AS n FROM devices WHERE user_id = ?', tu.id)!.n }];
     }
     if (m(`/e2ee/${ID}/recovery`) && ['POST','DELETE','GET'].includes(method)) {
       const cid = r![1], body = method === 'POST' ? await jbody(req) : {};
@@ -2517,18 +2517,19 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!c.e2ee || c.owner_id !== user.id) throw new HttpError(403, 'only the creator can set up encryption');
       if (c.mls_ready) throw new HttpError(409, 'encryption is already set up');
       const b = await jbody(req);
-      if (typeof b.welcome !== 'string' || b.welcome.length > 400_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.welcome) || !Array.isArray(b.devices) || !b.devices.length || b.devices.length > 100) throw new HttpError(400, 'invalid welcome');
+      // Somebody whose waiting keys have run out is left out of the welcome. With `info` their device lets itself in when it is next opened.
+      if (!Array.isArray(b.devices) || b.devices.length > 100 || (!b.devices.length && !b.info) || (b.devices.length ? typeof b.welcome !== 'string' || b.welcome.length > 400_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.welcome) : b.welcome !== undefined)) throw new HttpError(400, 'invalid welcome');
       const covered = new Set<string>();
       const devs = [...new Set<string>(b.devices.map(String))].map((id) => {
         const d = one<any>('SELECT * FROM devices WHERE id = ?', id);
         if (!d || d.user_id === user.id || !one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ?', c.id, d.user_id)) throw new HttpError(400, 'welcome addresses a device that is not a member');
         covered.add(d.user_id); return d.id as string;
       });
-      for (const mm of all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', c.id, user.id)) if (!covered.has(mm.user_id)) throw new HttpError(400, 'every member needs at least one device in the group');
+      for (const mm of all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', c.id, user.id)) if (!covered.has(mm.user_id) && !(b.info && one('SELECT 1 FROM devices WHERE user_id = ?', mm.user_id))) throw new HttpError(400, 'every member needs at least one device in the group');
       if (b.info !== undefined && (typeof b.info !== 'string' || b.info.length > 900_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.info))) throw new HttpError(400, 'invalid data');
-      const data = Buffer.from(b.welcome, 'base64');
+      const data = Buffer.from(b.welcome ?? '', 'base64');
       tx(() => { if (b.info) run('INSERT OR REPLACE INTO mls_info (community_id, epoch, data) VALUES (?,1,?)', c.id, Buffer.from(b.info, 'base64')); for (const d of devs) run('INSERT INTO welcomes (community_id, device_id, data, created_at) VALUES (?,?,?,?)', c.id, d, data, now()); run('UPDATE communities SET mls_ready = 1 WHERE id = ?', c.id); });
-      for (const uid of covered) notifyUser(uid, { type: 'dm.create', dm: dmShape(c, uid) });
+      for (const mm of all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', c.id, user.id)) notifyUser(mm.user_id, { type: 'dm.create', dm: dmShape(c, mm.user_id) });
       return [200, { ok: true }];
     }
     if (method === 'GET' && path === '/e2ee/welcomes') {

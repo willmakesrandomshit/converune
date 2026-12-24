@@ -140,7 +140,7 @@ const COLUMNS: [string, string, string][] = [
   ['users', 'display_name', 'TEXT'], ['users', 'pronouns', 'TEXT'], ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'recovery_hash', 'TEXT'],
-  ['attachments','backend',"TEXT NOT NULL DEFAULT 'disk'"], ['attachments', 'w', 'INTEGER'], ['attachments', 'h', 'INTEGER'],
+  ['key_packages', 'created_at', 'INTEGER NOT NULL DEFAULT 0'], ['attachments','backend',"TEXT NOT NULL DEFAULT 'disk'"], ['attachments', 'w', 'INTEGER'], ['attachments', 'h', 'INTEGER'],
   ['device_requests','reviewer','TEXT'],
   ['mls_commits','device_change','TEXT'],
   ['members','dm_join_epoch','INTEGER NOT NULL DEFAULT 1'], ['welcomes','dm_epoch','INTEGER NOT NULL DEFAULT 1'],

@@ -35,3 +35,5 @@
 - Child safety reports go to platform admins only (a community's own admins may be who the report is about), block the person for the reporter, and email the operator without names or content. Two reports from established accounts stop someone from starting new conversations until an admin closes them.
 
 **Leaving a group chat:** the server stops handing over messages at once, but the group's keys are not renewed at that moment, so somebody who left and also got hold of the server's stored ciphertext could still read messages until the keys next change. Encrypted communities do renew their keys when somebody leaves. A group chat's name is visible to the server.
+
+**Waiting keys:** a device's one-time key packages last 115 days and are renewed every 30 days it is used. If a person's have run out, a new conversation starts without their device, which then joins by itself (an external commit) when it is next opened.
