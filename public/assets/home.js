@@ -1,8 +1,10 @@
 import { runeSvg } from './rune.js';
 import { carry } from './carry.js';
+import { snowSeason } from './snow.js';
 carry().then((signedIn) => { if (signedIn) location.reload(); });
 const $ = (s) => document.querySelector(s), BASE = $('meta[name=base]').content;
 document.documentElement.classList.add('js');
+let wants = {}; try { wants = JSON.parse(localStorage.getItem('cc_prefs') || '{}'); } catch { /* nothing saved here */ } document.documentElement.classList.toggle('snowy', snowSeason() && wants.snow !== false);
 
 // ---------- your name, your rune, and in ----------
 const name = $('#enterName'), stone = $('#stone'), note = $('#enterNote'), usual = note.textContent;

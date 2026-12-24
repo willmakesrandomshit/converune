@@ -9,6 +9,7 @@ import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
 import { BADGES, besideName, known, pin, COMMUNITY_BADGES, communityPin } from './badges.js';
 import { carry, forgetOld } from './carry.js';
+import { snowSeason, isGreeting, snowfall } from './snow.js';
 await carry(); // before anything reads what this browser has saved
 let localIndex;
 const BASE = document.querySelector('meta[name=base]').content;
@@ -26,14 +27,23 @@ function el(tag, props = {}, ...kids) {
 
 // ---------- preferences (local only) ----------
 const PREFS_KEY = 'cc_prefs';
-const prefs = Object.assign({ linkPreviews: false, vol: {}, theme: 'auto', accent: '', density: 'comfortable', font: 'sans', scale: '100', sidebar: '252', motion: 'auto', notify: 'all', quietFrom: '', quietTo: '', muted: [], members: true, ptt: false, pttKey: 'Backquote', pttRelease: 250, micId: '', speakerId: '', camId: '', echo: true, noise: true, agc: true, volume: 100 }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
+const prefs = Object.assign({ linkPreviews: false, vol: {}, theme: 'auto', accent: '', density: 'comfortable', font: 'sans', scale: '100', sidebar: '252', motion: 'auto', snow: true, notify: 'all', quietFrom: '', quietTo: '', muted: [], members: true, ptt: false, pttKey: 'Backquote', pttRelease: 250, micId: '', speakerId: '', camId: '', echo: true, noise: true, agc: true, volume: 100 }, JSON.parse(localStorage.getItem(PREFS_KEY) || '{}'));
 function applyPrefs() {
   const h = document.documentElement;
   h.style.fontSize = prefs.scale + '%'; h.style.setProperty('--rail-width', prefs.sidebar + 'px');
   if (prefs.theme === 'midnight') prefs.theme = 'dark'; // Midnight became the default dark theme
   h.dataset.theme = prefs.theme; h.dataset.density = prefs.density; h.dataset.font = prefs.font; h.dataset.motion = prefs.motion;
   if (prefs.accent && prefs.theme !== 'contrast') h.style.setProperty('--ember', prefs.accent); else h.style.removeProperty('--ember');
+  letItSnow();
 }
+/** Christmas: the hat is for everybody who wants it, falling snow only where motion is welcome and never under High contrast text. */
+let snow = null; const still = matchMedia('(prefers-reduced-motion: reduce)'), greeted = new Set(); still.addEventListener('change', () => letItSnow());
+function letItSnow() {
+  const on = snowSeason() && prefs.snow; document.documentElement.classList.toggle('snowy', on);
+  const fall = on && !still.matches && prefs.motion !== 'reduce' && prefs.theme !== 'contrast'; if (fall) snow ??= snowfall($('#chat'));
+  snow?.on(fall); if (fall) snow.look();
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => letItSnow()); setInterval(letItSnow, 600_000); // it stops by itself after New Year's Day, also in a tab left open
 function savePrefs() { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); applyPrefs(); tellWants(); }
 applyPrefs();
 // ---------- icons (inline SVG, drawn for this project; no icon font or third-party files) ----------
@@ -1491,6 +1501,7 @@ function render() {
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
     const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author)].join(':');
     if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
+      if (!hush && m.content && arrivedLive.has(m.id) && !greeted.has(m.id)) { greeted.add(m.id); if (isGreeting(m.content)) snow?.burst(); }
       row = hush ? hushEl(m, run) : msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
     }
     if (boundary || unread) row.dataset.separator = unread ? 'New messages' : day(m);
@@ -3208,6 +3219,7 @@ $('#settings').onclick = async () => {
       lab('Channel sidebar', sel('sidebar', ['212','252','292','332'].map(n => [n,n+' px']), prefs.sidebar)),
       lab('Font', sel('font', [['serif', 'Serif'], ['sans', 'Sans-serif'], ['mono', 'Monospace']], prefs.font)),
       lab('Motion', sel('motion', [['auto', 'Follow system'], ['reduce', 'Reduce motion']], prefs.motion)),
+      ...(snowSeason() ? [el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: prefs.snow, onchange: (e) => { prefs.snow = e.target.checked; savePrefs(); } }), ' Snow and a Christmas hat, until New Year')] : []),
       ...voiceSettings(sel, lab),
       section('Privacy'),
       el('label',{className:'check'},el('input',{type:'checkbox',checked:!!recalled('search','enabled'),onchange:async e => {

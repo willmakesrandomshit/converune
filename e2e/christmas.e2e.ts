@@ -1,0 +1,26 @@
+// Christmas: snow behind the chat, a hat, a flurry for everybody in the channel, an off switch, and gone after New Year.
+import assert from 'node:assert/strict';
+import { chromium } from 'playwright'; import { createApp } from '../src/server.ts'; import { call, reg } from '../test/helpers.ts';
+const S = process.env.SHOTS, app = await createApp({ rateLimit: false }), base = `http://localhost:${app.port}`, a = await reg(base, 'mia_m'), z = await reg(base, 'leo_l'), b = await chromium.launch(), errors: string[] = [];
+const open = async (c: string, date: string, token: string | null, size = { width: 1280, height: 800 }, extra = {}, prefs = {}) => { const x = await b.newContext({ viewport: size, ...extra }), p = await x.newPage(); p.setDefaultTimeout(8000); p.on('pageerror', (e) => errors.push(e.message)); await p.clock.setFixedTime(new Date(date)); await p.addInitScript(([t, q]: any) => { if (t) localStorage.setItem('cc_token', t); if (!localStorage.getItem('cc_prefs')) localStorage.setItem('cc_prefs', q); }, [token, JSON.stringify(prefs)]); await p.goto(base + c); return p; };
+const falling = (p: any) => p.locator('#snow').count(), hat = (p: any) => p.evaluate(() => document.documentElement.classList.contains('snowy')), flurry = (p: any) => p.waitForSelector('#snow.over', { state: 'attached', timeout: 6000 });
+const eve = '2026-12-24T12:00:00';
+for (const secret of [false, true]) { // plain and encrypted runes
+  const c = (await call(base, 'POST', '/communities', a.token, { name: secret ? 'Secret Santa' : 'The Gang', encrypted: secret })).data, code = (await call(base, 'POST', `/communities/${c.id}/invites`, a.token, {})).data.code;
+  const p = await open('/app', eve, a.token, undefined, { colorScheme: secret ? 'light' : 'dark' }); await p.waitForSelector('#text:enabled'); await call(base, 'POST', `/invites/${code}/join`, z.token); const q = await open('/app', eve, z.token, { width: 390, height: 780 }, { hasTouch: true, isMobile: true }); await q.waitForSelector('#text:enabled');
+  for (const x of [p, q]) { assert.equal(await falling(x), 1); assert.equal(await hat(x), true); }
+  const say = async (t: string) => { await p.fill('#text', t); await p.press('#text', 'Enter'); await q.waitForSelector(`#msgs li:has-text("${t}")`); };
+  await say('christmas is tomorrow'); await p.waitForTimeout(400); for (const x of [p, q]) assert.equal(await x.locator('#snow.over').count(), 0, 'only a greeting sets it off');
+  const seen = [flurry(p), flurry(q)]; await say('Merry Christmas everyone'); await Promise.all(seen);
+  assert.equal(await p.evaluate(() => { const r = document.querySelector('#text')!.getBoundingClientRect(); return document.elementFromPoint(r.x + 20, r.y + r.height / 2)!.id; }), 'text', 'snow never catches a press');
+  await p.waitForTimeout(700); if (S) { await p.screenshot({ path: `${S}/burst${secret ? '-light' : ''}.png` }); await q.screenshot({ path: `${S}/burst-phone${secret ? '-secret' : ''}.png` }); }
+  await p.waitForSelector('#snow:not(.over)', { state: 'attached', timeout: 15000 }); await p.reload(); await p.waitForSelector('#msgs li:has-text("Merry Christmas everyone")'); await p.waitForTimeout(500); assert.equal(await p.locator('#snow.over').count(), 0, 'an old greeting stays quiet'); if (S) await p.screenshot({ path: `${S}/calm${secret ? '-light' : ''}.png` });
+  if (secret) { // the switch works at once and is remembered
+    await p.click('#settings'); const box = p.locator('label.check', { hasText: 'Snow and a Christmas hat' }).locator('input'); await box.uncheck(); assert.equal(await falling(p), 0); assert.equal(await hat(p), false); await p.reload(); await p.waitForSelector('#text:enabled'); assert.equal(await falling(p), 0); assert.equal(await hat(p), false);
+  }
+  await p.context().close(); await q.context().close();
+}
+for (const [why, extra, prefs] of [['system', { reducedMotion: 'reduce' }, {}], ['setting', {}, { motion: 'reduce' }], ['contrast', {}, { theme: 'contrast' }]] as const) { const p = await open('/app', eve, a.token, undefined, extra, prefs); await p.waitForSelector('#text:enabled'); assert.equal(await falling(p), 0, why); assert.equal(await hat(p), true, why); await p.context().close(); }
+for (const [date, on] of [['2026-11-30T23:00:00', false], ['2027-01-01T20:00:00', true], ['2027-01-02T00:01:00', false]] as const) { const p = await open('/app', date, a.token); await p.waitForSelector('#text:enabled'); assert.equal(await falling(p), on ? 1 : 0, date); await p.click('#settings'); await p.waitForSelector('.themes button'); assert.equal(await p.locator('label.check', { hasText: 'Christmas hat' }).count(), on ? 1 : 0, date); await p.context().close(); const f = await open('/', date, null); assert.equal(await hat(f), on, date); await f.context().close(); }
+if (S) { const f = await open('/', eve, null); await f.waitForTimeout(500); await f.screenshot({ path: `${S}/home.png` }); const g = await open('/app', eve, null); await g.waitForSelector('#auth:not([hidden])'); await g.waitForTimeout(500); await g.screenshot({ path: `${S}/auth.png` }); }
+assert.deepEqual(errors, []); await b.close(); await app.close(); console.log('christmas: snow, hat, flurry in plain and encrypted runes, off switch, gone after New Year OK');
