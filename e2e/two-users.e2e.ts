@@ -411,7 +411,7 @@ try {
   assert.ok(rawVault.text.includes('ciphertext') && !rawVault.text.includes('secret channel hello') && !rawVault.text.includes('encrypted picture'), 'server returns ciphertext only for the encrypted rune');
   assert.ok(!rawVault.pngSig, 'stored image bytes are not a PNG');
   // a member who is removed stops receiving; the others carry on
-  await A.click('#people'); await A.waitForSelector('dialog[open] button:has-text("Kick")'); await A.click('dialog[open] button:has-text("Kick")');
+  await A.click('#people'); await A.waitForSelector('dialog[open] button:has-text("Kick")'); await A.click('dialog[open] button:has-text("Kick")'); await A.waitForSelector('dialog[open] h2:has-text("Kick ")'); await A.click('#dlgCancel'); await A.waitForSelector('dialog[open] h2:has-text("People")'); await A.click('dialog[open] .item button:has-text("Kick")'); await A.waitForSelector('dialog[open] h2:has-text("Kick ")'); await A.click('#dlgOk'); await A.waitForSelector('dialog[open] h2:has-text("People")');
   await A.keyboard.press('Escape');
   await A.fill('#text', 'after the kick'); await A.press('#text', 'Enter');
   await msg(A, 'after the kick').waitFor({ timeout: 10000 });

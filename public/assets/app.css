@@ -929,3 +929,6 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 
 .pickPeople{max-height:min(46vh,380px);overflow:auto;margin:0 0 12px}.pickPeople .chk{display:flex;align-items:center;gap:10px;padding:7px 4px;min-height:44px}.pickPeople .chk small{margin-left:auto;color:var(--on)}
 .pickPeople .chk input{flex:none;width:22px;height:22px;min-height:0;margin:0 4px;accent-color:var(--on)}.pickPeople .chk span:not(.avatar){overflow:hidden;text-overflow:ellipsis}
+
+@media(max-width:700px){dialog .item .acts{gap:8px}dialog .item button{min-height:38px;padding:.3rem .85rem;font-size:.86rem}}
+@media(max-width:700px){.proles button{min-height:36px;min-width:36px;justify-content:center}}

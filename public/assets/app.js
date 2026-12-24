@@ -786,9 +786,9 @@ async function channelPermissions(ch) {
   const [{ roles }, { overrides }] = await Promise.all([api('GET', `/communities/${S.cur.id}/roles`), api('GET', `/channels/${ch.id}/overrides`)]);
   const members = await fetchMembers(S.cur.id);
   const rows = [{ id: 'everyone', name: '@everyone' }, ...roles, ...members.filter(m => m.role === 'member').map(m => ({id:'user:'+m.id,name:'@'+m.username}))], cur = (id) => overrides.find((o) => o.roleId === id) ?? { view: 0, send: 0 };
-  const opts = (name, val) => el('select', { name }, ...[['0', 'Inherit'], ['1', 'Allow'], ['-1', 'Deny']].map(([v, t]) => el('option', { value: v, textContent: t, selected: String(val) === v })));
+  const opts = (name, val, says) => el('select', { name, 'aria-label': says }, ...[['0', 'Inherit'], ['1', 'Allow'], ['-1', 'Deny']].map(([v, t]) => el('option', { value: v, textContent: t, selected: String(val) === v })));
   const grid = el('div', { className: 'permgrid' }, el('b', { textContent: 'Role / member' }), el('b', { textContent: 'View' }), el('b', { textContent: 'Send' }),
-    ...rows.flatMap((r) => [el('span', { textContent: r.name }), opts('v_' + r.id, cur(r.id).view), opts('s_' + r.id, cur(r.id).send)]));
+    ...rows.flatMap((r) => [el('span', { textContent: r.name }), opts('v_' + r.id, cur(r.id).view, `${r.name}: view`), opts('s_' + r.id, cur(r.id).send, `${r.name}: send`)]));
   const v = await ask('Permissions: ' + ch.name, [], { ok: 'Save', needsOk: true, content: el('div', {}, el('p', { className: 'fine', textContent: 'Deny View for @everyone and allow it for a role to make a private channel. Admins and the owner always have access. Hidden channels are withheld by the server; messages in encrypted runes are still encrypted with the rune key shared by every member.' }), grid), });
   if (!v) return;
   const list = rows.map((r) => ({ roleId: r.id, view: Number(v['v_' + r.id] ?? 0), send: Number(v['s_' + r.id] ?? 0) }));
@@ -1816,7 +1816,7 @@ function previewEl(m, col) {
   const url = /https?:\/\/[^\s<]+/.exec(m.content ?? '')?.[0]?.replace(/[.,!?);:]+$/, ''); if (!url) return;
   const card = el('a', { className: 'lpcard', href: url, target: '_blank', rel: 'noopener noreferrer nofollow', hidden: true });
   if (!previews.has(url)) previews.set(url, api('GET', `/preview?url=${encodeURIComponent(url)}`).catch(() => null));
-  previews.get(url).then((p) => { if (!p || (!p.title && !p.description)) return; card.replaceChildren(el('b', { textContent: p.title ?? url }), p.description ? el('span', { textContent: p.description }) : null, el('small', { textContent: p.site ?? new URL(url).hostname }));
+  previews.get(url).then((p) => { if (!p || (!p.title && !p.description)) return; card.replaceChildren(el('b', { textContent: p.title ?? url }), ...(p.description ? [el('span', { textContent: p.description })] : []), el('small', { textContent: p.site ?? new URL(url).hostname }));
     if (p.image) previewPicture(url).then((src) => card.append(el('img', { src, alt: '', loading: 'lazy' })), () => {}); card.hidden = false; });
   col.append(card);
 }
@@ -2905,6 +2905,10 @@ $('#people').onclick = async () => {
   }
   if (S.mode === 'dm' && S.chan?.e2ee && S.e2ee) S.e2ee.fingerprint(S.chan.dmId).then((fp) => verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Everyone in this conversation should see the same code. Compare it in person or over a call you trust; if it differs, someone is not who they appear to be.' }), el('code', { className: 'blk', textContent: fp }))).catch(() => verBox.append(el('p', { className: 'fine', textContent: 'No encryption code is available on this device.' })));
   if (S.mode === 'community' && S.cur?.e2ee && S.e2ee) S.e2ee.memberCodes(S.cur.id).then((codes) => { verBox.append(el('h3', { textContent: 'Verify encryption' }), el('p', { className: 'fine', textContent: 'Each person has a code for their keys. Compare yours with theirs in person or on a call you trust. If a code ever differs, they are not who they appear to be. Codes change when someone adds a new device.' }), ...[...codes].map(([u, c]) => el('div', { className: 'fine' }, `${S.names.get(u) ?? u}: `, el('code', { textContent: c }))), ); }).catch(() => {});
+  const sure = async (title, says, ok, go) => { // one slip of a thumb must not throw anybody out
+    if (await ask(title, [], { needsOk: true, ok, cancel: 'Keep them', content: el('p', { textContent: says }) })) try { await go(); } catch (e) { toast(e.message); }
+    $('#people').click();
+  };
   async function fill() {
     const members = await fetchMembers(id);
     box.replaceChildren(el('p', { className: 'fine', textContent: `${members.filter((m) => m.online).length} of ${members.length} online` }), ...members.map((m) => {
@@ -2913,8 +2917,8 @@ $('#people').onclick = async () => {
       return item(el('span', {}, el('span', { className: 'dot' + (m.online ? ' on' : ''), 'aria-label': m.online ? 'online' : 'offline' }), el('b', { textContent: m.username }), m.bot ? ' [bot]' : '', ` · ${m.role}`, timed ? ' · timed out' : '', m.status ? el('div', { className: 'fine', textContent: m.status }) : null, S.mode === 'community' ? el('div', { className: 'fine', textContent: `Joined ${dayOf(m.joinedAt)} · account made ${dayOf(m.createdAt)}` }) : null),
         !mine && !m.bot ? btn('Message', () => startDmWith(m.username)) : null,
         canMod && !mine && lower ? btn(timed ? 'Lift timeout' : 'Timeout 10m', async () => { await api('POST', `/communities/${id}/members/${m.id}/timeout`, { minutes: timed ? 0 : 10 }).catch((e) => toast(e.message)); fill(); }) : null,
-        canMod && !mine && lower ? btn('Kick', async () => { await api('DELETE', `/communities/${id}/members/${m.id}`).catch((e) => toast(e.message)); fill(); }) : null,
-        canMod && !mine && lower ? btn('Ban', async () => { await api('POST', `/communities/${id}/members/${m.id}/ban`, {}).catch((e) => toast(e.message)); fill(); }, 'danger') : null,
+        canMod && !mine && lower ? btn('Kick', () => sure(`Kick ${m.username}?`, 'They leave the rune now, and can come back with an invite.', 'Kick', () => api('DELETE', `/communities/${id}/members/${m.id}`))) : null,
+        canMod && !mine && lower ? btn('Ban', () => sure(`Ban ${m.username}?`, 'They leave the rune now and cannot come back unless an admin accepts their appeal.', 'Ban', () => api('POST', `/communities/${id}/members/${m.id}/ban`, {})), 'danger') : null,
         isOwner && !mine && m.role !== 'owner' && !m.bot ? btn(m.role === 'admin' ? 'Make member' : 'Make admin', async () => { await api('POST', `/communities/${id}/members/${m.id}/role`, { role: m.role === 'admin' ? 'member' : 'admin' }).catch((e) => toast(e.message)); fill(); }) : null);
     }));
   }
@@ -3125,7 +3129,7 @@ function voiceSettings(sel, lab) {
 const keyName = (c) => ({ Backquote: '` (backtick)', Space: 'Space', ControlLeft: 'Left Ctrl', ControlRight: 'Right Ctrl', ShiftRight: 'Right Shift', AltRight: 'Right Alt', CapsLock: 'Caps Lock' })[c] ?? String(c).replace(/^Key|^Digit/, '');
 const ACCENTS = ['', '#5B86FF', '#7CF2FF', '#3DDC97', '#FF6B8B', '#B58CFF', '#FFB347', '#FF8F5E'];
 $('#settings').onclick = async () => {
-  const box = el('div');
+  const box = el('div'); box.replaceChildren = (...parts) => Element.prototype.replaceChildren.apply(box, parts.filter((x) => x !== null && x !== undefined && x !== false)); // a part that is left out must not show up as the word "null"
   const sel = (name, opts, cur) => el('select', { onchange: (e) => { prefs[name] = e.target.value; savePrefs(); } }, ...opts.map(([v, t]) => el('option', { value: v, textContent: t, selected: v === cur })));
   const lab = (t, input) => el('label', {}, t, input);
   async function fill() {
@@ -3236,9 +3240,10 @@ function settingsLayout(box) {
     if (node.nodeType === 1 && node.tagName === 'H3') { panel = el('section', { className: 'setpanel' }); panels.push([node.textContent.replace(/ · .*/, ''), panel]); pane.append(panel); }
     (panel ?? pane).append(node);
   }
-  const links = panels.map(([t, p]) => el('button', { type: 'button', className: 'navitem', textContent: t, onclick: () => { pane.scrollTo({ top: p.offsetTop - pane.offsetTop - 4, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } }));
-  const mark = () => { const top = pane.scrollTop + 40; let cur = 0; panels.forEach(([, p], i) => { if (p.offsetTop - pane.offsetTop <= top) cur = i; }); links.forEach((l, i) => { const was = l.getAttribute('aria-current') === 'true'; l.setAttribute('aria-current', String(i === cur)); if (i === cur && !was && innerWidth <= 700) l.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); };
-  pane.addEventListener('scroll', mark, { passive: true });
+  let chosen = -1; // the last sections are too short to reach the top, so the one that was pressed counts there
+  const links = panels.map(([t, p], i) => el('button', { type: 'button', className: 'navitem', textContent: t, onclick: () => { chosen = i; mark(); pane.scrollTo({ top: p.offsetTop - pane.offsetTop - 4, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' }); } }));
+  const mark = () => { const top = pane.scrollTop + 40; let cur = 0; panels.forEach(([, p], i) => { if (p.offsetTop - pane.offsetTop <= top) cur = i; }); if (pane.scrollHeight > pane.clientHeight + 4 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 4) cur = chosen > cur ? chosen : chosen < 0 ? panels.length - 1 : cur; links.forEach((l, i) => { const was = l.getAttribute('aria-current') === 'true'; l.setAttribute('aria-current', String(i === cur)); if (i === cur && !was && innerWidth <= 700) l.scrollIntoView({ block: 'nearest', inline: 'nearest' }); }); };
+  pane.addEventListener('scroll', mark, { passive: true }); for (const e of ['pointerdown', 'wheel']) pane.addEventListener(e, () => { chosen = -1; }, { passive: true });
   box.replaceChildren(el('nav', { className: 'setnav', 'aria-label': 'Settings sections' }, ...links), pane);
   box.classList.add('settings'); mark();
 }
