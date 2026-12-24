@@ -217,7 +217,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (String((event as any)?.type).startsWith('message.')) setImmediate(() => bridge.wake());
     const e = event as any, chId: string | null = e?.channelId ?? e?.message?.channelId ?? (typeof e?.type === 'string' && e.type.startsWith('channel.') ? e?.channel?.id : null) ?? null;
     const guarded = !!chId && !!one('SELECT 1 FROM channel_overrides WHERE channel_id = ? OR channel_id = (SELECT parent_channel_id FROM channels WHERE id = ?) LIMIT 1', chId, chId) || (!!chId && restricted(chId));
-    for (const c of sockets) if (c.userId && role(communityId, c.userId) && (!guarded || chanAccess({ id: chId!, community_id: communityId }, c.userId, 'view'))) send(c.ws, event); // membership (and channel access) rechecked per delivery
+    // Membership (and channel access) is looked up afresh for every event, once for everybody, and the text is written once: this runs for each message.
+    const inside = new Set(all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ?', communityId).map((x) => x.user_id)), text = JSON.stringify(event);
+    for (const c of sockets) if (c.userId && inside.has(c.userId) && c.ws.readyState === 1 && (!guarded || chanAccess({ id: chId!, community_id: communityId }, c.userId, 'view'))) c.ws.send(text);
   }
   const notifyUser = (uid: string, event: unknown) => { for (const c of sockets) if (c.userId === uid) send(c.ws, event); };
   const media = opts.media ? await (await import('./sfu.ts')).superviseMedia(opts.media,() => {
@@ -247,7 +249,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const row = one<{ status: string | null; presence: string }>('SELECT status, presence FROM users WHERE id = ?', uid);
     const status = row?.status ?? null, hidden = row?.presence === 'invisible';
     const mode = hidden ? 'online' : row?.presence ?? 'online';
-    for (const c of sockets) if (c.userId && c.userId !== uid && shares(c.userId, uid)) send(c.ws, { type: 'presence', userId: uid, online: isOnline && !hidden, status, mode });
+    const near = new Set(all<{ id: string }>('SELECT DISTINCT y.user_id AS id FROM members x JOIN members y ON y.community_id = x.community_id WHERE x.user_id = ?', uid).map((x) => x.id)), text = JSON.stringify({ type: 'presence', userId: uid, online: isOnline && !hidden, status, mode });
+    for (const c of sockets) if (c.userId && c.userId !== uid && near.has(c.userId) && c.ws.readyState === 1) c.ws.send(text);
   }
 
   const authUser = (token: string | undefined) => token?.startsWith('bridge:') ? bridge.user(token) as { id: string; username: string; is_admin: number; is_bot: number; token_hash: string } | undefined : token

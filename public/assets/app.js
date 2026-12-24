@@ -1115,7 +1115,7 @@ function updateTitle() {
   document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
-  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); if (m.color) roleColors.set(m.username, m.color); else roleColors.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return []; }
+  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); if (m.color) roleColors.set(m.username, m.color); else roleColors.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return id === roster.id ? roster.list : []; } // a bad moment must not empty the list
 }
 // ---------- member list (right-hand column) ----------
 const roster = { id: null, list: [] };
@@ -1148,7 +1148,16 @@ function drawMembers() {
   box.replaceChildren(el('h2', { textContent: S.mode === 'dm' ? 'In this conversation' : 'Members' }), ...[...groups].flatMap(([t, list]) => [head(t, list.length), ...list.map(row)]), ...(offline.length ? [head('Offline', offline.length), ...offline.map(row)] : []));
 }
 const arrived = new Map(); // who joined a rune while we were looking, and when
-let memberTimer = 0; const refreshMembersSoon = (force) => { clearTimeout(memberTimer); memberTimer = setTimeout(() => refreshMembers(force), 250); };
+let memberTimer = 0; /** Drawn at most now and then, however much is going on: with hundreds of people somebody comes or goes all the time. */
+let drawTimer = 0; const drawMembersSoon = () => { drawTimer ||= setTimeout(() => { drawTimer = 0; drawMembers(); }, roster.list.length > 150 ? 1500 : 150); };
+/** One person more or less is worked out here. The whole list is only fetched again later, at a random moment, so a crowd does not ask for it all at once. */
+let settleTimer = 0;
+function memberChanged(e) {
+  if (e.communityId && e.communityId !== roster.id) return; const known = (id) => roster.list.some((m) => m.id === id);
+  if (e.type === 'member.leave') roster.list = roster.list.filter((m) => m.id !== e.userId); else if (e.user && !known(e.user.id)) roster.list = [...roster.list, { id: e.user.id, username: e.user.username, role: 'member', badges: [], roleIds: [], online: false }];
+  drawMembersSoon(); settleTimer ||= setTimeout(() => { settleTimer = 0; refreshMembers(true); }, roster.list.length > 60 ? 15_000 + Math.random() * 45_000 : 400);
+}
+const refreshMembersSoon = (force) => { clearTimeout(memberTimer); memberTimer = setTimeout(() => refreshMembers(force), 250); };
 async function pick(id, target) {
   S.cur = S.communities.find((c) => c.id === id); if (!S.cur) return;
   S.mode = 'community'; S.chan = null; drawNav(); drawSidebar(); loadEmoji(); loadCommands(); checkOnboarding(id).then(() => checkRolePicks(id));
@@ -3223,8 +3232,8 @@ function connect() {
       case 'community.removed': for (const ch of S.communities.find(c => c.id === e.communityId)?.channels ?? []) forgetChannel(ch.id); S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'typing': onTyping(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
-      case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembers(); break;
-      case 'member.join': if (e.user) { arrived.set(e.user.id, Date.now()); S.names.set(e.user.id, e.user.username); } case 'member.leave': refreshMembersSoon(true); break;
+      case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembersSoon(); break;
+      case 'member.join': if (e.user) { arrived.set(e.user.id, Date.now()); S.names.set(e.user.id, e.user.username); } case 'member.leave': memberChanged(e); break;
       case 'stage.state': if (S.voice?.ch === e.channelId) { S.voice.speakers = new Set(e.speakers); S.voice.hands = new Set(e.hands); S.voice.hand = S.voice.hands.has(S.me.id); applyMic(); drawStageBar(); } break;
       case 'interaction.form': botForm(e); break;
       case 'interaction.reply': toast('Only you · '+e.bot+' · '+e.content); break;
