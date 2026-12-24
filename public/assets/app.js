@@ -340,6 +340,24 @@ function themePicker() {
   for (const [id, name] of THEMES) { const b = el('button', { type: 'button', 'aria-pressed': prefs.theme === id, onclick: () => { prefs.theme = id; savePrefs(); for (const o of box.children) o.setAttribute('aria-pressed', o === b); } }, el('span', { className: 'swatch', 'data-theme': id === 'auto' ? 'dark' : id }, el('i'), el('i'), el('i')), name); box.append(b); }
   return box;
 }
+// Links tapped in these apps open in a small browser of their own. It shares nothing with Safari or Chrome, cannot put anything on the
+// home screen and cannot send notifications, so an account made there is easily lost.
+const inApp = [[/musical_ly|BytedanceWebview|TikTok|\btrill\b/i, 'TikTok'], [/Instagram/i, 'Instagram'], [/FBAN|FBAV|FB_IAB/, 'Facebook'], [/Snapchat/i, 'Snapchat']].find(([re]) => re.test(navigator.userAgent))?.[1] ?? null;
+const realBrowser = /iP(hone|ad|od)/.test(navigator.userAgent) ? 'Safari' : 'Chrome';
+async function leaveApp() {
+  if ($('#dlg').open) closeDlg();
+  const link = async () => { const d = await api('POST', '/me/device-links'); return location.origin + BASE + '/app#/device/' + d.code + (S.vault?.share() ? '.' + S.vault.share() : ''); };
+  const said = el('p', { role: 'status', className: 'fine', textContent: 'The link works once, for two minutes. Do not send it to anyone: whoever opens it is signed in as you.' });
+  const copy = btn('Copy my link', async () => {
+    copy.disabled = true; let url;
+    try { url = await link(); } catch (e) { copy.disabled = false; return toast(e.message); }
+    try { await navigator.clipboard.writeText(url); copy.textContent = 'Copied. Now paste it in ' + realBrowser; }
+    catch { said.before(el('input', { className: 'copyme', readOnly: true, value: url, 'aria-label': 'Your link', onclick: (e) => e.target.select() })); copy.textContent = 'Hold the link below to copy it'; }
+    setTimeout(() => { copy.disabled = false; copy.textContent = 'Copy my link'; $('.copyme')?.remove(); }, 115_000);
+  }, 'btn');
+  await ask('Continue in ' + realBrowser, [], { cancel: 'Stay here', content: el('div', {}, el('p', { textContent: `This is ${inApp}'s own little browser. It forgets things, and has no notifications. ${realBrowser} keeps you signed in as ${S.me.username}.` }),
+    el('ol', { className: 'steps' }, el('li', { textContent: 'Copy your link' }), el('li', { textContent: `Open ${realBrowser} and paste it in the address bar` })), el('div', { className: 'row' }, copy, S.me.passwordSet === false ? btn('Set a password instead', keepAccount) : null), said) });
+}
 async function openOnPhone() {
   if ($('#dlg').open) closeDlg();
   let d; try { d = await api('POST', '/me/device-links'); } catch (e) { return toast(e.message); }
@@ -355,7 +373,7 @@ async function takeDevice() {
   history.replaceState(null, '', location.pathname);
   try {
     const { username } = await api('GET', '/device-links/' + code);
-    if (!await ask(`Sign in here as ${username}?`, [], { needsOk: true, ok: 'Sign in', content: el('p', { textContent: 'Your servers and direct messages open on this device too.' }) })) return false;
+    if (!await ask(`Sign in here as ${username}?`, [], { needsOk: true, ok: 'Sign in', content: el('p', { textContent: 'Your runes and direct messages open here too.' }) })) return false;
     const d = await api('POST', '/device-links/' + code); if (share) sessionStorage.setItem('cc_vault_share', share); localStorage.setItem('cc_token', d.token); location.reload(); return true;
   } catch (e) { toast(e.message); return false; }
 }
@@ -370,8 +388,8 @@ async function guestFirst(e, what, again) {
   if (!e.data?.guest) return toast(e.message); if ($('#dlg').open) closeDlg();
   if (await ask('One thing first', [], { needsOk: true, ok: 'Set a password', cancel: 'Not now', content: el('p', { textContent: `Set a password, then you can ${what}. It keeps this account yours, and keeps throwaway accounts from bothering people.` }) }) && await keepAccount()) await again();
 }
-const drawKeep = () => { $('#keepbar span').textContent = S.me?.guest === false ? 'Set a password to read your encrypted messages on other devices too.' : "Set a password so you don't lose this account."; $('#keepnow').textContent = S.me?.guest === false ? 'Set a password' : 'Keep my account'; $('#keepbar').hidden = S.me?.passwordSet !== false || Date.now() < Number(localStorage.getItem('cc_keep_later') || 0); };
-$('#keepnow').onclick = keepAccount;
+const drawKeep = () => { $('#keepbar span').textContent = inApp && S.me?.guest !== false ? `You are in ${inApp}'s browser. Closing it can lose this account.` : S.me?.guest === false ? 'Set a password to read your encrypted messages on other devices too.' : "Set a password so you don't lose this account."; $('#keepnow').textContent = S.me?.guest === false ? 'Set a password' : 'Keep my account'; $('#keepbar').hidden = S.me?.passwordSet !== false || Date.now() < Number(localStorage.getItem('cc_keep_later') || 0); };
+$('#keepnow').onclick = () => inApp && S.me?.guest !== false ? leaveApp() : keepAccount();
 $('#keeplater').onclick = () => { localStorage.setItem('cc_keep_later', Date.now() + 86400_000); drawKeep(); };
 const needsPassword = () => { if (S.me.passwordSet !== false) return false; keepAccount(); toast('Set a password first'); return true; };
 $('#forgot').onclick = () => optional(S.config).email ? mailMe('reset') : useRecoveryCode();
@@ -1737,7 +1755,7 @@ $('#text').addEventListener('keydown', (e) => { // bold and italic, as everywher
 $('#text').addEventListener('input', () => { const left = 4000 - $('#text').value.length, c = $('#count'); c.hidden = left > 300; c.textContent = left; c.classList.toggle('low', left < 50); });
 /** Once somebody is really using this, offer to tell them about new messages. Asked quietly, and not again for a month after a no. */
 async function offerPush() {
-  const bar = $('#notifybar'); if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'default' || Date.now() < Number(localStorage.getItem('cc_notify_later') || 0)) return void (bar.hidden = true);
+  const bar = $('#notifybar'); if (inApp || !('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window) || Notification.permission !== 'default' || Date.now() < Number(localStorage.getItem('cc_notify_later') || 0)) return void (bar.hidden = true);
   if (sentHere < 1 && !S.dms.length || !$('#keepbar').hidden || !$('#unlockbar').hidden) return; bar.hidden = false;
 }
 $('#notifynow').onclick = async () => { $('#notifybar').hidden = true; await pushEnable(); if (Notification.permission === 'default') localStorage.setItem('cc_notify_later', Date.now() + 7 * 86400_000); };
@@ -2586,6 +2604,7 @@ let installer = null; addEventListener('beforeinstallprompt', (e) => { e.prevent
 const installed = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 async function installApp() {
   if ($('#dlg').open) closeDlg();
+  if (inApp) return leaveApp(); // nothing can be installed from there
   if (installer) { installer.prompt(); installer = null; return; }
   await ask('Put Converune on your phone', [], { cancel: 'Close', content: el('ol', { className: 'steps' }, ...(APPLE_TOUCH ? ['Open this page in Safari', 'Tap the Share button', 'Choose Add to Home Screen, then Add', 'Open it from there: it fills the screen and can send notifications'] : ['Open your browser menu', 'Choose Install app or Add to Home screen']).map((t) => el('li', { textContent: t }))) });
 }
@@ -2593,7 +2612,7 @@ let sentHere = 0;
 function maybeInstall() { setTimeout(offerPush, 1500); sentHere++; if (sentHere >= 3) setTimeout(offerInstall, 1800); }
 /** A bar to take or leave, never a window on top of somebody who is writing. One bar at a time. */
 function offerInstall() {
-  if (!onPhone.matches || installed() || localStorage.getItem('cc_install_shown')) return void ($('#installbar').hidden = true);
+  if (!onPhone.matches || inApp || installed() || localStorage.getItem('cc_install_shown')) return void ($('#installbar').hidden = true);
   $('#installbar').hidden = ['#keepbar', '#unlockbar', '#notifybar', '#remindbar'].some((x) => !$(x).hidden);
 }
 $('#installnow').onclick = () => { localStorage.setItem('cc_install_shown', '1'); $('#installbar').hidden = true; installApp(); };
@@ -3454,7 +3473,7 @@ const micTrouble = (e) => e.name === 'NotAllowedError' ? 'Your microphone is blo
 /** Somebody who cannot talk can still be there and hear everyone. They send silence until a microphone is turned on. */
 async function justListen(ch, e) {
   $('#toast').classList.remove('show'); const AC = window.AudioContext || window.webkitAudioContext;
-  if (!await ask(`Join ${ch.name} and just listen?`, [], { needsOk: true, ok: 'Just listen', cancel: 'Not now', content: el('p', { textContent: micTrouble(e) + ' You can hear everyone without it, and turn it on later with the microphone button.' }) }) || !AC) return null;
+  if (!await ask(`Join ${ch.name} and just listen?`, [], { needsOk: true, ok: 'Just listen', cancel: 'Not now', content: el('p', { textContent: (inApp ? `${inApp}'s browser may not allow microphones. To talk, open Converune in ${realBrowser}.` : micTrouble(e)) + ' You can hear everyone without it, and turn it on later with the microphone button.' }) }) || !AC) return null;
   const ac = new AC(); ac.resume?.().catch(() => {}); return { ac, stream: ac.createMediaStreamDestination().stream };
 }
 async function joinVoice(ch) {

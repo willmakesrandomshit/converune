@@ -1,0 +1,16 @@
+// Somebody taps the link inside TikTok, Instagram and so on: they are told whose browser this is, and can take their account to a real one.
+import assert from 'node:assert/strict';
+import { chromium, devices } from 'playwright';
+import { createApp } from '../src/server.ts';
+const app = await createApp({ rateLimit: false }), base = `http://localhost:${app.port}`, b = await chromium.launch();
+const ios = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148', droid = 'Mozilla/5.0 (Linux; Android 14; Pixel 8 Build/AP1A; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.0.0 Mobile Safari/537.36';
+try { for (const [agent, name, real, copies] of [[ios + ' musical_ly_37.1.0 JsSdk/2.0 NetType/WIFI Channel/App Store ByteLocale/en Region/GB BytedanceWebview/d8a21c6', 'TikTok', 'Safari', true], [droid + ' trill_370105 BytedanceWebview/d8a21c6', 'TikTok', 'Chrome', false], [ios + ' Instagram 355.0.0.0 (iPhone15,2; iOS 18_1)', 'Instagram', 'Safari', true]] as const) {
+  const page = async (o: any) => { const p = await (await b.newContext({ ...devices['iPhone 14'], colorScheme: 'dark', ...o })).newPage(); p.setDefaultTimeout(12000); p.on('pageerror', (e) => { throw e; }); return p; };
+  const p = await page({ userAgent: agent, permissions: copies ? ['clipboard-read', 'clipboard-write'] : [] }); if (!copies) await p.addInitScript(() => { Object.defineProperty(navigator, 'clipboard', { value: { writeText: async () => { throw new Error('no'); } } }); });
+  const who = 'Robin' + name.length + real.length; await p.goto(base + '/'); await p.fill('#enterName', who); await p.tap('#enter .btn'); await p.waitForSelector('#keepbar:not([hidden])'); assert.match((await p.textContent('#keepbar span'))!, new RegExp(`You are in ${name}'s browser`)); assert.ok(await p.evaluate(() => document.documentElement.scrollWidth <= innerWidth)); if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/bar-${name}-${real}.png` });
+  await p.tap('#keepnow'); await p.waitForSelector(`#dlg[open] h2:has-text("Continue in ${real}")`); await p.locator('dialog[open] button:has-text("Copy my link")').tap(); let link: string;
+  if (copies) { await p.waitForSelector(`dialog[open] button:has-text("Now paste it in ${real}")`); link = await p.evaluate(() => navigator.clipboard.readText()); } else link = await p.locator('.copyme').inputValue(); if (process.env.SHOTS) await p.screenshot({ path: `${process.env.SHOTS}/leave-${name}-${real}.png` });
+  const q = await page({}); await q.goto(link); await q.waitForSelector(`#dlg[open]:has-text("Sign in here as ${who}")`); await q.tap('#dlgOk'); await q.waitForSelector('#conn.on', { state: 'attached' }); await q.waitForSelector('#keepbar:not([hidden])'); assert.match((await q.textContent('#keepbar span'))!, /Set a password so you don't lose/, 'a real browser says the usual'); assert.equal(await q.evaluate(() => (document.querySelector('#phoneMe') as any) && !location.hash), true);
+  const r = await page({}); await r.goto(link); await r.waitForSelector('#toast:has-text("run out")', { state: 'attached' }); await p.context().close(); await q.context().close(); await r.context().close(); }
+  console.log('in-app browsers: told whose it is, moved to a real one, link works once OK');
+} finally { await b.close(); await app.close(); }

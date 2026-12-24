@@ -943,3 +943,4 @@ dialog p a:not(.btn),dialog label a{color:var(--ember)}
 
 @media(max-width:700px){#threadTools{flex-wrap:nowrap;overflow-x:auto;padding:6px 12px}#threadTools>*{flex:none}#threadTools button,#threadTools select{width:auto;margin:0;min-height:38px;padding-block:.3rem;font-size:.88rem}#threadTools button{max-width:46vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
 button{-webkit-tap-highlight-color:transparent}
+.copyme{width:100%;margin:8px 0;user-select:all;-webkit-user-select:all}
