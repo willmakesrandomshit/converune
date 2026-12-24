@@ -227,7 +227,7 @@ input[type=range]{width:100%;accent-color:var(--ember)}
 .nick{opacity:.65;font-weight:400;margin-left:.3rem}
 .spoiler{background:#2a2f3d;color:transparent;border-radius:4px;padding:0 .2em;cursor:pointer;user-select:none}.spoiler:focus-visible{outline:2px solid var(--acc,#5CF2B8)}.spoiler.shown{background:rgba(127,127,127,.18);color:inherit;cursor:text;user-select:text}
 .mdh{margin:.3rem 0;line-height:1.25}.mdli{padding-left:.4rem}.msg small{opacity:.7;display:block}
-.qs{display:flex;flex-direction:column;gap:2px;margin-top:.6rem;max-height:50vh;overflow:auto}.qsi{display:flex;justify-content:space-between;gap:1rem;text-align:left;padding:.5rem .7rem;border-radius:8px;background:transparent;border:0;color:inherit;cursor:pointer}.qsi:hover,.qsi.sel{background:rgba(91,134,255,.18)}.qsi small{opacity:.6}
+.qs{display:flex;flex-direction:column;gap:2px;margin-top:.6rem;max-height:50vh;overflow:auto}.qsi{display:flex;justify-content:space-between;gap:1rem;text-align:left;padding:.5rem .7rem;border-radius:8px;background:transparent;border:0;color:inherit;cursor:pointer}.qsi:hover,.qsi.sel{background:color-mix(in srgb,var(--ember) 16%,transparent)}.qsi small{color:var(--ink);opacity:.8}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:.5rem 1rem;margin:0}.keys dd{margin:0}.keys kbd{font:600 .8rem ui-monospace,monospace;background:rgba(127,127,127,.2);padding:.15rem .4rem;border-radius:5px}
 
 #composer{position:relative}#ac{position:absolute;left:3.2rem;bottom:100%;margin-bottom:6px;min-width:240px;max-width:min(420px,90vw);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:4px;box-shadow:0 12px 40px #0006;z-index:20}
@@ -727,8 +727,8 @@ html{-webkit-text-size-adjust:100%}
 :root{--display:Anybody,"Avenir Next Condensed",system-ui,sans-serif;--serif:var(--display)}
 :root,[data-font=sans]{--font:Familjen,"Avenir Next","Segoe UI",system-ui,-apple-system,sans-serif}
 [data-font=serif]{--font:ui-serif,"New York",Georgia,serif}[data-font=mono]{--font:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
-:root,[data-theme=light]{--bg:#fff;--panel:#EDF5F0;--rail:#DAE9E0;--raise:#fff;--line:#CBDDD3;--field:#EAF3ED;--ink:#08211C;--mute:#4A6A5F;--ember:#0B6B4F;--onink:#fff;--me:#D5F0E3;--signal:#0B8A66;--on:#0B8A5E;--rcmix:52%;
-  --v1:#B87900;--v2:#0B8A5E;--v3:#C2406A;--v4:#1F78AE;--v5:#7257D1;--v6:#C4551F;--onv:#fff;--shadow:0 18px 40px -14px #0633284d}
+:root,[data-theme=light]{--bg:#fff;--panel:#EDF5F0;--rail:#DAE9E0;--raise:#fff;--line:#CBDDD3;--field:#EAF3ED;--ink:#08211C;--mute:#4A6A5F;--ember:#0B6B4F;--onink:#fff;--me:#D5F0E3;--signal:#0B8A66;--on:#086E4A;--rcmix:52%;
+  --v1:#855700;--v2:#086E4A;--v3:#B5345E;--v4:#1A6797;--v5:#6549C6;--v6:#A64416;--onv:#fff;--shadow:0 18px 40px -14px #0633284d}
 [data-theme=dark]{--bg:#0E2B25;--panel:#0A211C;--rail:#051512;--raise:#173F36;--line:#1D473C;--field:#14382F;--ink:#EAF6EF;--mute:#97BDAE;--ember:#5CF2B8;--onink:#06201B;--me:#17503F;--signal:#FFD166;--on:#5CF2B8;--rcmix:100%;
   --v1:#FFD166;--v2:#5CF2B8;--v3:#FF9DBB;--v4:#8ED8FF;--v5:#B7A8FF;--v6:#FF9B6A;--onv:#06201B;--shadow:0 18px 40px -12px #000b}
 @media(prefers-color-scheme:dark){:root[data-theme=auto]{--bg:#0E2B25;--panel:#0A211C;--rail:#051512;--raise:#173F36;--line:#1D473C;--field:#14382F;--ink:#EAF6EF;--mute:#97BDAE;--ember:#5CF2B8;--onink:#06201B;--me:#17503F;--signal:#FFD166;--on:#5CF2B8;--rcmix:100%;
@@ -813,7 +813,10 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 [data-theme=ember]{--bg:#2A1512;--panel:#1F0E0C;--rail:#120706;--raise:#43241D;--line:#4D2A22;--field:#391E18;--ink:#FFF1E8;--mute:#D3A797;--ember:#FF8A4C;--onink:#240D05;--me:#5A2B1B;--signal:#FFD166;--on:#7BE0A4;--rcmix:100%}
 [data-theme=tide]{--bg:#0B2436;--panel:#081B2A;--rail:#04101A;--raise:#153A54;--line:#1A4260;--field:#113149;--ink:#EAF6FF;--mute:#93B9D3;--ember:#5CD0FF;--onink:#04202E;--me:#154B6B;--signal:#FFD166;--on:#5CF2B8;--rcmix:100%}
 [data-theme=dusk]{--bg:#231A3A;--panel:#19122C;--rail:#0E091B;--raise:#382B5A;--line:#403264;--field:#2F244C;--ink:#F5F0FF;--mute:#B7A8D6;--ember:#FFB07A;--onink:#2A1206;--me:#4A3576;--signal:#7DF0D0;--on:#7DF0D0;--rcmix:100%}
-[data-theme=blossom]{--bg:#FFF8F9;--panel:#FBE6EC;--rail:#F3D0DB;--raise:#fff;--line:#EBC3D0;--field:#FBEAEF;--ink:#3A1022;--mute:#8A5067;--ember:#B8285E;--onink:#fff;--me:#FBD3E0;--signal:#B8285E;--on:#0B8A5E;--rcmix:52%;--v1:#A66A00;--v2:#0B7F57;--v3:#B8285E;--v4:#1F6E9E;--v5:#6A4FC2;--v6:#B8480F;--onv:#fff}
+[data-theme=blossom]{--bg:#FFF8F9;--panel:#FBE6EC;--rail:#F3D0DB;--raise:#fff;--line:#EBC3D0;--field:#FBEAEF;--ink:#3A1022;--mute:#7A4158;--ember:#B02357;--onink:#fff;--me:#FBD3E0;--signal:#B8285E;--on:#086E4A;--rcmix:52%;--v1:#805200;--v2:#086947;--v3:#A92153;--v4:#195F8B;--v5:#6045B8;--v6:#A03C09;--onv:#fff}
+/* These two are spelled out here, after the light colours above: earlier in the file the light ones win and they turn white. */
+[data-theme=graphite]{--bg:#212228;--panel:#191A20;--rail:#141519;--raise:#303139;--line:#373842;--field:#2B2C34;--ink:#F2F3F8;--mute:#B1B4C3;--ember:#93ABFF;--onink:#0C1230;--me:#30395A;--signal:#FFD166;--on:#3DDC97;--rcmix:100%;--v1:#FFB347;--v2:#3DDC97;--v3:#FF8FA8;--v4:#8AB2FF;--v5:#C3A2FF;--v6:#FF9F74;--onv:#10131A;--shadow:0 18px 40px -12px #000b;color-scheme:dark}
+[data-theme=contrast]{--on:#00FF66;--rcmix:100%;--v1:#FFD400;--v2:#00FF9D;--v3:#FF7AB0;--v4:#9DB4FF;--v5:#D9B3FF;--v6:#FFA56E;--onv:#000;--shadow:none;color-scheme:dark}
 :is([data-theme=ember],[data-theme=tide],[data-theme=dusk]){--v1:#FFD166;--v2:#5CF2B8;--v3:#FF9DBB;--v4:#8ED8FF;--v5:#C3B6FF;--v6:#FFA47A;--onv:#10131A;--shadow:0 18px 40px -12px #000b;color-scheme:dark}
 :root:is([data-theme=ember],[data-theme=tide],[data-theme=dusk]) .av .rune circle{fill:#fff}
 :root:is([data-theme=ember],[data-theme=tide],[data-theme=dusk],[data-theme=graphite]) #present{color:#1F2A12}
@@ -932,3 +935,8 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 
 @media(max-width:700px){dialog .item .acts{gap:8px}dialog .item button{min-height:38px;padding:.3rem .85rem;font-size:.86rem}}
 @media(max-width:700px){.proles button{min-height:36px;min-width:36px;justify-content:center}}
+
+#app.nothing :is(#searchForm,#pinsbtn,#togglemembers,#members){display:none}@media(min-width:1181px){#app.nothing.withmembers{grid-template-columns:72px var(--rail-width,252px) minmax(0,1fr)}}
+#clist .hollow{padding:14px 12px;color:var(--mute);font-size:.88rem;line-height:1.45}
+
+dialog p a:not(.btn),dialog label a{color:var(--ember)}

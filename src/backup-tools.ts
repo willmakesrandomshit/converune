@@ -112,6 +112,13 @@ export async function decryptFile(src: string, dest: string, passphrase: string)
 
 const isBackup = (x: string) => (x.startsWith('converune-') || x.startsWith('concord-')) && x.endsWith('.db');
 
+/** Which local backups may go. Every restart makes one, so counting alone would let a busy day push out all the days before it: the newest few stay, and the last one of each day for two weeks. */
+export function outdated(files: string[], now = Date.now(), newest = 8, days = 14): string[] {
+  const all = files.filter(isBackup).sort((a, b) => (when(a) < when(b) ? 1 : -1)), seen = new Set<string>();
+  return all.filter((f, i) => { const day = when(f).slice(0, 10), last = !seen.has(day); seen.add(day); const old = now - Date.parse(day + 'T23:59:59Z') > days * 86400_000; return i >= newest && (old || !last); });
+}
+const when = (f: string) => /\d{4}-\d\d-\d\dT[\d-]+Z?/.exec(f)?.[0] ?? '';
+
 /** Copy the newest local backup to `offsiteDir` encrypted, then keep only the newest `keep` copies there. */
 export async function offsiteCopy(backupDir: string, offsiteDir: string, passphrase: string, keep = 30): Promise<string | null> {
   const newest = readdirSync(backupDir).filter(isBackup).sort().pop();

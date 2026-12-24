@@ -1097,6 +1097,8 @@ function drawSidebar() {
   $('#newChannel').hidden = !dm && !hasPerm('manage_channels');
   $('#invitebtn').hidden = dm || !S.cur || !isAdminRole(S.cur.role);
   $('#manage').hidden = dm || !S.cur; $('#people').hidden = !S.cur && !(dm && S.chan);
+  const nothing = !dm && !S.cur && !S.communities.length; $('#app').classList.toggle('nothing', nothing); // a computer's first screen: no search, pins or member list for a rune that is not there yet
+  if (nothing) ul.append(el('li', { className: 'hollow', textContent: 'Channels show up here once you make a rune or join one.' }));
   if (dm) {
     $('#cname').textContent = 'Direct messages';
     ul.append(el('li', {}, el('button', { className: 'friendsbtn', onclick: openFriends }, el('span', { className: 'cn', textContent: 'Friends' }), S.asks ? el('span', { className: 'pill', textContent: num(S.asks), title: 'Friend requests' }) : null)));
@@ -1124,7 +1126,7 @@ function drawSidebar() {
       if (voice && ch.voiceUsers?.length) ul.append(el('ul', { className: 'vu' }, ...ch.voiceUsers.map((id) => el('li', { className: 'vuser' + (S.voice?.speaking.has(id) ? ' speaking' : ''), 'data-uid': id }, avatar(S.names.get(id) ?? 'someone'), el('span', { textContent: S.names.get(id) ?? 'someone' }), ...mediaBadges(ch.voiceMedia?.[id])))));
     }
     }
-  } else $('#cname').textContent = '';
+  } else $('#cname').textContent = nothing ? 'Your runes' : '';
 }
 const dmName = (d) => { if (d.name) return d.name; const o = d.members.filter((m) => m.id !== S.me.id); for (const m of d.members) S.names.set(m.id, m.username); return o.length ? o.map((m) => m.username).join(', ') : 'just you'; };
 function tabBadge(id, n, loud) { const b = $('#' + id), old = b.querySelector('.tabdot'); if (!n) return void old?.remove(); const d = old ?? b.querySelector('.tabicon').appendChild(el('span', { className: 'tabdot' })); d.classList.toggle('loud', !!loud); d.textContent = loud ? num(n) : ''; }
@@ -2212,6 +2214,7 @@ function drawStaged() {
     return el('span', { className: thumbs.has(s) ? 'thumb' : '' }, thumbs.has(s) ? el('img', { src: thumbs.get(s), alt: '' }) : null, el('span', { textContent: s.name + ' ' }), off);
   }), ...(uploadCount ? [el('span', { className: 'adding', role: 'status', textContent: 'Adding…' })] : []));
 }
+if (/Mac/.test(navigator.platform) && !APPLE_TOUCH) $('#search').placeholder = 'Search (⌘⇧F)';
 $('#attach').onclick = () => {
   if ($('#text').disabled) return;
   const b = $('#attach'), go = (label, fn) => btn(label, () => { closeDlg(); fn(); }), plain = S.mode === 'community' && !S.chan?.e2ee;

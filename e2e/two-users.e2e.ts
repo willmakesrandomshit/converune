@@ -41,7 +41,7 @@ try {
   const A = await ctxA.newPage();
   const B = await (await browser.newContext({ viewport: { width: 1200, height: 760 }, storageState: { cookies: [], origins: [{ origin: `http://localhost:${app.port}`, localStorage: [{ name: 'cc_prefs', value: JSON.stringify({ route: 'direct' }) }] }] } })).newPage();
   const errors: string[] = [];
-  for (const [n, p] of [['A', A], ['B', B]] as const) { p.on('console', (m) => /voice/.test(m.text()) && console.log(n, m.type(), m.text())); p.on('response', (r) => r.status() === 404 && console.log(n, '404', r.url())); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403/.test(m.text()) && errors.push(m.text())); }
+  for (const [n, p] of [['A', A], ['B', B]] as const) { p.on('console', (m) => /voice/.test(m.text()) && console.log(n, m.type(), m.text())); p.on('response', (r) => r.status() === 404 && console.log(n, '404', r.url())); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403/.test(m.text()) && !(/409/.test(m.text()) && /\/api\/(e2ee|dms|communities)\/[\w-]+\/(mls(\/commit|\/init)?|devices|join|restart|info|changes)$/.test(m.location().url)) /* two devices changed the keys at the same moment: the later one takes the new keys and goes again */ && errors.push(m.text())); }
 
   // landing page is served and links into the app
   await A.goto(`http://localhost:${app.port}/converune/`);

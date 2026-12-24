@@ -1,6 +1,6 @@
 import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
 import { crude } from './names.ts';
-import { offsiteCopy } from './backup-tools.ts';
+import { offsiteCopy, outdated } from './backup-tools.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { readFile, writeFile, rm, stat, statfs } from 'node:fs/promises';
@@ -3250,8 +3250,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       mkdirSync(opts.backupDir, { recursive: true });
       const f = join(opts.backupDir, `converune-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
       db.exec(`VACUUM INTO '${f.replace(/'/g, "''")}'`);
-      const files = readdirSync(opts.backupDir).filter((x) => (x.startsWith('converune-') || x.startsWith('concord-')) && x.endsWith('.db')).sort();
-      for (const old of files.slice(0, Math.max(0, files.length - 14))) rmSync(join(opts.backupDir, old), { force: true });
+      for (const old of outdated(readdirSync(opts.backupDir))) rmSync(join(opts.backupDir, old), { force: true });
       if (opts.offsiteDir && opts.offsitePassphrase) offsiteCopy(opts.backupDir, opts.offsiteDir, opts.offsitePassphrase).catch((e) => console.error('off-site backup failed', e));
     } catch (e) { console.error('backup failed', e); }
   }
