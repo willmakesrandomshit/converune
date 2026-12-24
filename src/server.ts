@@ -602,6 +602,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     throw new HttpError(422, `blocked by auto-moderation: ${hit}`);
   }
   function postMessageInner(user: { id: string }, ch: { id: string; community_id: string; kind: string }, b: any) {
+    // Asked again because the answer got lost: nothing new happens, so none of the rules for new messages apply. Before them all, or a harmless retry could hit slowmode or count as spam.
+    const nonce = typeof b.nonce === 'string' && b.nonce ? b.nonce.slice(0, 64) : null, dup = nonce && one<any>('SELECT * FROM messages WHERE author_id = ? AND nonce = ?', user.id, nonce);
+    if (dup) { if (dup.channel_id !== ch.id) throw new HttpError(409, 'that message was already sent somewhere else'); return [200, msgOut(dup)] as const; }
     if (ch.kind === 'forum') throw new HttpError(400, 'start a post instead of writing directly in a forum');
     if (waitingFor(ch.community_id, user.id)) { // a request is a few words, never pictures
       if (b.attachmentIds?.length) throw new HttpError(403, 'You can send photos and files once they accept your message request');
@@ -645,8 +648,6 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (epochClaim !== cur) throw new HttpError(409, 'stale epoch', { epoch: cur }); // re-encrypt against the new group state
       }
       const attIds: string[] = Array.isArray(b.attachmentIds) ? b.attachmentIds.slice(0, 4).map(String) : [];
-      const nonce = typeof b.nonce === 'string' ? b.nonce.slice(0, 64) : null;
-      if (nonce) { const dup = one<any>('SELECT * FROM messages WHERE author_id = ? AND nonce = ?', user.id, nonce); if (dup) return [200, msgOut(dup)] as const; }
       const id = randomUUID();
       for (const a of attIds) {
         const row = one<any>('SELECT * FROM attachments WHERE id = ?', a);
@@ -683,8 +684,6 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         return {id:String(c.id),label:c.label,style:c.style ?? 'secondary', choices:c.choices?.map((x:unknown) => str(x,1,60,'menu choice'))};
       }));
     }
-    const nonce = typeof b.nonce === 'string' ? b.nonce.slice(0, 64) : null;
-    if (nonce) { const dup = one<any>('SELECT * FROM messages WHERE author_id = ? AND nonce = ?', user.id, nonce); if (dup) return [200, msgOut(dup)] as const; }
     let replyTo: string | null = null;
     if (b.replyTo != null) {
       const rp = one<{ id: string; channel_id: string }>('SELECT id, channel_id FROM messages WHERE id = ?', String(b.replyTo));
