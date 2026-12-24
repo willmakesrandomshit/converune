@@ -16,7 +16,7 @@ import { normalise, readAutomod, violation } from './automod.ts';
 import { createOauth } from './oauth.ts';
 import { passwordFile, readStatus } from './offsite.ts';
 import { makeVapid, vapidHeaders, type Vapid, readWants, worthTelling } from './push.ts';
-import { HttpError, Limiter, clientIp, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, isMedia, sniffAudio, sniffDoc, sniffImage, totpVerify, verifyPassword } from './lib.ts';
+import { HttpError, Limiter, clientIp, network, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, isMedia, sniffAudio, sniffDoc, sniffImage, totpVerify, verifyPassword } from './lib.ts';
 import { initDb } from './schema.ts';
 
 const RANK: Record<string, number> = { member: 1, admin: 2, owner: 3 };
@@ -94,7 +94,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const allowPrivateFetch = !!opts.allowPrivateFetch;
   const limited = opts.rateLimit !== false;
   const registration = opts.registration ?? 'open';
-  const regPerHour = opts.registerPerHour ?? 5;
+  const regPerHour = opts.registerPerHour ?? 15; // a school or a phone network looks like one person: a class that joins together has to fit (guests get four times this)
   const publicDir = opts.publicDir ?? join(import.meta.dirname, '..', 'public');
   const ownTmp = !opts.dataDir;
   const dataDir = opts.dataDir ?? mkdtempSync(join(tmpdir(), 'converune-data-'));
@@ -751,7 +751,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   };
   const signin = createSignin({ one, all, run, tx, lim, str, jbody, audit, authUser, checkPassword, newSession, freeName, joinOfficial, file: join(dataDir, 'signin.json'), base, publicUrl, callbackUrl: movedFrom, send: opts.sendMail, fetchBase: opts.signinBase,
     signOutEverywhere: (id) => { run('DELETE FROM sessions WHERE user_id = ?', id); dropUserSockets(id); },
-    canRegister: (ip) => { if (registration === 'closed') throw new HttpError(403, 'registration is closed'); lim(`reg:${ip}`, regPerHour, 3600_000); lim('reg:all', 5000, 3600_000); } });
+    canRegister: (ip) => { if (registration === 'closed') throw new HttpError(403, 'registration is closed'); lim(`reg:${network(ip)}`, regPerHour, 3600_000); lim('reg:all', 5000, 3600_000); } });
   async function api(req: IncomingMessage, url: URL, ip: string): Promise<readonly [number, unknown] | Raw> {
     const method = req.method!; const path = url.pathname;
     let r = null as RegExpMatchArray | null;
@@ -765,7 +765,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
       const b = await jbody(req);
       // Guests often arrive together from one school, home or phone network, so they get more room than full accounts.
-      if (b.quick === true) lim(`guest:${ip}`, regPerHour * 5, 3600_000); else lim(`reg:${ip}`, regPerHour, 3600_000);
+      if (b.quick === true) lim(`guest:${network(ip)}`, regPerHour * 4, 3600_000); else lim(`reg:${network(ip)}`, regPerHour, 3600_000);
       lim('reg:all', 5000, 3600_000);
       if (b.quick === true) {
         // A guest: a name is enough. There is no password until the person sets one, so nobody can sign in to it elsewhere.
@@ -1618,6 +1618,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         run('INSERT OR IGNORE INTO vault_items (user_id, message_id, data) SELECT ?1, m.id, ?2 FROM messages m JOIN channels c ON c.id = m.channel_id JOIN members mm ON mm.community_id = c.community_id AND mm.user_id = ?1 WHERE m.id = ?3 AND m.deleted = 0 AND m.ciphertext IS NOT NULL', user.id, Buffer.from(x.data, 'base64'), String(x.id));
       } });
       return [200, { ok: true }];
+    }
+    if (method === 'GET' && path === '/me/files') { // how much room somebody's files take, and which take the most
+      const files = all<any>('SELECT a.id, a.name, a.mime, a.size, a.created_at AS createdAt, a.message_id AS messageId, a.channel_id AS channelId FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.uploader_id = ? AND m.author_id = ? AND m.deleted = 0 ORDER BY a.size DESC LIMIT 100', user.id, user.id).filter((f) => { try { channelFor(f.channelId, user.id); return true; } catch { return false; } }).slice(0, 40);
+      return [200, { used: one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n, limit: USER_QUOTA, files }];
     }
     if (method === 'POST' && path === '/me/device-links') {
       if (user.is_bot) throw new HttpError(403, 'not for bots');
@@ -2688,7 +2692,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!mime) throw new HttpError(415, 'You can send photos, videos, audio, PDFs, text and Office documents');
       if (encrypted && buf.length < 29) throw new HttpError(400, 'invalid encrypted upload');
       const used = one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n;
-      if (used + buf.length > USER_QUOTA) throw new HttpError(413, 'upload quota reached');
+      if (used + buf.length > USER_QUOTA) throw new HttpError(413, 'Your 500 MB for files are full. Delete some of your files to make room', { full: true });
       if (!blobs) { const d = await statfs(uploadDir).catch(() => null); if (d && d.bavail * d.bsize < Math.min(KEEP_FREE, d.blocks * d.bsize * .05)) throw new HttpError(507, 'the server is running out of space for files'); }
       const id = randomUUID();
       const asked = (url.searchParams.get('name') ?? 'image').replace(/[^\p{L}\p{M}\p{N}_. ()-]+/gu, '_'), end = isMedia(mime) ? '' : asked.slice(asked.lastIndexOf('.'));
@@ -2697,7 +2701,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (authUser(auth)?.id !== user.id) throw new HttpError(401,'Session expired');
         channelFor(ch.id,user.id);
         if (one('SELECT COALESCE(SUM(size),0) AS n FROM attachments WHERE uploader_id=?',user.id).n+buf.length > USER_QUOTA)
-          throw new HttpError(413,'upload quota reached');
+          throw new HttpError(413,'Your 500 MB for files are full. Delete some of your files to make room',{full:true});
         const side = (k: string) => { const n = Number(url.searchParams.get(k)); return !encrypted && Number.isInteger(n) && n > 0 && n <= 30_000 ? n : null; }, w = side('w'), h = side('h');
         run('INSERT INTO attachments (id,uploader_id,channel_id,name,mime,size,created_at,backend,w,h) VALUES (?,?,?,?,?,?,?,?,?,?)',
           id,user.id,ch.id,name,mime,buf.length,now(),blobs?'postgres':'disk',w && h ? w : null,w && h ? h : null);
@@ -3299,7 +3303,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       run('UPDATE channels SET archived = 1 WHERE id = ?', t.id); broadcast(t.community_id, { type: 'layout', communityId: t.community_id });
     }
   };
-  sweepDemo(); const sweepTimer = setInterval(() => { sweepDemo(); try { archiveQuietThreads(); } catch (e) { console.error('thread archive sweep failed', e); } }, 5 * 60_000);
+  /** Files somebody added but never sent. A month leaves plenty of time for one that hands older messages to a new device. */
+  function sweepUnsent() { for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE message_id IS NULL AND created_at < ?', now() - 30 * DAY)) { rmFile(a.id); run('DELETE FROM attachments WHERE id = ? AND message_id IS NULL', a.id); } }
+  sweepUnsent(); sweepDemo(); const sweepTimer = setInterval(() => { sweepUnsent(); sweepDemo(); try { archiveQuietThreads(); } catch (e) { console.error('thread archive sweep failed', e); } }, 5 * 60_000);
 
   await new Promise<void>((done) => server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', done));
   const port = (server.address() as { port: number }).port;

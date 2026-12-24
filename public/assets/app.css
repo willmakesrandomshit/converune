@@ -946,3 +946,5 @@ button{-webkit-tap-highlight-color:transparent}
 .copyme{width:100%;margin:8px 0;user-select:all;-webkit-user-select:all}
 
 #bootfail.slow #bootdetail{color:var(--mute)}
+
+.usage{height:10px;border-radius:5px;background:var(--line);overflow:hidden;margin:6px 0 12px}.usage i{display:block;height:100%;background:var(--ember)}.usage.full i{background:#E5484D}

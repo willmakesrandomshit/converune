@@ -54,6 +54,12 @@ export class Limiter {
 }
 
 /** Client IP. Forwarding headers are honoured ONLY when the TCP peer is loopback (our reverse proxy / tunnel). */
+/** Who shares a connection. With IPv6 one home has billions of addresses, so the first half of the address is what counts. */
+export function network(ip: string): string {
+  if (!ip.includes(':') || ip.startsWith('::ffff:')) return ip.replace('::ffff:', '');
+  const [a = '', b = ''] = ip.split('::'), left = a.split(':').filter(Boolean), right = b.split(':').filter(Boolean), full = ip.includes('::') ? [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill('0'), ...right] : left;
+  return full.slice(0, 4).map((x) => x.toLowerCase().replace(/^0+(?=.)/, '')).join(':') + '::/64';
+}
 export function clientIp(req: IncomingMessage, trustProxy: boolean): string {
   const peer = req.socket.remoteAddress ?? 'unknown';
   if (trustProxy && (peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1')) {

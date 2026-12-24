@@ -2398,7 +2398,7 @@ async function uploadTo(f, channel) { // encrypted here, before it leaves the br
   return { id: a.id, name: media ? f.name.slice(0, 80) : lib.docName(f.name, type), key, type, size: f.size, ...size };
 }
 async function stageFile(f, channel) {
-  try { const a = await uploadTo(f, channel); if (f.type.startsWith('image/')) await thumbOf(f).then((t) => thumbs.set(a, t), () => {}); if (S.chan === channel) { S.staged.push(a); drawStaged(); } } catch (e) { toast(e.message); }
+  try { const a = await uploadTo(f, channel); if (f.type.startsWith('image/')) await thumbOf(f).then((t) => thumbs.set(a, t), () => {}); if (S.chan === channel) { S.staged.push(a); drawStaged(); } } catch (e) { toast(e.message, e.data?.full ? 7000 : undefined); if (e.data?.full && !$('#dlg').open) myFiles(); }
 }
 let pollText = null;
 $('#composer').addEventListener('submit', async (ev) => { S.spoke = true;
@@ -2852,6 +2852,18 @@ async function showProfile(username, anchor = null) {
   card.style.setProperty('--vc', voiceOf(u.username)); const place = anchor ? popFrom(anchor, true) : null;
   await ask(name, [], { content: card, focus: card.querySelector('.pacts button') && Date.now() - lastPointer.t > 1500 ? card.querySelector('.pacts button') : (card.tabIndex = -1, card), onOpen: place ?? undefined });
 }
+/** What your files take up, the biggest first, with a way to make room. */
+async function myFiles() {
+  if ($('#dlg').open) closeDlg(); const box = el('div', { className: 'myfiles' });
+  async function fill() {
+    const d = await api('GET', '/me/files'), part = Math.min(100, d.used / d.limit * 100), bar = el('i'); bar.style.setProperty('width', part + '%');
+    box.replaceChildren(el('p', { textContent: `${bytes(d.used)} of ${bytes(d.limit)} used` }), el('div', { className: 'usage' + (part > 90 ? ' full' : ''), role: 'img', 'aria-label': Math.round(part) + '% used' }, bar),
+      el('p', { className: 'fine', textContent: d.files.length ? 'Deleting one deletes the message it was sent with, for everyone.' : 'Files you send show up here.' }),
+      ...d.files.map((f) => { const kind = f.name === 'encrypted' ? 'Encrypted file' : f.name; return item(el('span', {}, el('b', { textContent: bytes(f.size) }), ' ' + kind, el('div', { className: 'fine', textContent: `${placeName(f.channelId) ?? 'a chat'}, ${new Date(f.createdAt).toLocaleDateString()}` })),
+        btn('Show', () => { closeDlg(); navigate(f.channelId, f.messageId); }), btn('Delete', async (e) => { const b = e.target; if (b.dataset.sure) { b.disabled = true; try { await api('DELETE', `/messages/${f.messageId}`); await fill(); } catch (x) { toast(x.message); b.disabled = false; } } else { b.dataset.sure = '1'; b.textContent = 'Really delete?'; } }, 'danger')); }));
+  }
+  await ask('Your files', [], { content: box, onOpen: () => fill().catch((e) => toast(e.message)) });
+}
 /** Everything people see about you, in one place. */
 async function editProfile() {
   const pics = el('div', { className: 'row' }, btn('Change picture', () => pickImage('avatar')), btn('Change banner', () => pickImage('banner')), btn('Remove both', async () => { try { await api('DELETE', '/me/image?kind=avatar'); await api('DELETE', '/me/image?kind=banner'); toast('Removed'); } catch (e) { toast(e.message); } }));
@@ -3207,7 +3219,7 @@ $('#settings').onclick = async () => {
       section('Account · ' + user.username),
       el('div', { className: 'row' }, lab('Presence', (() => { const sl = el('select', { onchange: async (e) => { try { await api('PUT', '/me/presence', { mode: e.target.value }); S.me.presence = e.target.value; drawMembers(); toast('Presence updated'); } catch (x) { toast(x.message); } } }, ...[['online', 'Online'], ['idle', 'Idle'], ['dnd', 'Do not disturb'], ['invisible', 'Invisible']].map(([v, t]) => el('option', { value: v, textContent: t, selected: (user.presence ?? 'online') === v }))); return sl; })()),
         btn('Badges', () => { closeDlg(); allBadges(); }), S.me.badges.includes('verified') ? null : btn('Get verified', () => { closeDlg(); getVerified(); }),
-        btn('Edit profile', () => { closeDlg(); editProfile(); }), btn('View my profile', () => { closeDlg(); showProfile(S.me.username); }),
+        btn('Edit profile', () => { closeDlg(); editProfile(); }), btn('Your files', myFiles), btn('View my profile', () => { closeDlg(); showProfile(S.me.username); }),
         S.cur && S.mode === 'community' ? btn('Nickname here', async () => { closeDlg(); const cur = roster.list.find((m) => m.id === S.me.id)?.nickname ?? ''; const v = await ask('Nickname in ' + S.cur.name, [{ name: 'nickname', label: 'Nickname (blank to clear)', value: cur, max: 32, required: false }], { ok: 'Save' }); if (v) { try { await api('PUT', `/communities/${S.cur.id}/nickname`, { nickname: v.nickname || null }); toast('Nickname saved'); } catch (x) { toast(x.message); } } }) : null),
       el('div', { className: 'row' }, btn('Set status', async () => { closeDlg(); const v = await ask('Status', [{ name: 'status', label: 'What are you up to? (blank to clear)', value: user.status ?? '', max: 80, required: false }], { ok: 'Save' }); if (v) await api('PUT', '/me/status', v).catch((e) => toast(e.message)); }),
         S.e2ee ? btn('Back up history',() => historyBackup(false)) : null,
