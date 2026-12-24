@@ -253,7 +253,8 @@ function switchAccount(a) { localStorage.setItem('cc_token', a.token); location.
 function addAccount() { localStorage.removeItem('cc_token'); location.reload(); } // keeps this account's session for switching back
 function signedOut() { try { sessionStorage.removeItem(DRAFT_KEY()); } catch {} drafts.clear(); accepted.clear(); draftChannel = null; field.value = ''; S.pending.clear(); for (const t of readTimers.values()) clearTimeout(t); readTimers.clear(); forgetAccount(S.token); S.token = null; localStorage.removeItem('cc_token'); for (const k of Object.keys(localStorage)) if (k.startsWith('cc_cache_')) localStorage.removeItem(k); location.reload(); }
 async function showRecovery(code) {
-  await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'Keep this somewhere safe. It lets you choose a new password if you forget yours, and it opens your saved messages. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code })) });
+  await ask('Save your recovery code', [], { cancel: 'I have saved it', content: el('div', {}, el('p', { textContent: 'Keep this somewhere safe. It lets you choose a new password if you forget yours, and it opens your saved messages. It is shown once.' }), el('code', { className: 'blk', id: 'rc', textContent: code }),
+    btn('Copy code', async (e) => { const b = e.currentTarget; try { await navigator.clipboard.writeText(code); b.textContent = 'Copied'; } catch { b.textContent = 'Press and hold the code to copy it'; } }, 'ghost')) });
 }
 const supportsKeys = !!globalThis.PublicKeyCredential?.parseCreationOptionsFromJSON && !!globalThis.PublicKeyCredential?.parseRequestOptionsFromJSON;
 const optional = (c) => c?.signin ?? { email: false, providers: [] };
@@ -1272,7 +1273,7 @@ function clearChat(t) {
         dm ? null : btn('Copy my Discord server', () => copyDiscord(), 'ghost'),
         dm ? null : btn('Join with a code', joinCommunity, 'ghost'),
         dm ? null : btn('Browse public runes', discover, 'ghost')),
-      el('p', { className: 'fine', textContent: (APPLE_TOUCH || matchMedia('(pointer:coarse)').matches ? '' : 'Tip: press ? for keyboard shortcuts. ') + 'Keep your recovery code: it opens your account and your saved messages if you lose your password.' })));
+      el('p', { className: 'fine', textContent: (APPLE_TOUCH || matchMedia('(pointer:coarse)').matches ? '' : 'Tip: press ? for keyboard shortcuts. ') + (S.me.passwordSet === false ? '' : 'Keep your recovery code: it opens your account and your saved messages if you lose your password.') })));
   }
 }
 
@@ -2736,7 +2737,7 @@ $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist b
 // ---------- community / DM actions ----------
 async function createCommunity(saved = null) {
   const templates = (await api('GET', '/community-templates').catch(() => ({ templates: [] }))).templates;
-  const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [...templates.filter((t) => t.id === 'friends').map((t) => [t.id, 'Friends: chat, photos, plans and a voice room']), ['', 'Blank: one #general channel'], ['discord', 'Copy my Discord server'], ...templates.filter((t) => t.id !== 'friends').map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
+  const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [...templates.filter((t) => t.id === 'friends').map((t) => [t.id, 'Friends: chat, photos, plans, voice']), ['', 'Blank: one #general channel'], ['discord', 'Copy my Discord server'], ...templates.filter((t) => t.id !== 'friends').map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
   const v = await ask('Create a rune', [{ name: 'name', label: 'Rune name', max: 64, value: saved ? saved.name : '' }, { name: 'template', label: 'Start from', type: 'select', options: opts }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' });
   if (!v) return;
   if (v.template === 'discord') return copyDiscord();
