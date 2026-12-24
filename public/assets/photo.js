@@ -136,6 +136,8 @@ export async function prepareFile(file, limit, longest = 4096) {
   const heic = /^image\/hei[cf]$/.test(file.type);
   if (file.type === 'image/jpeg') {
     const clean = cleanJpeg(new Uint8Array(await file.arrayBuffer()));
+    // A phone's full 12 megapixels take ages on mobile data and look the same in a chat: large photos go at 2560 pixels, still sharp when opened.
+    if (clean && clean.length > 1_200_000) { const small = await redraw(new Blob([clean], { type: 'image/jpeg' }), 2560, .86).catch(() => null); if (small && small.size < clean.length * .8 && small.size <= limit) return new File([small], file.name, { type: 'image/jpeg' }); }
     if (clean && clean.length <= limit) return new File([clean], file.name, { type: file.type });
   } else if (!heic && (!['image/png', 'image/webp'].includes(file.type) || file.size <= limit)) return file;
   for (const [scale, quality] of [[1, .86], [.625, .84], [.4, .8]]) {
@@ -144,4 +146,13 @@ export async function prepareFile(file, limit, longest = 4096) {
     if (smaller.size <= limit) return new File([smaller], rename(file.name, 'jpg'), { type: 'image/jpeg' });
   }
   throw new Error('This picture is too large to send');
+}
+
+/** Width and height as shown, so a message can keep the room free before its picture has arrived. Null when it cannot be told quickly. */
+export async function sizeOf(file) {
+  try {
+    if (file.type.startsWith('image/')) { const b = await createImageBitmap(file, { imageOrientation: 'from-image' }), r = [b.width, b.height]; b.close(); return r; }
+    if (!file.type.startsWith('video/')) return null; const v = document.createElement('video'), url = URL.createObjectURL(file); v.preload = 'metadata'; v.muted = true;
+    try { return await new Promise((ok) => { v.onloadedmetadata = () => ok(v.videoWidth ? [v.videoWidth, v.videoHeight] : null); v.onerror = () => ok(null); setTimeout(() => ok(null), 2500); v.src = url; }); } finally { v.removeAttribute('src'); URL.revokeObjectURL(url); }
+  } catch { return null; }
 }

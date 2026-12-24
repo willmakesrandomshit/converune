@@ -276,7 +276,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined, forward: m.forward && !m.deleted ? JSON.parse(m.forward) : undefined,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
       reactions: m.deleted ? [] : reactions,
-      attachments: m.deleted ? [] : all('SELECT id, name, mime, size FROM attachments WHERE message_id = ?', m.id),
+      attachments: m.deleted ? [] : all<any>('SELECT id, name, mime, size, w, h FROM attachments WHERE message_id = ?', m.id).map(({ w, h, ...a }) => (w && h ? { ...a, w, h } : a)),
     };
   }
   const msgById = (id: string) => msgOut(one('SELECT * FROM messages WHERE id = ?', id));
@@ -2671,8 +2671,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         channelFor(ch.id,user.id);
         if (one('SELECT COALESCE(SUM(size),0) AS n FROM attachments WHERE uploader_id=?',user.id).n+buf.length > USER_QUOTA)
           throw new HttpError(413,'upload quota reached');
-        run('INSERT INTO attachments (id,uploader_id,channel_id,name,mime,size,created_at,backend) VALUES (?,?,?,?,?,?,?,?)',
-          id,user.id,ch.id,name,mime,buf.length,now(),blobs?'postgres':'disk');
+        const side = (k: string) => { const n = Number(url.searchParams.get(k)); return !encrypted && Number.isInteger(n) && n > 0 && n <= 30_000 ? n : null; }, w = side('w'), h = side('h');
+        run('INSERT INTO attachments (id,uploader_id,channel_id,name,mime,size,created_at,backend,w,h) VALUES (?,?,?,?,?,?,?,?,?,?)',
+          id,user.id,ch.id,name,mime,buf.length,now(),blobs?'postgres':'disk',w && h ? w : null,w && h ? h : null);
         if (blobs) run('DELETE FROM attachment_cleanup WHERE id=?',id);
       });
       if (blobs) await blobs.put(id,buf,commit);

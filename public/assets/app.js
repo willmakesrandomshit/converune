@@ -3,7 +3,7 @@ import { createIndex } from './search-index.js';
 import { codeBlock } from './highlight.js';
 import { EMOJI_DATA } from './emoji-data.js';
 import { GROUPS, flags, groupOf } from './emoji-groups.js';
-import { prepareFile } from './photo.js';
+import { prepareFile, sizeOf } from './photo.js';
 import { runeSvg } from './rune.js';
 import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
@@ -1332,6 +1332,13 @@ function avatar(name) {
   const i = avatars.get(name); if (i) avatarUrl(i.id, i.ver).then((u) => a.replaceChildren(el('img', { src: u, alt: '' })), () => {});
   return a;
 }
+/** Recordings made in a browser often do not say how long they are, so the player shows no time and cannot skip. Looking for the end once settles it. */
+function knowLength(media) {
+  media.addEventListener('loadedmetadata', () => {
+    if (media.duration !== Infinity) return; const back = () => { if (media.duration === Infinity) return; media.removeEventListener('durationchange', back); media.currentTime = 0; };
+    media.addEventListener('durationchange', back); media.currentTime = 1e7;
+  }, { once: true });
+}
 function msgEl(m, cont) {
   if (m.via) m = { ...m, author: m.via.name, badges: [], bot: false };
   const li = el('li', { 'data-id': m.id, className: cont ? 'cont' : '' });
@@ -1353,8 +1360,10 @@ function msgEl(m, cont) {
     const kind = a.mime.split('/')[0];
     const media = kind === 'image' ? el('img',{alt:a.name,loading:'lazy'}) :
       el(kind === 'video' ? 'video' : 'audio',{controls:true,preload:'metadata',playsInline:true,'aria-label':a.name});
+    if (a.w && a.h && kind !== 'audio') { const [mw, mh] = kind === 'image' ? [360, 280] : [420, 360]; media.style.width = Math.round(a.w * Math.min(1, mw / a.w, mh / a.h)) + 'px'; media.style.aspectRatio = `${a.w} / ${a.h}`; } // the room is there before the picture is
     const download = el('a',{download:a.name,textContent:'Download '+a.name,className:'mediaDownload'});
-    if (kind === 'image') download.hidden = true; // opening the picture has a Save button
+    if (kind === 'image' || /^voice-note\./.test(a.name)) download.hidden = true; // opening the picture has a Save button
+    if (kind !== 'image') knowLength(media);
     imageUrl(a.id,a.key,a.mime).then(url => { media.src = url; download.href = url; }).catch(() => { download.hidden = false; download.textContent = 'Media unavailable'; });
     return el('div',{},media,download);
   })));
@@ -2292,11 +2301,12 @@ async function uploadTo(f, channel) { // encrypted here, before it leaves the br
   const limit = S.config.limits?.upload ?? 5e6;
   f = await prepareFile(f, f.type.startsWith('image/') ? Math.min(limit, 10e6) : limit); // pictures stay quick to load on a phone
   if (f.size > limit) throw new Error(`File is too large (${Math.floor(limit / 1048576)} MB max)`);
-  if (!channel.e2ee) return sendFile(`/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}`, f);
+  const box = await sizeOf(f), size = box ? { w: box[0], h: box[1] } : {};
+  if (!channel.e2ee) return sendFile(`/channels/${channel.id}/attachments?name=${encodeURIComponent(f.name)}${box ? `&w=${box[0]}&h=${box[1]}` : ''}`, f);
   if (!S.e2eeLib.MEDIA_TYPES.includes(f.type)) throw new Error('Unsupported media format');
   const { blob, key } = await S.e2eeLib.encryptFile(new Uint8Array(await f.arrayBuffer()));
   const a = await sendFile(`/channels/${channel.id}/attachments`, new Blob([blob]));
-  return { id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size };
+  return { id: a.id, name: f.name.slice(0, 80), key, type: f.type, size: f.size, ...size };
 }
 async function stageFile(f, channel) {
   try { const a = await uploadTo(f, channel); if (f.type.startsWith('image/')) await thumbOf(f).then((t) => thumbs.set(a, t), () => {}); if (S.chan === channel) { S.staged.push(a); drawStaged(); } } catch (e) { toast(e.message); }

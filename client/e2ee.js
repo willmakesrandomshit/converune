@@ -600,7 +600,7 @@ export class E2EE {
       if (!p || (p.t === 'lost' && m.authorId === this.userId && fresh)) p = m.authorId === this.userId && fresh ? { t: 'pending' } : { t: 'lost', reason: m.authorId === this.userId ? 'it was sent from another device' : 'it was sent before you joined' };
       if (m.deleted) { out.set(m.id, { ...m, content: '', ciphertext: undefined, reactions: [], attachments: [], replyTo: null }); continue; }
       if (m.quiet === 2 || ['pending', 'need', 'hist'].includes(p.t)) continue;
-      if (p.t === 'm') out.set(m.id, { ...m, ciphertext: undefined, content: p.text, replyTo: p.reply ?? null, reactions: [], attachments: (p.files ?? []).map((f) => ({ id: f.id, name: f.name, mime: f.type, size: f.size, key: f.key })), editedAt: null });
+      if (p.t === 'm') out.set(m.id, { ...m, ciphertext: undefined, content: p.text, replyTo: p.reply ?? null, reactions: [], attachments: (p.files ?? []).map((f) => ({ id: f.id, name: f.name, mime: f.type, size: f.size, key: f.key, ...(f.w && f.h ? { w: f.w, h: f.h } : {}) })), editedAt: null });
       else if (p.t === 'lost' || p.t === 'bad') out.set(m.id, { ...m, ciphertext: undefined, content: p.t === 'lost' ? `🔒 This message can't be read on this device (${p.reason}).` : '🔒 Unreadable message.', replyTo: null, reactions: [], attachments: [], lost: true });
       else if (p.t === 'edit') { const t = out.get(p.target); if (t && t.authorId === m.authorId && !t.lost && !t.deleted) { t.content = p.text; t.editedAt = m.createdAt; } }
       else if (p.t === 'react') {
@@ -635,7 +635,7 @@ export function sanitizePayload(p) {
     const reply = r && typeof r === 'object' && str(r.id, 64) ? { id: r.id, author: String(r.author ?? '').slice(0, 40), snippet: String(r.snippet ?? '').slice(0, 120) } : undefined;
     const out = { t: 'm', text }; if (reply) out.reply = reply; if (ch) out.ch = ch;
     if (Array.isArray(p.files) && p.files.length) {
-      out.files = p.files.slice(0, 4).filter((f) => f && str(f.id, 64) && str(f.key, 64) && MEDIA_TYPES.includes(f.type)).map((f) => ({ id: f.id, key: f.key, type: f.type, name: String(f.name ?? 'image').slice(0, 80), size: Number(f.size) || 0 }));
+      out.files = p.files.slice(0, 4).filter((f) => f && str(f.id, 64) && str(f.key, 64) && MEDIA_TYPES.includes(f.type)).map((f) => ({ id: f.id, key: f.key, type: f.type, name: String(f.name ?? 'image').slice(0, 80), size: Number(f.size) || 0, ...([f.w, f.h].every((n) => Number.isInteger(n) && n > 0 && n <= 30000) ? { w: f.w, h: f.h } : {}) }));
     }
     return out;
   }
