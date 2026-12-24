@@ -35,6 +35,7 @@ import { createSignin, type Mail } from './signin.ts';
 import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
+  /** Only for tests: the app version to announce. */ build?: string;
   postgresUploads?: boolean;
   passkeyOrigin?: string;
   media?: import('./sfu.ts').MediaOptions;
@@ -3001,6 +3002,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   };
   const versions = new Map<string, { mtime: number; v: string; uses: string[] }>(), OURS = /(?:\bfrom\s*|\bimport\s*\(\s*)(['"])(\.\/[\w./-]+\.js)\1/g;
   /** Changes whenever the file or anything it loads changes, so a new address always means the whole set is new and an old one can be kept for good. */
+  // Which version of the app this server hands out, so that a page left open knows when it is an old one.
+  let build = opts.build ?? null; if (!build) Promise.all(['assets/app.js', 'assets/app.css', 'app.html'].map((f) => assetVersion(f))).then((v) => { build = sha(v.join()).slice(0, 10); }, () => {});
   async function assetVersion(rel: string, above: string[] = []): Promise<string | null> {
     const file = resolve(publicDir, normalize(rel).replace(/^(\.\.[/\\])+/, ''));
     if (!file.startsWith(resolve(publicDir) + sep)) return null;
@@ -3116,6 +3119,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       // Somebody looking for a page gets a page; apps and scripts get the short answer.
       if (e instanceof HttpError && e.status === 404 && ['GET', 'HEAD'].includes(req.method ?? '') && (req.headers.accept ?? '').includes('text/html') && !/(^|\/)api\//.test(url.pathname)) return void await serveStatic(req, res, ' lost').catch(() => json(res, 404, { error: 'not found' }));
       if (e instanceof HttpError) return json(res, e.status, { error: e.message, ...e.extra });
+      if ((e as NodeJS.ErrnoException)?.code === 'ECONNRESET' && req.destroyed) return; // they hung up; there is nobody to answer
       console.error(e);
       json(res, 500, { error: 'internal error' });
     }
@@ -3150,7 +3154,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           if (!u) return void ws.close(4401, 'unauthorized');
           c.userId = u.id; c.tokenHash = sha(m.token);
           const n = (online.get(u.id) ?? 0) + 1; online.set(u.id, n);
-          send(ws, { type: 'ready', user: { id: u.id, username: u.username } });
+          send(ws, { type: 'ready', user: { id: u.id, username: u.username }, build });
           if (n === 1) presence(u.id, true);
           return;
         }
@@ -3296,6 +3300,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     close: () => new Promise<void>((done) => {
       closing = true; for (const c of sockets) hangUp(c); media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(turnTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
+      server.closeIdleConnections(); setTimeout(() => server.closeAllConnections(), 3000).unref(); // somebody's slow upload may finish, but must not keep everybody else waiting; the app sends it again
       wss.close(() => server.close(async () => { await blobs?.close(); db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));
     }),
   };

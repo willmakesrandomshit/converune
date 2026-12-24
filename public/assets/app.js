@@ -2231,6 +2231,15 @@ async function thumbOf(f) {
   const b = await createImageBitmap(f), k = 144 / Math.min(b.width, b.height), c = el('canvas', { width: 144, height: 144 });
   c.getContext('2d').drawImage(b, (144 - b.width * k) / 2, (144 - b.height * k) / 2, b.width * k, b.height * k); b.close(); return c.toDataURL('image/jpeg', .8);
 }
+// A page can stay open for days. When the server has a newer app, reload while nobody is looking and nothing would be lost, else offer it.
+let build = null, outdated = false;
+function isCurrent(b) { if (!b) return; build ??= b; if (b !== build) { outdated = true; freshen(); } }
+function freshen() {
+  if (!outdated) return; const busy = S.voice || S.joiningCall || $('#dlg').open || field.value.trim() || S.staged.length || uploadCount || S.pending.size;
+  if (document.hidden && !busy) location.reload(); else $('#updatebar').hidden = false;
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden) freshen(); });
+$('#updatenow').onclick = () => { keepDrafts(); location.reload(); }; $('#updatelater').onclick = () => { $('#updatebar').hidden = true; };
 function drawStaged() {
   $('#staged').replaceChildren(...S.staged.map((s, i) => {
     const off = btn('✕', () => { S.staged.splice(i, 1); drawStaged(); }, 'link'); off.setAttribute('aria-label', 'Remove ' + s.name);
@@ -3315,7 +3324,7 @@ function connect() {
     if (typeof ev.data !== 'string') return void S.voice?.relay?.receive?.(ev.data);
     const e = JSON.parse(ev.data);
     switch (e.type) {
-      case 'ready': backOnline(); loadAsks(); tellAway(); tellWants(4000);
+      case 'ready': isCurrent(e.build); backOnline(); loadAsks(); tellAway(); tellWants(4000);
         S.retry = 0; $('#conn').textContent = 'live'; $('#conn').className = 'on';
         if (S.voice?.away) wsSend({ type: 'voice.join', channelId: S.voice.ch, resume: true });
         // During first open the latest-page request already covers history.
