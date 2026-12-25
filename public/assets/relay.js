@@ -47,8 +47,8 @@ export class Relay {
     const pub = await crypto.subtle.importKey('raw', raw(theirs), { name: 'ECDH', namedCurve: 'P-256' }, false, []), mine = await p.mine;
     const secret = await crypto.subtle.importKey('raw', await crypto.subtle.deriveBits({ name: 'ECDH', public: pub }, mine.privateKey, 256), 'HKDF', false, ['deriveKey']);
     const make = (who, use) => crypto.subtle.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: enc.encode('converune-voice-v1'), info: enc.encode(who) }, secret, { name: 'AES-GCM', length: 128 }, false, [use]);
-    const [out, back] = await Promise.all([make(this.me, 'encrypt'), make(id, 'decrypt')]); if (p.theirs !== theirs) return false;
-    p.lock = out; p.open = back; p.seen = 0; return true;
+    const [out, back, show, watch] = await Promise.all([make(this.me, 'encrypt'), make(id, 'decrypt'), make(this.me + ':pictures', 'encrypt'), make(id + ':pictures', 'decrypt')]); if (p.theirs !== theirs) return false;
+    p.lock = out; p.open = back; p.showLock = show; p.showOpen = watch; p.seen = 0; p.showSeen = 0; return true;
   }
   again(id) { const p = this.people.get(id); if (p?.pub) this.signal(id, { relay: { key: p.pub } }); }
   #heard(pcm) {
@@ -69,6 +69,17 @@ export class Relay {
     const f = new Uint8Array(data); if (f.length < 41) return; const id = idText(f.subarray(0, 16)), p = this.people.get(id); if (!p?.open) return;
     const n = Number(new DataView(f.buffer).getBigUint64(16)); if (n <= p.seen) return; p.seen = n; // each piece once, and in order
     try { const b = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv(n) }, p.open, f.subarray(24))); p.pieces++; p.play?.port.postMessage({ pcm: unsqueeze(b), end: b[0] === 1 }); } catch { /* not from them */ }
+  }
+  /** Camera and screen use the same agreement with keys and counters of their own (pictures.js sends them). */
+  async seal(id, body) {
+    const p = this.people.get(id); if (!p?.showLock) return null;
+    const n = p.showSent = (p.showSent ?? 0) + 1, c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: iv(n) }, p.showLock, body)), f = new Uint8Array(24 + c.length);
+    f.set(idBytes(id)); new DataView(f.buffer).setBigUint64(16, BigInt(n)); f.set(c, 24); return f;
+  }
+  async unseal(data) {
+    const f = new Uint8Array(data); if (f.length < 43) return null; const id = idText(f.subarray(0, 16)), p = this.people.get(id); if (!p?.showOpen) return null;
+    const n = Number(new DataView(f.buffer).getBigUint64(16)); if (n <= p.showSeen) return null;
+    try { const body = new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: iv(n) }, p.showOpen, f.subarray(24))); p.showSeen = n; return { id, n, body }; } catch { return null; }
   }
   stop(id) { const p = this.people.get(id); if (!p) return; this.people.delete(id); p.play?.port.postMessage('stop'); p.play?.disconnect(); }
   close() { this.over = true; for (const id of [...this.people.keys()]) this.stop(id); this.from?.disconnect(); this.mic?.disconnect(); }

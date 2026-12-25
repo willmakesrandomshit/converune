@@ -26,7 +26,7 @@ try {
   // 1. nothing gets through directly: both still hear each other, and the screen says so
   { const A = await open(walled, a.token), B = await open(walled, b.token, devices['iPhone 14']); await join_(A); await join_(B, true); const t = Date.now(); A.waitForFunction(() => (window as any).__converune.relayed()[0]?.pieces > 0).then(() => console.log('  first relayed speech after', Date.now() - t, 'ms'), () => {});
     await Promise.all([hears(A, 'maya', 25000), hears(B, 'otis', 25000)]); console.log('  blocked network: heard after about', Date.now() - t, 'ms');
-    assert.notEqual((await stats(A))[0].state, 'connected'); await A.waitForSelector('#voicepeople .chip:has-text("otis"):has-text("voice only")');
+    assert.notEqual((await stats(A))[0].state, 'connected'); await A.waitForSelector('#voicepeople .chip:has-text("otis"):has-text("through this server")');
     await B.tap('#cmute'); await A.waitForTimeout(1500); const n = (await relayed(A))[0].pieces; await A.waitForTimeout(1500); assert.ok((await relayed(A))[0].pieces - n <= 1, 'muted means nothing is sent'); await B.tap('#cmute'); await hears(A, 'maya after unmute');
     await B.evaluate(() => (window as any).__converune.cut()); await B.waitForFunction(() => document.querySelector('#callbar b')!.textContent === 'Reconnecting…'); await B.waitForFunction(() => document.querySelector('#callbar b')!.textContent === 'In a call'); await Promise.all([hears(A, 'maya after a drop'), hears(B, 'otis after a drop')]);
     await B.tap('#cleave'); await A.waitForFunction(() => !document.querySelector('#voicepeople')!.textContent!.includes('otis')); await A.context().close(); await B.context().close(); }

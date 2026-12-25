@@ -21,10 +21,10 @@ const frames = (p: any, n = 10) => p.waitForFunction(async (n: number) => (await
 try {
   const a = await reg(base, 'maya'), b = await reg(base, 'otis'), c = (await call(base, 'POST', '/communities', a.token, { name: 'Den', encrypted: false })).data; await call(base, 'POST', `/communities/${c.id}/channels`, a.token, { name: 'Lounge', kind: 'voice' });
   await call(base, 'POST', `/invites/${(await call(base, 'POST', `/communities/${c.id}/invites`, a.token, {})).data.code}/join`, b.token);
-  // 1. no relay: voice works, no direct connection exists, and pictures say why they are off. Old settings do not weaken it.
+  // 1. no relay: voice and pictures work, no direct connection exists. Old settings do not weaken it.
   { const A = await open(a.token, { route: 'all' }), B = await open(b.token); await Promise.all([speech(A), speech(B)]);
     assert.deepEqual([await made(A), await made(B)], [0, 0], 'no direct connection is ever opened'); for (const p of [A, B]) assert.ok(!/candidate|"sdp"/.test(await said(p)), 'nothing about how to reach anyone is sent');
-    assert.ok(!(await A.textContent('#voicepeople'))!.includes('voice only')); assert.match((await A.textContent('#voicelabel'))!, /IP address hidden/); await A.click('#vcam'); await A.waitForSelector('dialog[open]:has-text("Your IP address is hidden")'); await A.keyboard.press('Escape'); assert.equal(await A.locator('#stage .tile').count(), 0);
+    assert.ok(!(await A.textContent('#voicepeople'))!.includes('voice only')); assert.match((await A.textContent('#voicelabel'))!, /IP address hidden/); await A.click('#vcam'); await B.waitForSelector('#stage .tile.camera canvas'); assert.deepEqual([await made(A), await made(B)], [0, 0], 'a camera opens no direct connection either');
     await A.context().close(); await B.context().close(); }
   // 2. somebody who chose to be visible meets somebody hidden: the hidden one still opens nothing, and they still talk
   { const A = await open(a.token, { route: 'direct' }), B = await open(b.token); await Promise.all([speech(A), speech(B)]); assert.equal(await made(B), 0); assert.ok(!/candidate|"sdp"/.test(await said(B))); assert.ok(await made(A) > 0); await A.context().close(); await B.context().close(); }
