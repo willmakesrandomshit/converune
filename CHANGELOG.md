@@ -1,6 +1,6 @@
 # Changelog
 
-## Next (not live yet)
+## 25 December 2026, evening
 
 **Together**
 - Projects: a board of tasks next to the conversation, with notes, steps, people and dates. Two people can work on it at once. In encrypted runes it is encrypted too.

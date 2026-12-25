@@ -16,7 +16,7 @@ Work after the release of 24 December 2026. The table is the release of 25 Decem
 | Encryption | Search through a whole encrypted rune or chat on the device, and a library of files, links and pins: `src/library.ts`, `public/assets/library.js`, `test/library.test.ts`, `e2e/library.e2e.ts`. 20,000 messages: 57 ms for the first list, under 1 ms after (`scripts/bench-library.ts`) | Built and tested |
 | Public site | Real pictures instead of drawn examples (`scripts/shots-tour.ts`), wrong claim about cameras removed, guide for people and rune owners in the docs | Built and tested |
 
-## Part III: built after that release, not live
+## Part III: built after that release, approved for release on 25 December 2026
 On the branch `feat/ascension-3`. Needs its own approval.
 
 | Area | What | State |
@@ -41,4 +41,4 @@ Merged with four releases made on `main` meanwhile. Types clean, 210 of 210 serv
 ## Checkpoint, 25 December 2026, evening
 `feat/ascension-3` is merged with `main` at `d62a258`. Types clean, 231 of 231 server tests, 67 of 67 browser tests, desktop unit tests pass. The upgrade, the way back and forward again were rehearsed on made-up data and on a private copy of the real data: no existing row changed, no broken reference. Way back: `d62a258`.
 Not tested: real phones and headsets, push to real devices, mobile networks, the desktop hotkey on a keyboard, Windows and Linux.
-Next step: the owner's approval, then the steps under "How to go live and back" in `docs/NEXT_RELEASE.md`.
+The owner approved it the same evening. Release steps: the ones under "How to go live and back" in `docs/NEXT_RELEASE.md`.
