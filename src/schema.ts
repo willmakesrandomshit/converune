@@ -107,6 +107,8 @@ CREATE INDEX IF NOT EXISTS scheduled_due ON scheduled_messages (status, send_at)
 CREATE TABLE IF NOT EXISTS audit_log (
   id INTEGER PRIMARY KEY AUTOINCREMENT, community_id TEXT, actor_id TEXT, action TEXT NOT NULL,
   target TEXT, detail TEXT, created_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS relics (
+  user_id TEXT NOT NULL, relic TEXT NOT NULL, no INTEGER NOT NULL, earned_at INTEGER NOT NULL, PRIMARY KEY (user_id, relic));
 `;
 
 // Columns added after the first release; applied to older databases.
@@ -140,6 +142,7 @@ const COLUMNS: [string, string, string][] = [
   // minor_until: NULL = not asked yet, 0 = adult, otherwise when they turn 18 (nothing more exact than a month is ever stored). held: may not start new chats until an admin has looked.
   ['users', 'minor_until', 'INTEGER'], ['users', 'held', 'INTEGER NOT NULL DEFAULT 0'], ['friendships', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'og_no', 'INTEGER'], // which of the first 1,000 they are: given once, never reused
+  ['users', 'relic_worn', 'TEXT'], // NULL: never had one; '': has taken it off
   ['reports', 'kind', "TEXT NOT NULL DEFAULT 'other'"], ['reports', 'author_name', 'TEXT'],
   ['users', 'pw_unset', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'email', 'TEXT'], ['users', 'screen_dms', 'INTEGER NOT NULL DEFAULT 0'], ['members', 'request_state', 'TEXT'],
   ['users', 'display_name', 'TEXT'], ['users', 'pronouns', 'TEXT'], ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],

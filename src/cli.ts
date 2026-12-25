@@ -40,6 +40,7 @@ if (cmd === 'ban') { // shut out for good, and out of sight: the name goes too, 
   db.prepare("DELETE FROM members WHERE user_id=? AND role<>'owner' AND community_id IN (SELECT id FROM communities WHERE kind='community')").run(u.id);
   db.prepare("UPDATE users SET suspended=1, username=?, display_name=NULL, bio=NULL, status=NULL, badges='', og_no=NULL WHERE id=?").run(name, u.id); db.prepare('DELETE FROM sessions WHERE user_id=?').run(u.id);
   if (u.og_no !== null) db.prepare('UPDATE users SET og_no=og_no-1 WHERE og_no>?').run(u.og_no);
+  db.prepare('DELETE FROM relics WHERE user_id=?').run(u.id);
   db.prepare('INSERT INTO kv (k, v) VALUES (?, ?)').run('banned:' + u.id, JSON.stringify({ username: u.username, og: u.og_no, badges: u.badges, at: t }));
   db.exec('COMMIT'); console.log(`banned ${u.username}, now shown as ${name}`); process.exit(0);
 }

@@ -8,6 +8,7 @@ import { runeSvg } from './rune.js';
 import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
 import { BADGES, besideName, known, pin, COMMUNITY_BADGES, communityPin } from './badges.js';
+import { RELICS, ring } from './relics.js';
 import { carry, forgetOld } from './carry.js';
 import { COLS, ROWS, parseStart, parseJoin, startText, joinText, play } from './game.js';
 import { snowSeason, isGreeting, snowfall } from './snow.js';
@@ -795,7 +796,7 @@ async function boot() {
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
   await blocks; // before the first message is drawn
   $('#auth').hidden = $('#night').hidden = true; $('#app').hidden = false; drawKeep();
-  newBadges();
+  newRelics(newBadges());
   try { await refresh(); outbox.resume(); window.__converuneReady = true; /* a link may ask something first, and people take their time */ if (/^#\/(chat|guide|invite|template|discord|device|auth|mail)\b/.test(location.hash)) await followLink(); connect(); checkEvents(); loadSaved(); }
   catch (e) { window.__converuneFail?.('Start-up failed: ' + (e.message || e)); throw e; }
 }
@@ -1074,7 +1075,7 @@ function drawNav() {
     [...b.childNodes].filter((n) => n.nodeType === 3).forEach((n) => n.remove()); b.prepend(name === 'mail' ? el('img',{className:'homeMark',alt:'',src:BASE+'/assets/brand/icon-48.png'}) : icon(name));
   }
 }
-function drawMe() { if (!S.me) return; if (S.me.avatar) avatars.set(S.me.username, { id: S.me.id, ver: S.me.avatar }); else avatars.delete(S.me.username); $('#meav').replaceChildren(avatar(S.me.username)); $('#phoneMe .tabicon').replaceChildren(avatar(S.me.username)); $('#mename').textContent = S.me.username; $('#mestatus').textContent = S.voice ? 'In voice · ' + S.voice.name : (S.mic.deaf ? 'Deafened' : S.me.status || 'Online'); }
+function drawMe() { if (!S.me) return; setWorn(S.me.username, S.me.relic); if (S.me.avatar) avatars.set(S.me.username, { id: S.me.id, ver: S.me.avatar }); else avatars.delete(S.me.username); $('#meav').replaceChildren(avatar(S.me.username)); $('#phoneMe .tabicon').replaceChildren(avatar(S.me.username)); $('#mename').textContent = S.me.username; $('#mestatus').textContent = S.voice ? 'In voice · ' + S.voice.name : (S.mic.deaf ? 'Deafened' : S.me.status || 'Online'); }
 // ---------- categories and drag-to-reorder ----------
 let drag = null;
 function currentLayout() {
@@ -1183,7 +1184,7 @@ function updateTitle() {
   document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
-  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); if (m.color) roleColors.set(m.username, m.color); else roleColors.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return id === roster.id ? roster.list : []; } // a bad moment must not empty the list
+  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); setWorn(m.username, m.relic); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); if (m.color) roleColors.set(m.username, m.color); else roleColors.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return id === roster.id ? roster.list : []; } // a bad moment must not empty the list
 }
 // ---------- member list (right-hand column) ----------
 const roster = { id: null, list: [] };
@@ -1387,6 +1388,8 @@ const shownName = (name) => { const m = S.cur && roster.id === S.cur.id && roste
 const isVoice = (k) => k === 'voice' || k === 'stage';
 const hasPerm = (p) => S.mode === 'community' && !!S.cur && (isAdminRole(S.cur.role) || !!S.cur.myPerms?.includes(p));
 const avatars = new Map(), avatarUrls = new Map(); // username -> { id, ver }
+const worn = new Map(); // username -> the relic round their picture
+const setWorn = (name, id) => { if (RELICS[id]) worn.set(name, id); else worn.delete(name); };
 function avatarUrl(id, ver) {
   const k = id + ':' + ver;
   if (!avatarUrls.has(k)) avatarUrls.set(k, api('GET', `/users/${id}/image?kind=avatar`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('missing')))).then((b) => URL.createObjectURL(b)));
@@ -1394,7 +1397,8 @@ function avatarUrl(id, ver) {
 }
 function avatar(name) {
   const a = el('span', { className: 'av', 'aria-hidden': 'true' }, runeSvg(name ?? '?')); a.style.setProperty('--vc', voiceOf(name));
-  const i = avatars.get(name); if (i) avatarUrl(i.id, i.ver).then((u) => a.replaceChildren(el('img', { src: u, alt: '' })), () => {});
+  const r = worn.get(name); if (r) a.append(ring(r));
+  const i = avatars.get(name); if (i) avatarUrl(i.id, i.ver).then((u) => a.firstChild.replaceWith(el('img', { src: u, alt: '' })), () => {});
   return a;
 }
 /** Recordings made in a browser often do not say how long they are, so the player shows no time and cannot skip. Looking for the end once settles it. */
@@ -1414,6 +1418,7 @@ function fileCard(a) {
 function msgEl(m, cont) {
   if (!m.deleted && m.replyTo && parseJoin(m.content)) return joinedEl(m);
   if (m.via) m = { ...m, author: m.via.name, badges: [], bot: false };
+  else if (m.author !== S.me.username) setWorn(m.author, m.relic);
   const li = el('li', { 'data-id': m.id, className: cont ? 'cont' : '' });
   li.style.setProperty('--vc', voiceOf(m.author));
   if (m.lost) { li.className = 'lostnote'; li.textContent = /before you joined/.test(m.content) ? '🔒 Messages from before you joined are private.' : m.content; return li; } // nobody's words, so nobody's name
@@ -1518,7 +1523,7 @@ function render() {
     const cont = !hush && !hushed(prev) && !boundary && !unread && !prev.deleted && !m.deleted && !prev.lost && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
     let row = old.get(m.id);
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
-    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author), gameKey(m), parseJoin(m.content) && gameLinks.joins.get(m.replyTo?.id)?.id].join(':');
+    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author), gameKey(m), parseJoin(m.content) && gameLinks.joins.get(m.replyTo?.id)?.id, worn.get(m.author)].join(':');
     if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
       if (!hush && m.content && arrivedLive.has(m.id) && !greeted.has(m.id)) { greeted.add(m.id); if (isGreeting(m.content)) snow?.burst(); }
       row = hush ? hushEl(m, run) : msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
@@ -2921,15 +2926,34 @@ async function ogWelcome() {
   const busy = () => $('#app').hidden || !S.chan || $('#dlg').open; let calm = 0; for (let i = 0; i < 1200 && calm < 4; i++) { calm = busy() ? 0 : calm + 1; await new Promise((r) => setTimeout(r, 250)); if ($('#text').value || S.voice || S.spoke) return toast(`You're OG #${u.og} of the first 1,000`, 6000); } if (calm < 4) return;
   await ask(`You're OG #${u.og}`, [], { cancel: 'Start chatting', content: el('div', { className: 'bigpin' }, pin('og'), el('p', { textContent: 'One of the first 1,000 people here. The badge is yours, and nobody can get one once they are gone.' }), btn('Share my OG card', () => { closeDlg(); ogCard(u); }, 'ghost')) });
 }
+/** The relics on a profile. On your own, tapping one puts it on or takes it off, and the ones you have not got say how. */
+function relicRow(u, mine, again) {
+  const got = new Map((u.relics ?? []).map((r) => [r.id, r.no])), ids = Object.keys(RELICS).filter((id) => got.has(id) || mine); if (!got.size && !mine) return null;
+  return el('section', {}, el('h4', { textContent: 'Relics' }), el('div', { className: 'relics' }, ...ids.map((id) => {
+    const [name, means, how] = RELICS[id], has = got.has(id), on = u.relic === id, swatch = el('span', { className: 'av', 'aria-hidden': 'true' }, ring(id));
+    const b = el('button', { type: 'button', title: has ? means : how, disabled: !mine || !has }, swatch, el('span', {}, el('b', { textContent: has ? `${name} #${got.get(id)}` : name }), el('small', { textContent: !has ? how : mine ? (on ? 'Wearing. Tap to take off.' : 'Tap to wear.') : means })));
+    b.setAttribute('aria-pressed', String(on));
+    b.onclick = async () => { try { S.me.relic = (await api('PUT', '/me/relic', { relic: on ? null : id })).relic; closeDlg(); drawMe(); drawMembers(); render(); again(); } catch (e) { toast(e.message); } };
+    return b;
+  })));
+}
+/** Says so once when a relic has arrived since last time on this device. It only waits if a badge is being announced, so it never talks over anything later. */
+function newRelics(badgeSaid) {
+  const before = (recalled('relics', 'seen') ?? '').split(','), fresh = (S.me.relics ?? []).filter((r) => !before.includes(r.id)); if (!fresh.length) return;
+  remember('relics', 'seen', S.me.relics.map((r) => r.id).join(','));
+  setTimeout(() => toast(`New relic: ${fresh.map((r) => `${RELICS[r.id][0]} #${r.no}`).join(', ')}. See it on your profile.`, 7000), badgeSaid ? 5000 : 0);
+}
 /** Says so once when a badge has arrived since last time on this device. */
 function newBadges() {
   const now = known(S.me.badges), before = recalled('badges', 'seen'); remember('badges', 'seen', now.join(',') || '-'); if (before === null) return void ogWelcome();
   const fresh = now.filter((id) => !before.split(',').includes(id)); if (fresh.length) toast(`New badge${fresh.length > 1 ? 's' : ''}: ${fresh.map((id) => BADGES[id][0]).join(', ')}`);
+  return !!fresh.length;
 }
 async function showProfile(username, anchor = null) {
   const here = S.mode === 'community' && S.cur ? '?community=' + S.cur.id : '';
   let u; try { u = await api('GET', `/users/${encodeURIComponent(username)}${here}`); } catch (e) { return toast(e.message); }
   if (u.avatar) avatars.set(u.username, { id: u.id, ver: u.avatar });
+  setWorn(u.username, u.relic);
   const mine = u.id === S.me.id, name = u.displayName || u.username, again = () => showProfile(username, anchor), then = (fn) => async () => { closeDlg(); await fn(); };
   const banner = el('div', { className: 'pbanner' }); if (u.banner) api('GET', `/users/${u.id}/image?kind=banner`, undefined, true).then((r) => (r.ok ? r.blob() : Promise.reject(new Error('x')))).then((b) => banner.prepend(el('img', { src: URL.createObjectURL(b), alt: '' })), () => {});
   const round = (ic, label, onclick) => { const b = el('button', { type: 'button', title: label, 'aria-label': label, onclick }); b.append(icon(ic)); return b; };
@@ -2953,7 +2977,7 @@ async function showProfile(username, anchor = null) {
   const part = (title, ...kids) => el('section', {}, el('h4', { textContent: title }), ...kids), date = (label, t, mark) => el('div', {}, mark, el('span', {}, el('dt', { textContent: label }), el('dd', { textContent: dayOf(t), title: new Date(t).toLocaleString() })));
   const head = avatar(u.username); head.append(el('i', { className: 'pdot ' + (u.online ? u.mode === 'online' ? 'on' : u.mode : ''), role: 'img', 'aria-label': u.online ? ({ idle: 'Idle', dnd: 'Do not disturb' })[u.mode] ?? 'Online' : 'Offline' }));
   const card = el('div', { className: 'pcard' }, banner, tools, el('div', { className: 'phead' }, head, u.status ? el('p', { className: 'pstatus', textContent: u.status }) : null),
-    el('div', { className: 'pname' }, el('b', {}, name, ...badgeEls(u.badges), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', {}, '@' + u.username, u.pronouns ? el('span', { textContent: u.pronouns }) : null)), badgeRow(u.badges, u.og), acts.length ? el('div', { className: 'pacts' }, ...acts) : null,
+    el('div', { className: 'pname' }, el('b', {}, name, ...badgeEls(u.badges), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', {}, '@' + u.username, u.pronouns ? el('span', { textContent: u.pronouns }) : null)), badgeRow(u.badges, u.og), relicRow(u, mine, again), acts.length ? el('div', { className: 'pacts' }, ...acts) : null,
     el('div', { className: 'pbody' }, u.bio ? part('About me', el('p', { className: 'pbio', textContent: u.bio })) : mine ? part('About me', el('p', { className: 'pbio fine', textContent: 'Nothing here yet. Tell people what you are into.' })) : null,
       part('Member since', el('dl', { className: 'psince' }, date('Converune', u.createdAt, el('img', { src: BASE + '/assets/brand/icon-48.png', alt: '', width: 22, height: 22 })), u.joined ? date(u.joined.name === 'Converune' ? 'This rune' : u.joined.name, u.joined.at, el('span', { className: 'cini', textContent: initials(u.joined.name) })) : null)),
       u.roles.length || canRole ? part('Roles', el('div', { className: 'proles' }, ...u.roles.map((r) => { const s = el('span', {}, el('i'), r.name); if (r.color) s.style.setProperty('--role', r.color); return s; }), canRole ? el('button', { type: 'button', textContent: '+', title: 'Manage roles', 'aria-label': 'Manage roles', onclick: then(setRoles) }) : null)) : null,
@@ -2979,9 +3003,9 @@ async function editProfile() {
   const v = await ask('Edit profile', [{ name: 'displayName', label: 'Display name', value: S.me.displayName ?? '', required: false, max: 40 }, { name: 'pronouns', label: 'Pronouns', value: S.me.pronouns ?? '', required: false, max: 40 }, { name: 'body', label: 'About me', value: S.me.bio ?? '', max: 300, required: false }], { ok: 'Save', content: pics }); if (!v) return;
   try { Object.assign(S.me, await api('PUT', '/me/profile', { displayName: v.displayName, pronouns: v.pronouns, bio: v.body })); toast('Profile saved'); showProfile(S.me.username); } catch (e) { toast(e.message); }
 }
-/** A picture to post somewhere: your number among the first 1,000 and your rune. It never shows your name. */
-async function ogCard(u) {
-  const W = 1080, H = 1350, cv = el('canvas', { width: W, height: H, className: 'ogcard', role: 'img', 'aria-label': `Card that says: I am number ${u.og} of the first 1,000 people on Converune` }), x = cv.getContext('2d'), css = getComputedStyle(document.documentElement), color = getComputedStyle($('#meav .av') ?? document.body).backgroundColor;
+/** A picture to post somewhere: your number among the first 1,000 and your rune. Your name is on it only if you tick the box. */
+async function ogCard(u, named = false) {
+  const W = 1080, H = 1350, cv = el('canvas', { width: W, height: H, className: 'ogcard', role: 'img', 'aria-label': `Card that says: I am number ${u.og} of the first 1,000 people on Converune${named ? ', with the name @' + u.username : ''}` }), x = cv.getContext('2d'), css = getComputedStyle(document.documentElement), color = getComputedStyle($('#meav .av') ?? document.body).backgroundColor;
   const picture = (node, size) => new Promise((ok, no) => { const n = node.cloneNode(true); n.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); n.setAttribute('width', size); n.setAttribute('height', size); const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(n)); });
   await document.fonts?.ready; const font = (px, w = 800) => `${w} ${px}px ${css.getPropertyValue('--display') || 'sans-serif'}`;
   const sky = x.createLinearGradient(0, 0, 0, H); sky.addColorStop(0, '#061B2B'); sky.addColorStop(.55, '#0A3B33'); sky.addColorStop(1, '#04110F'); x.fillStyle = sky; x.fillRect(0, 0, W, H);
@@ -2991,10 +3015,12 @@ async function ogCard(u) {
   x.fillStyle = '#03110E'; x.beginPath(); x.moveTo(0, H); for (let i = 0; i <= W; i += 36) { const t = 1120 - Math.abs(Math.sin(i * .02 + u.og)) * 70; x.lineTo(i, t + 60); x.lineTo(i + 18, t - rnd() * 60); x.lineTo(i + 36, t + 60); } x.lineTo(W, H); x.fill();
   try { x.drawImage(await picture(pin('og'), 330), W / 2 - 165, 150, 330, 330); } catch { /* the words are enough */ }
   x.textAlign = 'center'; x.fillStyle = '#EAFBF4'; x.font = font(64, 700); x.fillText("I'm OG", W / 2, 590); x.font = font(300, 900); x.fillStyle = '#FFE28A'; x.fillText('#' + u.og, W / 2, 860); x.fillStyle = '#EAFBF4'; x.font = font(54, 700); x.fillText('of the first 1,000 on Converune', W / 2, 960);
+  if (named) { x.fillStyle = '#FFE28A'; x.font = font(52, 700); x.fillText('@' + u.username, W / 2, 1046, W - 80); }
   x.font = '600 40px system-ui,sans-serif'; x.fillStyle = '#9FD8C4'; x.fillText(location.host + BASE, W / 2, 1270);
   const file = await new Promise((ok) => cv.toBlob((b) => ok(new File([b], `converune-og-${u.og}.png`, { type: 'image/png' })), 'image/png')), words = `I'm OG #${u.og} of the first 1,000 people on Converune. Get your number before they run out: ${location.origin}${BASE}/`;
   const canShare = navigator.canShare?.({ files: [file] }), href = URL.createObjectURL(file);
-  await ask('Your OG card', [], { content: el('div', { className: 'ogbox' }, cv, el('p', { className: 'fine', textContent: 'Your name is not on it, so it is safe to post.' }), el('div', { className: 'row' }, canShare ? btn('Share', () => navigator.share({ files: [file], text: words }).catch(() => {}), 'btn') : null, el('a', { className: canShare ? 'ghost linkbtn' : 'btn linkbtn', href, download: file.name, textContent: 'Save picture' }), btn('Copy words', () => copyText(words)))) }); URL.revokeObjectURL(href);
+  const tick = el('input', { type: 'checkbox', checked: named, onchange: () => { closeDlg(); ogCard(u, tick.checked); } });
+  await ask('Your OG card', [], { content: el('div', { className: 'ogbox' }, cv, el('label', { className: 'chk ogname' }, tick, ' Show my username'), el('p', { className: 'fine', textContent: named ? 'Your username is on it, so people who see it can find you.' : 'Your name is not on it, so it is safe to post.' }), el('div', { className: 'row' }, canShare ? btn('Share', () => navigator.share({ files: [file], text: words }).catch(() => {}), 'btn') : null, el('a', { className: canShare ? 'ghost linkbtn' : 'btn linkbtn', href, download: file.name, textContent: 'Save picture' }), btn('Copy words', () => copyText(words)))) }); URL.revokeObjectURL(href);
 }
 function pickImage(kind) {
   const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
@@ -3554,7 +3580,7 @@ function connect() {
       case 'error': toast(e.error); if (S.voice && !S.voice.joined) leaveVoice(true); break;
       case 'pong': break;
       case 'community.badge': toast(e.approved ? `${e.name} is ${e.kind === 'partner' ? 'a Converune partner' : 'verified'} now!` : `The application for ${e.name} was not approved this time. Look under Manage.`, 9000); await refresh(); break;
-      case 'verification': case 'badges': try { S.me = (await api('GET', '/me')).user; newBadges(); if (e.type === 'verification' && !e.approved) toast('Your verification application was not approved this time. Look under Badges in Settings.', 9000); for (const [id, m] of S.msgs) if (m.authorId === S.me.id) S.msgs.set(id, { ...m, badges: S.me.badges }); render(); await refresh(); } catch { /* next time */ } break;
+      case 'verification': case 'badges': try { S.me = (await api('GET', '/me')).user; newRelics(newBadges()); if (e.type === 'verification' && !e.approved) toast('Your verification application was not approved this time. Look under Badges in Settings.', 9000); for (const [id, m] of S.msgs) if (m.authorId === S.me.id) S.msgs.set(id, { ...m, badges: S.me.badges }); render(); await refresh(); } catch { /* next time */ } break;
     }
   };
   ws.onclose = (ev) => {

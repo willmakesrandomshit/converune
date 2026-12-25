@@ -39,6 +39,7 @@ import {passkeys} from './passkeys.ts';
 import { createBridge } from './bridge.ts';
 import { createSignin, type Mail } from './signin.ts';
 import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
+import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS } from './relics.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   /** Only for tests: the app version to announce. */ build?: string;
@@ -290,11 +291,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const g = reactions.find((x) => x.emoji === r.emoji); if (g) g.users.push(r.user_id); else reactions.push({ emoji: r.emoji, users: [r.user_id] });
     }
     const rp = m.reply_to ? one<any>("SELECT m.id, m.content, m.deleted, COALESCE(json_extract(m.via, '$.name'), u.username) AS username FROM messages m JOIN users u ON u.id = m.author_id WHERE m.id = ?", m.reply_to) : null;
-    const au = one<{ username: string; is_bot: number; badges: string }>('SELECT username, is_bot, badges FROM users WHERE id = ?', m.author_id);
+    const au = one<{ username: string; is_bot: number; badges: string; relic_worn: string | null }>('SELECT username, is_bot, badges, relic_worn FROM users WHERE id = ?', m.author_id);
     return {
       poll: m.poll && !m.deleted ? JSON.parse(m.poll) : undefined,
       components: m.components ? JSON.parse(m.components) : undefined, thread: (() => { const t = one<any>("SELECT id FROM channels WHERE parent_message_id = ?", m.id); return t ? { id: t.id, count: one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND deleted = 0', t.id).n } : undefined; })(),
-      id: m.id, via: m.via ? JSON.parse(m.via) : undefined, quiet: m.quiet || undefined, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
+      id: m.id, via: m.via ? JSON.parse(m.via) : undefined, quiet: m.quiet || undefined, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), relic: au?.relic_worn || null, pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined, forward: m.forward && !m.deleted ? JSON.parse(m.forward) : undefined,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
@@ -326,7 +327,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return { id: c.id, kind: c.kind, name: c.kind === 'group' && row?.name !== 'group' ? row?.name ?? null : null, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), waiting: waitingFor(c.id, uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, expireHours: cs?.expireHours ?? 0, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
-  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, needsAge: safety && !u.is_bot && u.minor_until === null, teen: (u.minor_until ?? 0) > now(), friendsOnly: u.screen_dms === 2, ...signin.mine(u), username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
+  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, needsAge: safety && !u.is_bot && u.minor_until === null, teen: (u.minor_until ?? 0) > now(), friendsOnly: u.screen_dms === 2, ...signin.mine(u), username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), relic: u.relic_worn || null, relics: relicsOf(u.id), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
 
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
@@ -372,6 +373,20 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const newcomerBadges = (uid: string) => { const p = phase(); if (!p) return; setBadge(uid, p); if (ogOpen() && setBadge(uid, 'og')) numberOgs(); };
   const numberOgs = () => { for (const x of all<any>("SELECT id FROM users WHERE og_no IS NULL AND is_bot = 0 AND deleted_at IS NULL AND ',' || badges || ',' LIKE '%,og,%' ORDER BY created_at, rowid")) run('UPDATE users SET og_no = (SELECT COALESCE(MAX(og_no), 0) + 1 FROM users) WHERE id = ?', x.id); };
   numberOgs();
+  const relicsOf = (uid: string) => all<{ id: string; no: number }>('SELECT relic AS id, no FROM relics WHERE user_id = ? ORDER BY earned_at, rowid', uid).map((x) => ({ id: x.id, no: x.no }));
+  const giveRelic = (uid: string, relic: (typeof RELICS)[number]) => tx(() => {
+    if (one('SELECT 1 FROM relics WHERE user_id = ? AND relic = ?', uid, relic)) return;
+    const no = Number(one<{ v: string }>('SELECT v FROM kv WHERE k = ?', 'relic_no:' + relic)?.v ?? 0) + 1; // counted apart from the rows, so a number is never handed out twice
+    run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'relic_no:' + relic, String(no));
+    run('INSERT INTO relics (user_id, relic, no, earned_at) VALUES (?,?,?,?)', uid, relic, no, now());
+    run('UPDATE users SET relic_worn = ? WHERE id = ? AND relic_worn IS NULL', relic, uid);
+  });
+  /** Looked at when somebody opens the app. Like the badges, only on a server that has said which phase it is in. */
+  const earnRelics = (uid: string) => {
+    if (!phase() || one('SELECT 1 FROM users WHERE id = ? AND ephemeral = 1', uid)) return;
+    if (now() < Number(one<{ v: string }>("SELECT v FROM kv WHERE k = 'relic_until:frostfall'")?.v ?? FROSTFALL_ENDS)) giveRelic(uid, 'frostfall');
+    if (one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(*) FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = c.id AND m.user_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, officialId() ?? '', EMBER_FRIENDS)) giveRelic(uid, 'founders-ember');
+  };
   for (const a of all<any>("SELECT id, is_admin FROM users WHERE is_bot = 0 AND (is_admin = 1) != (',' || badges || ',' LIKE '%,staff,%')")) setBadge(a.id, 'staff', !!a.is_admin);
   function joinOfficial(uid: string) {
     newcomerBadges(uid);
@@ -463,6 +478,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid); run('DELETE FROM identities WHERE user_id = ?', uid); run('DELETE FROM mail_codes WHERE user_id = ?', uid);
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
+    run('DELETE FROM relics WHERE user_id = ?', uid);
     run('DELETE FROM community_requests WHERE user_id = ?', uid); run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid);
     for (const t of ['saved_messages', 'thread_follows', 'event_rsvps', 'guide_keepers', 'reminders']) run(`DELETE FROM ${t} WHERE user_id = ?`, uid);
@@ -943,7 +959,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && path === '/logout') { run('DELETE FROM sessions WHERE token_hash = ?', user.token_hash); dropSessionSockets(user.token_hash); return [200, { ok: true }]; }
     if (method === 'GET' && path === '/me' && !user.is_bot) keepSession(user.token_hash, user.id);
     if (method === 'GET' && path === '/me') { const p = phase(); if (p && !user.is_bot) setBadge(user.id, p); } // being here is what earns it
+    if (method === 'GET' && path === '/me' && !user.is_bot) earnRelics(user.id);
     if (method === 'GET' && path === '/me') return [200, { user: me(fullUser()) }];
+    if (method === 'PUT' && path === '/me/relic') {
+      const want = (await jbody(req)).relic;
+      if (want !== null && !one('SELECT 1 FROM relics WHERE user_id = ? AND relic = ?', user.id, String(want))) throw new HttpError(400, 'you do not have that relic');
+      run('UPDATE users SET relic_worn = ? WHERE id = ?', want === null ? '' : String(want), user.id);
+      return [200, { relic: want === null ? null : String(want) }];
+    }
     if (method === 'PUT' && path === '/me/status') {
       const s = (await jbody(req)).status;
       const status = s == null || s === '' ? null : str(s, 1, 80, 'status');
@@ -1654,6 +1677,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         connectedApps: all('SELECT a.name, t.scopes, t.created_at, t.expires_at FROM oauth_tokens t JOIN oauth_apps a ON a.id = t.app_id WHERE t.user_id = ?', user.id),
         communityBadgeRequests: all('SELECT community_id, kind, about, links, status, note, created_at, decided_at FROM community_requests WHERE user_id = ?', user.id),
         verificationRequests: all('SELECT kind, about, links, status, note, created_at, decided_at FROM verify_requests WHERE user_id = ?', user.id),
+        relics: relicsOf(user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         savedMessages: all('SELECT message_id, saved_at FROM saved_messages WHERE user_id = ?', user.id),
         followedThreads: all('SELECT c.name, f.following FROM thread_follows f JOIN channels c ON c.id = f.channel_id WHERE f.user_id = ?', user.id),
@@ -1678,7 +1702,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { ok: true }];
     }
     if (method === 'GET' && m('/users/([A-Za-z0-9_]{3,32})')) {
-      const u = one<any>('SELECT id, username, is_bot, bio, badges, display_name, pronouns, created_at, og_no, status, presence FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
+      const u = one<any>('SELECT id, username, is_bot, bio, badges, display_name, pronouns, created_at, og_no, relic_worn, status, presence FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
       if (!u) throw new HttpError(404, 'not found');
       // When they joined a community is only told to its members; anyone else gets nothing, not even that it exists.
       const at = url.searchParams.get('community'), shared = at ? one<any>("SELECT c.name, t.joined_at FROM communities c JOIN members t ON t.community_id = c.id AND t.user_id = ? JOIN members mine ON mine.community_id = c.id AND mine.user_id = ? WHERE c.id = ? AND c.kind = 'community'", u.id, user.id, at) : null;
@@ -1686,7 +1710,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const friend = !f ? null : f.status === 'accepted' ? 'yes' : f.requester === user.id ? 'asked' : f.hidden ? null : 'asks'; // a request that is kept from them stays kept from them here too
       const both = u.id === user.id ? [] : all<any>("SELECT c.name FROM communities c JOIN members x ON x.community_id = c.id AND x.user_id = ? JOIN members y ON y.community_id = c.id AND y.user_id = ? WHERE c.kind = 'community' AND c.id != ? ORDER BY c.name LIMIT 6", user.id, u.id, officialId() ?? '').map((c) => c.name), near = u.id === user.id || shares(user.id, u.id);
       const roles = shared ? all<any>('SELECT r.name, r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? ORDER BY r.position, r.rowid LIMIT 12', at, u.id) : [];
-      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, og: badgeList(u.badges).includes('og') ? u.og_no : null, friend, both, roles, online: near && u.presence !== 'invisible' && online.has(u.id), mode: near && u.presence !== 'invisible' ? u.presence : 'online', status: near ? u.status : null, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
+      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, og: badgeList(u.badges).includes('og') ? u.og_no : null, friend, both, roles, online: near && u.presence !== 'invisible' && online.has(u.id), mode: near && u.presence !== 'invisible' ? u.presence : 'online', status: near ? u.status : null, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), relic: u.relic_worn || null, relics: relicsOf(u.id), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
     }
     // ---- badges and verification ----
     if (method === 'GET' && path === '/badges') return [200, { phase: phase(), og: ogOpen() }];
@@ -2066,8 +2090,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/members`)) {
       requireRole(r![1], user.id, 'member');
-      return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, u.bio, u.display_name, u.presence, u.created_at, m.nickname, m.role, m.joined_at, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
-        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, roleIds: roleIdsOf(r![1], x.id), color: one<any>("SELECT r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.color != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.color ?? null, bio: x.bio ?? null, displayName: x.display_name ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, joinedAt: x.joined_at, createdAt: x.created_at, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
+      return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, u.relic_worn, u.bio, u.display_name, u.presence, u.created_at, m.nickname, m.role, m.joined_at, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
+        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), relic: x.relic_worn || null, avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, roleIds: roleIdsOf(r![1], x.id), color: one<any>("SELECT r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.color != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.color ?? null, bio: x.bio ?? null, displayName: x.display_name ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, joinedAt: x.joined_at, createdAt: x.created_at, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
     }
     if ((method === 'DELETE' || method === 'POST') && m(`/communities/${ID}/members/${ID}(/ban)?`)) {
       const [, cid, target, ban] = r!;

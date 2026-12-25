@@ -986,3 +986,9 @@ button{-webkit-tap-highlight-color:transparent}
 .case{padding:12px 14px;margin:8px 0;border-radius:12px;background:var(--raise);overflow-wrap:anywhere}.case p{margin:4px 0}.case blockquote{margin:8px 0;white-space:pre-wrap}.case p:empty{display:none}
 [data-theme=contrast] .tagchip{background:#1c1c1c;border:1px solid var(--line)}
 dialog .guide a:not(.btn),dialog .gquote a{color:var(--ember)}
+/* relics: a ring round a picture. The picture is 100 of the ring's 140, so the ring sits just outside it */
+.av{position:relative}.av>.relic,.pcard .phead .av>.relic{position:absolute;left:-20%;top:-20%;width:140%;height:140%;border-radius:0;overflow:visible;pointer-events:none}
+#msgs .reply .av>.relic{display:none}
+.relics{display:flex;flex-wrap:wrap;gap:8px}.relics button{display:flex;align-items:center;gap:10px;background:transparent;border:1px solid color-mix(in srgb,var(--mute) 40%,transparent);color:var(--ink);border-radius:12px;padding:6px 12px 6px 8px;text-align:left}.relics button[aria-pressed=true]{border-color:var(--vc)}.relics button:disabled{opacity:1;cursor:default}.relics .av{--av:28px;margin:4px}.relics small{display:block;color:var(--mute)}
+#dlg .ogname{display:flex;flex-direction:row;justify-content:center;gap:.6rem;align-items:center}#dlg .ogname input{width:auto;flex:none;margin:0}
+.ogbox a.linkbtn{color:var(--ink)}
