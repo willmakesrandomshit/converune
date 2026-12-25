@@ -23,7 +23,7 @@ export const docType = (name) => { const e = /\.([a-z0-9]+)$/i.exec(String(name)
 export const docName = (name, type) => { const e = '.' + DOC_EXT[type], n = String(name ?? 'file').replace(/[\p{C}\\/:*?"<>|]+/gu, '_'); return (n.toLowerCase().endsWith(e) ? n.slice(0, -e.length) : n).slice(0, 80 - e.length).trim() + e; };
 const hex = (u8) => [...u8].map((b) => b.toString(16).padStart(2, '0')).join('');
 // Edits, reactions (1) and devices passing older messages (2) should not count as unread or send a notification.
-const quietly = (p) => p.t === 'm' ? 0 : p.t === 'need' || p.t === 'hist' ? 2 : 1;
+const quietly = (p) => p.t === 'm' ? 0 : p.t === 'need' || p.t === 'hist' || p.t === 'key' ? 2 : 1;
 const uidOf = (leaf) => td.decode(leaf.credential.identity).split('.')[0];
 const concat = (a, b) => { const o = new Uint8Array(a.length + b.length); o.set(a); o.set(b, a.length); return o; };
 
@@ -291,6 +291,48 @@ export class E2EE {
     return out;
   }
 
+  // ---------- papers ----------
+  // A paper (a guide or a project of an encrypted rune) is a sealed box on the server. Its key travels as an encrypted message in the channel the paper is in,
+  // so exactly the people who can read that channel now get it. Inside the box is what somebody wrote, signed by the device it was written on over the paper,
+  // the channel, the version and every word: whoever passes a key on, and the server, can change nothing without readers noticing.
+  async _signer() {
+    let s = await this.store.get('signer'); if (!s) { const k = await this.impl.signature.keygen(); s = { pub: bytesToBase64(k.publicKey), key: k.signKey }; await this.store.set('signer', s); }
+    if (!this.signed) { await this.api('PUT', '/me/signer', { pub: s.pub }); this.signed = true; } return s;
+  }
+  /** A key that came in a message. The signing key named with it belongs to whoever MLS says sent it, so it is remembered as theirs. */
+  async _keepKey(p, from) {
+    const at = `pkey:${p.paper}:${p.kid}`, had = (await this.store.get(at)) ?? []; if (!had.includes(p.key) && had.length < 20 && !await this.store.get(at.replace('pkey:', 'pkeyok:'))) await this.store.set(at, [...had, p.key]);
+    const pins = (await this.store.get('pins:' + from)) ?? []; if (p.pub && !pins.includes(p.pub)) await this.store.set('pins:' + from, [...pins, p.pub].slice(-40));
+  }
+  async hasPaperKey(paper, kid) { return !!(await this.store.get(`pkey:${paper}:${kid}`))?.length; }
+  /** Seals `data` as version `n`. Without `kid` it gets a new key, which has to be sent with `sharePaperKey` before the paper is stored. */
+  async sealPaper({ paper, channel, n, kid, data }) {
+    const s = await this._signer(), id = kid ?? crypto.randomUUID(), said = JSON.stringify({ v: 1, paper, channel, n, by: this.userId, data });
+    const sig = bytesToBase64(await this.impl.signature.sign(s.key, te.encode('converune paper 1\n' + said))), bytes = te.encode(JSON.stringify({ said, sig, pub: s.pub }));
+    let key; if (kid) { key = (await this.store.get(`pkey:${paper}:${kid}`))?.at(-1); if (!key) throw new Error('This device does not have the key'); } else { key = bytesToBase64(crypto.getRandomValues(new Uint8Array(32))); await this._keepKey({ paper, kid: id, key, pub: s.pub }, this.userId); }
+    const iv = crypto.getRandomValues(new Uint8Array(12)), k = await crypto.subtle.importKey('raw', base64ToBytes(key), 'AES-GCM', false, ['encrypt']);
+    return { body: bytesToBase64(concat(iv, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, bytes)))), kid: id };
+  }
+  async sharePaperKey(cid, channel, paper, kid) {
+    const key = (await this.store.get(`pkey:${paper}:${kid}`))?.at(-1); if (!key) return false;
+    await this.sendCommunity(cid, channel, { t: 'key', paper, kid, key, pub: (await this._signer()).pub }); return true;
+  }
+  /**
+   * Opens what the server sent. `known(uid)` asks the server which signing keys somebody has, for people whose messages this device never got.
+   * Null when this device has no key. `sure`: the writer's signing key came to this device in a message of their own.
+   */
+  async openPaper(p, known) {
+    const keys = (await this.store.get(`pkey:${p.id}:${p.kid}`)) ?? []; if (!keys.length) return null; let inner;
+    for (const key of [...keys].reverse()) try { inner = JSON.parse(td.decode(await decryptFile(base64ToBytes(p.body), key))); await this.store.set(`pkey:${p.id}:${p.kid}`, [key]); await this.store.set(`pkeyok:${p.id}:${p.kid}`, true); break; } catch { /* somebody sent a wrong key; another may fit */ }
+    if (!inner) return null; const said = JSON.parse(inner.said), wrong = (why) => { throw Object.assign(new Error(why), { forged: true }); };
+    if (!await this.impl.signature.verify(base64ToBytes(inner.pub), te.encode('converune paper 1\n' + inner.said), base64ToBytes(inner.sig)).catch(() => false)) wrong('The signature on this page is not right');
+    if (said.v !== 1 || said.paper !== p.id || said.channel !== p.channelId || said.n !== p.version || said.by !== p.updatedBy.id) wrong('This page is not what the server says it is');
+    const sure = said.by === this.userId ? (await this._signer()).pub === inner.pub || (await known(said.by)).includes(inner.pub) : ((await this.store.get('pins:' + said.by)) ?? []).includes(inner.pub);
+    if (!sure && !(await known(said.by)).includes(inner.pub)) wrong('Nobody can say who wrote this page');
+    const seen = (await this.store.get('pseen:' + p.id)) ?? 0; if (p.version > seen && !p.past) await this.store.set('pseen:' + p.id, p.version);
+    return { data: said.data, by: said.by, sure, older: !p.past && p.version < seen };
+  }
+
   // ---------- encrypted communities ----------
   // One MLS group per community. The server orders messages and commits by epoch; every message names its epoch,
   // so a client replays "messages of epoch N, then the commit that ends epoch N" and never needs old keys.
@@ -365,7 +407,7 @@ export class E2EE {
           res = p && (p.t === 'ctl' || p.ch === m.channelId) ? p : { t: 'bad' }; // the channel is bound inside the ciphertext
         } catch { res = { t: 'lost', reason: 'it could not be decrypted' }; }
         if (res.t === 'lost' && m.authorId === this.userId) continue;
-        await this.store.set('pt:' + m.id, res); progressed = true;
+        await this.store.set('pt:' + m.id, res); progressed = true; if (res.t === 'key') await this._keepKey(res, m.authorId);
       }
       if (dirty) await this._save(cid, st);
       // A page can consist entirely of channels hidden from this member.
@@ -696,6 +738,7 @@ export function sanitizePayload(p) {
     return out;
   }
   if (p.t === 'edit') { const text = str(p.text, MAX_TEXT), target = str(p.target, 64); return text && target ? { t: 'edit', target, text, ...(ch ? { ch } : {}) } : null; }
+  if (p.t === 'key') { const paper = str(p.paper, 36), kid = str(p.kid, 36), key = str(p.key, 44), pub = str(p.pub, 44); return paper && kid && key?.length === 44 && pub ? { t: 'key', paper, kid, key, pub, ...(ch ? { ch } : {}) } : null; }
   if (p.t === 'need') { const device = str(p.device, 64); return device ? { t: 'need', device, ...(ch ? { ch } : {}) } : null; }
   if (p.t === 'hist') { const device = str(p.device, 64), file = str(p.file, 64), key = str(p.key, 64); return device && file && key ? { t: 'hist', device, file, key, ...(ch ? { ch } : {}) } : null; }
   if (p.t === 'react') { const target = str(p.target, 64), emoji = str(p.emoji, 80); return target && emoji && typeof p.on === 'boolean' ? { t: 'react', target, emoji, on: p.on, ...(p.super === true ? { super: true } : {}), ...(ch ? { ch } : {}) } : null; }

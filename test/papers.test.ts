@@ -1,0 +1,70 @@
+// Papers: projects everybody works on, and sealed pages in encrypted runes, with real encryption on every side.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { DatabaseSync } from 'node:sqlite';
+import { createApp } from '../src/server.ts';
+import { call, reg } from './helpers.ts';
+import { e2eeClient } from './e2ee-helpers.ts';
+async function rune(names: string[], encrypted: boolean) {
+  const dir = mkdtempSync(join(tmpdir(), 'cv-papers-')), db = join(dir, 'c.db'), app = await createApp({ dbPath: db, dataDir: dir, rateLimit: false }), base = `http://localhost:${app.port}`, people: any = {};
+  const go = (n: string, m: string, p: string, b?: unknown) => call(base, m, p, people[n].token, b), ok = async (n: string, m: string, p: string, b?: unknown) => { const r = await go(n, m, p, b); assert.ok(r.status < 300, `${n} ${m} ${p}: ${r.status} ${JSON.stringify(r.data)}`); return r.data; };
+  const add = async (n: string) => { const u = await reg(base, n); people[n] = encrypted ? { ...u, ...await e2eeClient(base, u) } : u; }, boss = names[0]!; await add(boss);
+  const c = await ok(boss, 'POST', '/communities', { name: 'Den', encrypted }); if (encrypted) await people[boss].c.createCommunityGroup(c.id); const code = (await ok(boss, 'POST', `/communities/${c.id}/invites`, {})).code;
+  const join_ = async (n: string) => { if (!people[n]) await add(n); await ok(n, 'POST', `/invites/${code}/join`); if (encrypted) { await people[boss].c.maintainCommunity(c.id); await people[n].c.syncWelcomes(); await people[n].c.syncCommunity(c.id); } }; for (const n of names.slice(1)) await join_(n);
+  const open = c.channels[0].id as string, known = (n: string) => async (uid: string) => (await ok(n, 'GET', `/communities/${c.id}/signers/${uid}`)).keys, e = (n: string) => people[n].c;
+  const make = async (n: string, data: any, kind = 'guide', channel = open, quotes?: string[]) => { const id = crypto.randomUUID(), s = await e(n).sealPaper({ paper: id, channel, n: 1, data }); await e(n).sharePaperKey(c.id, channel, id, s.kid); return ok(n, 'POST', `/channels/${channel}/papers`, { id, kind, sealed: true, quotes, ...s }); };
+  const read = async (n: string, id: string) => { const p = await ok(n, 'GET', '/papers/' + id); await e(n).syncCommunity(c.id); return e(n).openPaper(p, known(n)); };
+  const change = async (n: string, id: string, data: any) => { const p = await ok(n, 'GET', '/papers/' + id), s = await e(n).sealPaper({ paper: id, channel: p.channelId, n: p.version + 1, kid: p.newKey ? undefined : p.kid, data }); if (s.kid !== p.kid) await e(n).sharePaperKey(c.id, p.channelId, id, s.kid); return ok(n, 'PUT', '/papers/' + id, { version: p.version, sealed: true, ...s }); };
+  return { app, base, dir, db, people, go, ok, c, open, known, e, make, read, change, join: join_, close: async () => { await app.close(); rmSync(dir, { recursive: true, force: true }); } };
+}
+test('sealed papers: the server never sees a word, and a newcomer gets the key from anybody who has it', async () => {
+  const t = await rune(['ann', 'bob'], true); try {
+    const g = await t.make('ann', { title: 'Watering the fern', body: 'Every nine days' }); assert.equal((await t.read('bob', g.id))!.data.body, 'Every nine days'); assert.equal((await t.read('bob', g.id))!.sure, true);
+    await t.join('cat'); assert.equal(await t.read('cat', g.id), null, 'the key was sent before cat came'); await t.ok('cat', 'POST', `/papers/${g.id}/want`); const { wants } = await t.ok('bob', 'GET', `/communities/${t.c.id}/papers/wants`); assert.deepEqual(wants, [{ paperId: g.id, channelId: t.open, kid: g.kid, userId: t.people.cat.id }]);
+    await t.e('bob').syncCommunity(t.c.id); await t.e('bob').sharePaperKey(t.c.id, t.open, g.id, g.kid); const seen = (await t.read('cat', g.id))!; assert.equal(seen.data.title, 'Watering the fern'); assert.equal(seen.by, t.people.ann.id); assert.equal(seen.sure, false, 'ann never wrote to cat, so the server vouches for her key'); await t.ok('cat', 'DELETE', `/papers/${g.id}/want`); assert.equal((await t.ok('bob', 'GET', `/communities/${t.c.id}/papers/wants`)).wants.length, 0);
+    const db = new DatabaseSync(t.db); db.exec('PRAGMA wal_checkpoint(TRUNCATE)'); db.close(); for (const word of ['Watering the fern', 'Every nine days']) for (const x of [word, Buffer.from(word).toString('base64').slice(0, 16)]) assert.ok(!readFileSync(t.db).includes(x));
+    // nothing readable is taken, and nothing sealed is taken where it does not belong
+    for (const b of [{ kind: 'guide', body: '{"title":"x"}' }, { kind: 'project', body: '{"title":"x"}', sealed: false }]) assert.equal((await t.go('ann', 'POST', `/channels/${t.open}/papers`, b)).status, 409); assert.equal((await t.go('ann', 'PUT', '/papers/' + g.id, { version: 1, body: '{"title":"x"}' })).status, 409); assert.equal((await t.go('ann', 'POST', `/channels/${t.open}/papers`, { kind: 'guide', sealed: true, body: '{"title":"x"}', kid: g.kid })).status, 400);
+    assert.deepEqual((await t.e('bob').view(t.c.id, (await t.ok('bob', 'GET', `/channels/${t.open}/messages`)).messages, { community: true })).map((m: any) => m.content), [], 'keys never show up as messages');
+  } finally { await t.close(); }
+});
+test('sealed papers: when somebody leaves, the next change has a key they never get', async () => {
+  const t = await rune(['ann', 'bob', 'cat'], true); try {
+    const g = await t.make('ann', { title: 'Plan', body: 'one' }); await t.read('cat', g.id); await t.change('ann', g.id, { title: 'Plan', body: 'two' }); assert.equal((await t.read('cat', g.id))!.data.body, 'two'); const p2 = await t.ok('ann', 'GET', '/papers/' + g.id); assert.equal(p2.kid, g.kid, 'nobody left: the same key'); assert.equal(p2.newKey, false);
+    await t.ok('ann', 'DELETE', `/communities/${t.c.id}/members/${t.people.cat.id}`); await t.e('ann').maintainCommunity(t.c.id); assert.equal((await t.go('cat', 'GET', '/papers/' + g.id)).status, 404); assert.equal((await t.ok('ann', 'GET', '/papers/' + g.id)).newKey, true);
+    const same = await t.e('ann').sealPaper({ paper: g.id, channel: t.open, n: 3, kid: g.kid, data: { title: 'Plan', body: 'x' } }), r = await t.go('ann', 'PUT', '/papers/' + g.id, { version: 2, sealed: true, ...same }); assert.deepEqual([r.status, r.data.newKey], [409, true], 'the server does not take the old key any more');
+    const next = await t.change('ann', g.id, { title: 'Plan', body: 'three, without cat' }); assert.notEqual(next.kid, g.kid); assert.equal((await t.read('bob', g.id))!.data.body, 'three, without cat'); const row = await t.ok('ann', 'GET', '/papers/' + g.id); assert.equal(await t.e('cat').openPaper(row, async () => []), null, 'even with the sealed box in hand'); assert.equal((await t.ok('ann', 'GET', '/papers/' + g.id)).newKey, false);
+  } finally { await t.close(); }
+});
+test('sealed papers: a server that lies, a helper that changes words, and an old version are all noticed', async () => {
+  const t = await rune(['ann', 'bob', 'cat'], true); try {
+    const g = await t.make('ann', { title: 'Rules', body: 'Be kind' }); await t.read('bob', g.id); await t.e('cat').syncCommunity(t.c.id); const row = await t.ok('bob', 'GET', '/papers/' + g.id), forged = (p: any, who = 'bob') => assert.rejects(t.e(who).openPaper(p, t.known(who)), (e: any) => e.forged === true);
+    await forged({ ...row, updatedBy: { id: t.people.cat.id } }); await forged({ ...row, version: 7 }); await forged({ ...row, channelId: crypto.randomUUID() }); const other = await t.make('ann', { title: 'Other', body: 'Other' }); await t.e('bob').syncCommunity(t.c.id); assert.equal(await t.e('bob').openPaper({ ...other, id: g.id, kid: g.kid }, t.known('bob')), null, 'another page in its place');
+    // cat holds the key and writes in ann's name: the seal is fine, the signature is not hers
+    const evil = await t.e('cat').sealPaper({ paper: g.id, channel: t.open, n: 2, kid: g.kid, data: { title: 'Rules', body: 'Be cruel' } }); await forged({ ...row, body: evil.body, version: 2 }); const real = t.e('cat').userId; t.e('cat').userId = t.people.ann.id; const worse = await t.e('cat').sealPaper({ paper: g.id, channel: t.open, n: 2, kid: g.kid, data: { title: 'Rules', body: 'Be cruel' } }); t.e('cat').userId = real; await forged({ ...row, body: worse.body, version: 2 });
+    // junk keys do not push out the right one
+    const send = (key: string) => t.e('cat').sendCommunity(t.c.id, t.open, { t: 'key', paper: g.id, kid: g.kid, key, pub: 'A'.repeat(43) + '=' }); for (let i = 0; i < 6; i++) await send(Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64')); assert.equal((await t.read('bob', g.id))!.data.body, 'Be kind');
+    await t.change('ann', g.id, { title: 'Rules', body: 'Be kind, always' }); assert.equal((await t.read('bob', g.id))!.older, false); assert.equal((await t.e('bob').openPaper(row, t.known('bob')))!.older, true, 'the server went back in time');
+  } finally { await t.close(); }
+});
+test('sealed papers follow their channel, and quoted messages have to come from it', async () => {
+  const t = await rune(['ann', 'bob', 'cat'], true); try {
+    const role = (await t.ok('ann', 'POST', `/communities/${t.c.id}/roles`, { name: 'Crew' })).id, ch = (await t.ok('ann', 'POST', `/communities/${t.c.id}/channels`, { name: 'crew' })).id; await t.ok('ann', 'PUT', `/channels/${ch}/overrides`, { overrides: [{ roleId: 'everyone', view: -1 }, { roleId: role, view: 1, send: 1 }] }); await t.ok('ann', 'PUT', `/communities/${t.c.id}/members/${t.people.bob.id}/roles`, { roles: [role] });
+    await t.e('ann').syncCommunity(t.c.id); await t.e('ann').sendCommunity(t.c.id, ch, { t: 'm', text: 'first' }); await t.e('ann').maintainCommunity(t.c.id); await t.e('bob').syncCommunity(t.c.id); const m = await t.e('ann').sendCommunity(t.c.id, ch, { t: 'm', text: 'the code is on the door' }), out = await t.e('ann').sendCommunity(t.c.id, t.open, { t: 'm', text: 'hello' });
+    const g = await t.make('ann', { title: 'Crew only' }, 'guide', ch, [m.id]); assert.equal((await t.read('bob', g.id))!.data.title, 'Crew only'); assert.equal((await t.go('cat', 'GET', '/papers/' + g.id)).status, 404); assert.deepEqual((await t.ok('cat', 'GET', `/communities/${t.c.id}/papers?kind=guide`)).papers, []); for (const [a, b] of [['POST', '/want'], ['DELETE', ''], ['GET', '/versions'], ['GET', '/versions/1']]) assert.equal((await t.go('cat', a!, `/papers/${g.id}${b}`)).status, 404); await t.e('cat').syncCommunity(t.c.id); assert.equal(await t.e('cat').hasPaperKey(g.id, g.kid), false);
+    await assert.rejects(t.make('ann', { title: 'x' }, 'guide', ch, [out.id]), /same channel/); assert.deepEqual((await t.ok('bob', 'GET', '/papers/' + g.id)).gone, []); await t.ok('ann', 'DELETE', `/messages/${m.id}`); assert.deepEqual((await t.ok('bob', 'GET', '/papers/' + g.id)).gone, [m.id]);
+    await t.ok('ann', 'PUT', `/communities/${t.c.id}/members/${t.people.bob.id}/roles`, { roles: [] }); assert.equal((await t.go('bob', 'GET', '/papers/' + g.id)).status, 404); assert.equal((await t.ok('ann', 'GET', '/papers/' + g.id)).newKey, true, 'losing the role counts as leaving');
+  } finally { await t.close(); }
+});
+test('projects in an open rune: whoever writes in the channel works on them, two at once do not overwrite each other', async () => {
+  const t = await rune(['ann', 'bob', 'cat'], false); try {
+    const body = (title: string, ...tasks: string[]) => JSON.stringify({ v: 1, title, tasks: tasks.map((x) => ({ id: x, title: x })) }), make = (n: string, b: any = {}) => t.go(n, 'POST', `/channels/${t.open}/papers`, { kind: 'project', body: body('Shed', 'roof'), ...b });
+    assert.equal((await make('bob')).status, 403); for (const b of [{ body: 'nope' }, { body: '[]' }, { body: '' }, { body: '"' + 'x'.repeat(200_001) + '"' }, { kind: 'poem' }]) assert.equal((await make('ann', b)).status, 400); assert.equal((await make('ann', { sealed: true, kid: crypto.randomUUID(), body: 'AAAA' })).status, 409);
+    const p = (await make('ann')).data, put = (n: string, version: number, ...x: string[]) => t.go(n, 'PUT', '/papers/' + p.id, { version, body: body('Shed', ...x) }); assert.equal(p.sealed, false);
+    const both = await Promise.all([put('bob', 1, 'roof', 'door'), put('cat', 1, 'roof', 'window')]); assert.deepEqual(both.map((r) => r.status).sort(), [200, 409]); assert.equal(both.find((r) => r.status === 409)!.data.version, 2);
+    await t.ok('ann', 'PUT', `/communities/${t.c.id}/automod`, { words: ['goblin'] }); assert.equal((await put('cat', 2, 'goblin')).status, 403); assert.equal((await t.go('bob', 'GET', `/papers/${p.id}/versions`)).status, 403); assert.equal((await t.ok('ann', 'GET', `/papers/${p.id}/versions/1`)).body, body('Shed', 'roof'));
+    assert.equal((await t.go('bob', 'PATCH', '/papers/' + p.id, { archived: true })).status, 403); await t.ok('ann', 'PATCH', '/papers/' + p.id, { archived: true }); assert.equal((await put('bob', 2, 'x')).status, 403); await t.ok('ann', 'PATCH', '/papers/' + p.id, { archived: false });
+    let v = 2; for (let i = 0; i < 30; i++) v = (await put(i % 2 ? 'bob' : 'cat', v, 'n' + i)).data.version; assert.equal((await t.ok('ann', 'GET', `/papers/${p.id}/versions`)).versions.length, 20); for (let i = 0; i < 5; i++) v = (await put('cat', v, 'same' + i)).data.version; assert.equal((await t.ok('ann', 'GET', `/papers/${p.id}/versions`)).versions.filter((x: any) => x.by === 'cat').length <= 11, true, 'quick changes by one person count as one');
+    await t.ok('ann', 'PUT', `/channels/${t.open}/overrides`, { overrides: [{ roleId: 'everyone', send: -1 }] }); assert.equal((await put('bob', v, 'x')).status, 403); assert.equal((await t.go('bob', 'GET', '/papers/' + p.id)).status, 200); assert.equal((await t.go('bob', 'DELETE', '/papers/' + p.id)).status, 403); await t.ok('ann', 'DELETE', '/papers/' + p.id); assert.equal((await t.go('ann', 'GET', '/papers/' + p.id)).status, 404);
+  } finally { await t.close(); }
+});

@@ -45,6 +45,7 @@ import { createSignin, type Mail } from './signin.ts';
 import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
 import { createFront } from './front.ts';
 import { createForum } from './forum.ts';
+import { createPapers } from './papers.ts';
 import { createRoles, PERMS } from './roles.ts';
 import { createLibrary } from './library.ts';
 import { createShelf } from './shelf.ts';
@@ -706,7 +707,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     settledIn(ch.community_id, user.id);
     const slow = one<{ slowmode: number }>('SELECT slowmode FROM channels WHERE id = ?', ch.id)?.slowmode ?? 0;
     const bridged = bridge.isBot(user.id); // one account speaks for a whole Discord channel, which has its own limits and moderators
-    if (slow > 0 && !bridged && role(ch.community_id, user.id) === 'member') {
+    if (slow > 0 && !bridged && b.quiet !== 2 && // keys and other things devices tell each other are never shown
+       role(ch.community_id, user.id) === 'member') {
       const k = `${ch.id}:${user.id}`, wait = (slowAt.get(k) ?? 0) + slow * 1000 - Date.now();
       if (wait > 0) throw new HttpError(429, `slowmode: wait ${Math.ceil(wait / 1000)}s`);
       slowPending = k; // only recorded once the message is actually accepted, so a retry after a stale-epoch 409 is not penalised
@@ -835,6 +837,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }
   const bulk = createBulk({ ...deps, viewers, requireRole, remove: (cid, actor, target) => removeMember(cid, actor, target, 'member.kick'), hush: (cid, uid) => voiceDropFromCommunity(uid, cid), settle: (cid) => { clearCalls(cid); broadcast(cid, { type: 'layout', communityId: cid }); },
     mayActOn: (cid, actor, target, self) => { if (self && actor === target) return; if (RANK[role(cid, target)!] >= RANK[role(cid, actor) === 'owner' ? 'owner' : 'admin']) throw new HttpError(403, 'cannot act on equal or higher role'); checkRank(cid, actor, target); } });
+  const papers = createPapers({ ...deps, viewers, notify: notifyUser, big: (req) => bigBody(req) });
   const roles = createRoles(deps, { settle: (cid) => { clearCalls(cid); broadcast(cid, { type: 'layout', communityId: cid }); }, mayActOn: (cid, actor, target) => { if (RANK[role(cid, target)!] >= RANK[role(cid, actor) === 'owner' ? 'owner' : 'admin']) throw new HttpError(403, 'cannot act on equal or higher role'); checkRank(cid, actor, target); } });
   const inspector = createInspector({ ...deps, accessTo, rolesOf: roleIdsOf, rank: role, restricted, readRules, perms: PERMS });
 
@@ -990,7 +993,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, url, user) ?? await roles.handle(req, method, path, user) ?? await library.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, url, user) ?? await roles.handle(req, method, path, user) ?? await papers.handle(req, method, path, url, user) ?? await library.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
@@ -1728,6 +1731,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         firstSteps: all('SELECT c.name, COUNT(*) AS done FROM front_done f JOIN communities c ON c.id = f.community_id WHERE f.user_id = ? GROUP BY c.id', user.id),
         followedThreads: all('SELECT c.name, f.following FROM thread_follows f JOIN channels c ON c.id = f.channel_id WHERE f.user_id = ?', user.id),
         eventAnswers: all('SELECT e.title, e.starts_at, v.state FROM event_rsvps v JOIN events e ON e.id = v.event_id WHERE v.user_id = ?', user.id),
+        papersMade: all('SELECT p.id, p.kind, p.created_at, p.sealed, CASE WHEN p.sealed = 0 THEN p.body END AS body FROM papers p WHERE p.created_by = ?', user.id), papersChanged: all('SELECT paper_id, n AS version, created_at FROM paper_versions WHERE editor_id = ?', user.id),
         guidesWritten: all('SELECT g.id, v.n AS version, v.title, v.body, v.created_at FROM guide_versions v JOIN guides g ON g.id = v.guide_id WHERE v.editor_id = ?', user.id),
         reportsFiled: all('SELECT message_id, reason, status, created_at FROM reports WHERE reporter_id = ?', user.id),
       };
