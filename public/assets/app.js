@@ -947,7 +947,7 @@ async function refresh() {
   if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
   if (S.chan && S.cur) {
     const live = S.cur.channels.find(ch => ch.id === S.chan.id);
-    if (live) { for (const key of ['canSend', 'archived', 'startedBy', 'answerId', 'following']) S.chan[key] = live[key]; threadTools(S.chan); if (live.kind === 'forum') drawForum(); else composerState(S.chan); }
+    if (live) { for (const key of ['canSend', 'archived', 'startedBy', 'answerId', 'following', 'pinned']) S.chan[key] = live[key]; threadTools(S.chan); if (live.kind === 'forum') drawForum(); else composerState(S.chan); }
   }
   drawNav(); drawSidebar(); updateTitle(); drawElsewhere();
   runE2ee();
@@ -974,7 +974,7 @@ async function runE2ee() { // encryption housekeeping runs in the background, on
       if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
   if (S.chan && S.cur) {
     const live = S.cur.channels.find(ch => ch.id === S.chan.id);
-    if (live) { for (const key of ['canSend', 'archived', 'startedBy', 'answerId', 'following']) S.chan[key] = live[key]; threadTools(S.chan); if (live.kind === 'forum') drawForum(); else composerState(S.chan); }
+    if (live) { for (const key of ['canSend', 'archived', 'startedBy', 'answerId', 'following', 'pinned']) S.chan[key] = live[key]; threadTools(S.chan); if (live.kind === 'forum') drawForum(); else composerState(S.chan); }
   }
     } while (e2eeAgain);
   } finally { e2eeRunning = false; }
@@ -1944,6 +1944,7 @@ function threadTools(ch) {
     try { await api('PATCH',`/threads/${ch.id}`,{archived:!ch.archived}); await refresh(); }
     catch(e) { toast(e.message); }
   }));
+  if (parent?.kind === 'forum' && (hasPerm('manage_channels') || hasPerm('manage_threads'))) bar.append(btn(ch.pinned ? 'Remove from the top' : 'Keep at the top', async () => { try { await api(ch.pinned ? 'DELETE' : 'PUT', `/threads/${ch.id}/pin`); await refresh(); threadTools(live() ?? ch); toast(ch.pinned ? 'No longer kept at the top' : 'Stays at the top of the forum'); } catch (e) { toast(e.message); } }));
   if (!ch.archived && (hasPerm('manage_channels') || hasPerm('manage_threads'))) {
     const auto = el('select', { 'aria-label': 'Archive automatically', onchange: async () => { try { await api('PATCH', `/threads/${ch.id}`, { autoArchiveDays: Number(auto.value) }); toast('Saved'); await refresh(); } catch (e) { toast(e.message); } } },
       ...[[0, 'Never auto-archive'], [1, 'Archive after 1 quiet day'], [3, 'After 3 quiet days'], [7, 'After 7 quiet days']].map(([v, t]) => el('option', { value: String(v), textContent: t })));
@@ -1969,25 +1970,9 @@ function showForum(ch) {
   S.chan = { ...ch }; S.msgs.clear(); S.raw.clear(); refreshMembersSoon();
   $('#chtitle').textContent = '# ' + ch.name; $('#chtopic').textContent = ch.topic ?? '';
   $('#composer').hidden = true; $('#msgs').hidden = true; $('#forum').hidden = false; $('#older').hidden = true; $('#pinsbtn').hidden = true;
-  $('#chanset').hidden = !hasPerm('manage_channels'); drawSidebar(); drawForum();
+  $('#chanset').hidden = !hasPerm('manage_channels'); drawSidebar(); drawForum(); closeDrawer();
 }
-const forumView = { id: null };
-function drawForum() {
-  const ch = S.chan; if (!ch || ch.kind !== 'forum') return; if (forumView.id !== ch.id) Object.assign(forumView, { id: ch.id, q: '', tag: '', status: 'Active', sort: 'Newest' }); // what somebody filtered by survives a new post coming in
-  const posts = S.cur.channels.filter((c) => c.parentChannelId === ch.id).reverse(), v = forumView, name = (c) => c.title ?? c.name, tags = [...new Set(posts.flatMap((c) => c.tags ?? []))].sort(); if (!tags.includes(v.tag)) v.tag = '';
-  const list = el('ul', { className: 'posts' }), choose = (label, key, options) => el('select', { 'aria-label': label, onchange: (e) => { v[key] = e.target.value; draw(); } }, ...options.map(([value, text]) => el('option', { value, textContent: text ?? value, selected: v[key] === value })));
-  const STATUS = { Active: (c) => !c.archived, Unanswered: (c) => !c.archived && !c.answerId, Answered: (c) => !!c.answerId, Archived: (c) => c.archived, 'All posts': () => true };
-  function draw() {
-    const rows = posts.filter((c) => STATUS[v.status](c) && (!v.tag || c.tags?.includes(v.tag)) && [name(c), ...(c.tags ?? [])].join(' ').toLowerCase().includes(v.q.toLowerCase()));
-    if (v.sort === 'Oldest') rows.reverse(); else if (v.sort === 'Title') rows.sort((a, b) => name(a).localeCompare(name(b))); else if (v.sort === 'Unread') rows.sort((a, b) => !!b.unread - !!a.unread);
-    list.replaceChildren(...(rows.length ? rows.map((c) => el('li', {}, el('button', { type: 'button', onclick: () => openThread(c.id) }, el('b', { textContent: name(c) }), c.answerId ? el('span', { className: 'answered', textContent: '✓ Answered' }) : null, ...(c.tags ?? []).map((t) => el('span', { className: 'tagchip', textContent: t })), c.unread ? el('span', { className: 'pill', textContent: num(c.unread) }) : null))) : [el('li', { className: 'fine', textContent: posts.length ? 'No posts match.' : 'No posts yet. Start the first one.' })]));
-  }
-  const typing = document.activeElement?.matches?.('#forum input[type=search]'), filter = el('input', { type: 'search', placeholder: 'Filter posts', 'aria-label': 'Filter posts', value: v.q, oninput: () => { v.q = filter.value; draw(); } });
-  $('#forum').replaceChildren(el('div', { className: 'fhead' }, el('h2', { textContent: ch.name }), filter, choose('Filter by tag', 'tag', [['', 'All tags'], ...tags.map((t) => [t])]), choose('Post status', 'status', Object.keys(STATUS).map((x) => [x])), choose('Sort posts', 'sort', ['Newest', 'Oldest', 'Title', 'Unread'].map((x) => [x])), btn('New post', async () => {
-    const f = await ask('New post', [{ name: 'title', label: 'Title', max: 100 }, { name: 'body', label: 'What do you want to discuss?', max: 2000 }, {name:'tags',label:'Up to five tags, separated by commas. Titles and tags are visible to the server.',max:124,required:false}], { ok: 'Post' }); if (!f) return;
-    try { const t = await api('POST', `/channels/${ch.id}/posts`, { title: f.title, tags:f.tags.split(',').map(tag => tag.trim()).filter(Boolean) }); await refresh(); await openThread(t.id); if (S.chan?.id !== t.id) return; $('#text').value = f.body; $('#composer').requestSubmit(); } catch (e) { toast(e.message); }
-  }, 'btn')), list); draw(); if (typing) { filter.focus(); filter.setSelectionRange(v.q.length, v.q.length); }
-}
+const drawForum = () => part('forum').then((f) => f.draw()).catch((e) => toast(e.message));
 async function checkOnboarding(id) {
   if (location.hash.startsWith('#/invite/')) return; // on their way to a friend's rune: this one's rules can wait until they open it
   try {
@@ -2231,10 +2216,10 @@ function sections(text) {
 }
 const kit = { S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
   prefs, savePrefs, themes: THEMES, keys: keysNow, comboOf, visited: () => visited ?? [], openDm: (d) => openDm(d), dmName: (d) => dmName(d), newRune: () => createCommunity(), invite: () => invitePeople(), drawMembers: () => drawMembers(),
-  known: (id) => placeName(id) !== 'a chat', keepDrafts: () => keepDrafts(), shelf: () => part('shelf'), pickRoles: (id) => pickRoles(id), guide: (id) => guides('view', id), nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
+  openThread: (id) => openThread(id), say: (text) => { $('#text').value = text; $('#composer').requestSubmit(); }, known: (id) => placeName(id) !== 'a chat', keepDrafts: () => keepDrafts(), shelf: () => part('shelf'), pickRoles: (id) => pickRoles(id), guide: (id) => guides('view', id), nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), forum: () => import('./forum.js').then((x) => x.createForum(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const events = async (again) => { if (again && !$('#eventsbox')) return; (await part('events')).show(again); };

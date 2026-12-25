@@ -42,6 +42,7 @@ import { createBridge } from './bridge.ts';
 import { createSignin, type Mail } from './signin.ts';
 import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
 import { createFront } from './front.ts';
+import { createForum } from './forum.ts';
 import { createShelf } from './shelf.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
@@ -331,13 +332,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const esc = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
   function channelsOf(cid: string, uid: string) {
     const uname = one<{ username: string }>('SELECT username FROM users WHERE id = ?', uid)!.username;
-    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null; created_by: string | null; answer: string | null; follow: number | null; expire_hours: number }>('SELECT created_by, (SELECT a.id FROM messages a WHERE a.id = channels.answer_id AND a.deleted = 0) AS answer, (SELECT f.following FROM thread_follows f WHERE f.channel_id = channels.id AND f.user_id = ?) AS follow, id, name, kind, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id, expire_hours FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', uid, cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
+    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null; created_by: string | null; answer: string | null; pinned_at: number | null; follow: number | null; expire_hours: number }>('SELECT created_by, (SELECT a.id FROM messages a WHERE a.id = channels.answer_id AND a.deleted = 0) AS answer, (SELECT f.following FROM thread_follows f WHERE f.channel_id = channels.id AND f.user_id = ?) AS follow, id, name, kind, pinned_at, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id, expire_hours FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', uid, cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND quiet = 0 AND author_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)', ch.id, last, uid, uid)!.n;
       const roleLikes = roleIdsOf(cid, uid).map((id) => `%<@&${esc(id)}>%`);
       const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND author_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?) AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')} OR EXISTS (SELECT 1 FROM messages q WHERE q.id = messages.reply_to AND q.author_id = ?))`, ch.id, last, uid, uid, `%@${esc(uname)}%`, ...roleLikes, uid)!.n : 0;
-      return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, autoArchiveDays: ch.auto_archive_days, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, expireHours: ch.expire_hours, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, ...(ch.kind === 'thread' ? { startedBy: ch.created_by, answerId: ch.answer, following: ch.follow === 1 } : {}), private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
+      return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, autoArchiveDays: ch.auto_archive_days, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, expireHours: ch.expire_hours, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, ...(ch.kind === 'thread' ? { pinned: !!ch.pinned_at, startedBy: ch.created_by, answerId: ch.answer, following: ch.follow === 1 } : {}), private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
     });
   }
   function dmRequest(cid:string, uid:string): string | null {
@@ -780,7 +781,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     canSee: (ch, uid) => chanAccess(ch, uid, 'view'), canSend: (ch, uid) => chanAccess(ch, uid, 'send'), member: (cid, uid) => !!role(cid, uid), admin: (cid, uid) => /^(owner|admin)$/.test(role(cid, uid) ?? ''),
     mayPost: (cid, uid) => { notTimedOut(cid, uid); settledIn(cid, uid); }, check: (ch, uid, text) => automod(ch, uid, text, false),
     tell: (uid, event, about) => { notifyUser(uid, event); if (!watching(uid) && !one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", uid)) pushUser(uid, { ...about, dm: false, mention: true, crowd: false }); } };
-  const front = createFront(deps), guides = createGuides(deps), events = createEvents(deps, publicUrl ?? ''), catchup = createCatchup(deps, (uid) => events.upcoming(uid), roleIdsOf);
+  const front = createFront(deps), forum = createForum(deps), guides = createGuides(deps), events = createEvents(deps, publicUrl ?? ''), catchup = createCatchup(deps, (uid) => events.upcoming(uid), roleIdsOf);
   /** Everybody who may see a channel. Reads people once instead of once each; the rule itself is the same as everywhere. */
   const viewers = (ch: { id: string; community_id: string }, planned?: Map<string, Override[]>) => {
     const roles = new Map<string, Set<string>>(); for (const x of all<any>('SELECT user_id, role_id FROM member_roles WHERE community_id = ?', ch.community_id)) (roles.get(x.user_id) ?? roles.set(x.user_id, new Set()).get(x.user_id)!).add(x.role_id);
@@ -950,7 +951,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
@@ -1399,15 +1400,6 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       audit(ch.community_id,user.id,body.archived ? 'thread.archive' : 'thread.reopen',ch.id);
       broadcast(ch.community_id,{type:'layout',communityId:ch.community_id});
       return [200,{archived:body.archived}];
-    }
-    if (method === 'PUT' && m(`/threads/${ID}/answer`)) { // only which message it is, so this works in encrypted runes too
-      const ch = channelFor(r![1], user.id), t = one<any>("SELECT t.created_by, t.archived, p.kind AS above FROM channels t JOIN channels p ON p.id = t.parent_channel_id WHERE t.id = ? AND t.kind = 'thread'", ch.id);
-      if (t?.above !== 'forum') throw new HttpError(400, 'only forum posts can have an answer');
-      const starter = t.created_by ?? one<any>('SELECT author_id FROM messages WHERE channel_id = ? ORDER BY seq LIMIT 1', ch.id)?.author_id;
-      if (starter !== user.id && !can(ch.community_id, user.id, 'manage_threads') && !can(ch.community_id, user.id, 'manage_channels')) throw new HttpError(403, 'the person who asked, or somebody who looks after threads, chooses the answer');
-      const id = (await jbody(req)).messageId ?? null; if (id !== null && !one('SELECT 1 FROM messages WHERE id = ? AND channel_id = ? AND deleted = 0', String(id), ch.id)) throw new HttpError(400, 'choose a message in this post');
-      run('UPDATE channels SET answer_id = ? WHERE id = ?', id, ch.id); if (starter !== user.id) audit(ch.community_id, user.id, id ? 'thread.answer' : 'thread.unanswer', ch.id);
-      broadcast(ch.community_id, { type: 'layout', communityId: ch.community_id }); return [200, { answerId: id }];
     }
     // ---- threads and forum posts (a thread is a channel whose access follows its parent) ----
     const makeThread = (parent: { id: string; community_id: string }, name: string, parentMessageId: string | null, uid: string, tags:string[] = []) => {

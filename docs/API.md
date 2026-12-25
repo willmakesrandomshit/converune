@@ -168,3 +168,6 @@ For people who may manage channels. `GET /api/communities/:id/access?member=` or
 
 ## Shelf
 `GET /me/shelf` gives `{version, data}`; `PUT /me/shelf {id, version, data}` replaces it. `id` is the vault's, `data` is opaque base64 up to 700,000 characters. 409 with `version` when another device was faster. Other devices get `shelf.changed {version}`.
+
+## Forum lists
+`GET /channels/:id/posts` gives each post's `startedBy`, `text` (the first 240 characters, `null` when encrypted or deleted), `replies`, `lastAt`, `lastBy`, `pinned`, `first` (id of the first message) and `locked`. `PUT|DELETE /threads/:id/pin` keeps a post at the top (up to five a forum; needs `manage_threads` or `manage_channels`).

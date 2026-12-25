@@ -15,7 +15,7 @@ const page = async () => { const p = await (await browser.newContext({ ...device
 try {
   const A = await page(); await A.goto(base + '/'); const rune = () => A.evaluate(() => document.querySelector('#stone')!.innerHTML);
   await A.fill('#enterName', 'Wren'); const wren = await rune(); await A.fill('#enterName', 'Otis'); assert.notEqual(await rune(), wren, 'each name has its own rune');
-  await A.click('[role=tab]:has-text("polls")'); await A.waitForSelector('#room-2.open:visible'); assert.equal(await A.isVisible('#room-0'), false);
+  await A.click('[role=tab]:has-text("staff")'); await A.waitForSelector('#room-4.open:visible'); await A.waitForFunction(() => (document.querySelector('#room-4 img') as HTMLImageElement).naturalWidth > 300); assert.equal(await A.isVisible('#room-0'), false);
   await A.click('#enter .btn'); await A.waitForSelector('#conn.on'); await A.waitForSelector('#chtitle:has-text("lobby")');
   assert.equal(await A.isVisible('dialog[open]'), false); await A.fill('#text', '/roll 3d6'); await A.click('#send'); await A.waitForSelector('#msgs li:has-text("3d6:")');
   await A.tap('#phoneChannels'); await A.waitForSelector('#clist li:first-child:has-text("Converune users: 2")'); if (process.env.SHOTS) { await A.waitForTimeout(400); await A.screenshot({ path: process.env.SHOTS + '/crowd.png' }); }

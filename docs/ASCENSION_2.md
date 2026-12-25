@@ -12,6 +12,10 @@ Work after the release of 24 December 2026. Branch `feat/ascension-2`. **Nothing
 | Calls | Quality of every connection in plain words, a report without names or addresses, connect again; follow a headset plugged in or out; move a call to another device; forwarded calls come back after a dropped connection: `public/assets/calls.js`, `test/calls.test.ts`, `e2e/call-panel.e2e.ts`, `e2e/forward.e2e.ts`. Hiding IP addresses is unchanged. Not tested with real headsets or on real mobile networks | Built and tested |
 | Newcomers | Front page read before joining, up to six first steps, totals for admins from five newcomers on; Discover by word, topic and language; templates changed before use; the rune's name opens its menu: `src/front.ts`, `public/assets/front.js`, `test/front.test.ts`, `e2e/front-page.e2e.ts` | Built and tested |
 | Personal | Collections and private notes over saved messages, arranged Home, channels kept on Home, unfinished messages on other devices (off until chosen). One box locked with the vault key: `src/shelf.ts`, `public/assets/shelf.js`, `test/shelf.test.ts`, `e2e/shelf.e2e.ts` | Built and tested |
+| Community | Forums: list with author, beginning, replies and activity; posts kept at the top; similar posts while typing; drawer bug on phones. `src/forum.ts`, `public/assets/forum.js`, `test/forum.test.ts`, `e2e/forum.e2e.ts` | Built and tested |
+| Public site | Real pictures instead of drawn examples (`scripts/shots-tour.ts`), wrong claim about cameras removed, guide for people and rune owners in the docs | Built, not live |
+
+Known limit: a rune can have 500 threads and posts in all, archived ones included. Raising it needs the channel list to stop loading every post.
 
 ## Next
 Encrypted search and guides, libraries and project spaces, mobile and desktop, splitting the largest files, public site.

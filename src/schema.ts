@@ -117,7 +117,7 @@ CREATE TABLE IF NOT EXISTS audit_log (
 const COLUMNS: [string, string, string][] = [
   ['communities', 'kind', "TEXT NOT NULL DEFAULT 'community'"],
   ['communities', 'description', 'TEXT'],
-  ['channels', 'created_by', 'TEXT'], ['channels', 'answer_id', 'TEXT'], // who started a thread, and the reply that answered it
+  ['channels', 'created_by', 'TEXT'], ['channels', 'answer_id', 'TEXT'], ['channels', 'pinned_at', 'INTEGER'], // who started a thread, and the reply that answered it
   ['events', 'tz', "TEXT NOT NULL DEFAULT 'UTC'"], ['events', 'series_id', 'TEXT'], ['events', 'cancelled_at', 'INTEGER'], ['events', 'cancel_note', 'TEXT'], ['events', 'changes', 'INTEGER NOT NULL DEFAULT 0'], ['events', 'updated_at', 'INTEGER NOT NULL DEFAULT 0'],
   ['event_rsvps', 'state', "TEXT NOT NULL DEFAULT 'going'"],
   ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],

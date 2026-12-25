@@ -15,7 +15,7 @@ const clientFor = async (u: { token: string; id: string }) => { const e = new E2
 const browser = await chromium.launch();
 const ctx = await browser.newContext({ viewport: { width: 1200, height: 760 }, colorScheme: 'dark', deviceScaleFactor: 2 });
 const p = await ctx.newPage();
-await p.addInitScript((t) => localStorage.setItem('cc_token', t), priya.token);
+await p.addInitScript((t) => { localStorage.setItem('cc_token', t); localStorage.setItem('cc_unlock_later', String(Date.now() + 9e8)); }, priya.token);
 await p.goto(`${base}/converune/app`); await p.waitForSelector('#conn.on'); // Priya's browser publishes her key packages
 const M = await clientFor(maya), J = await clientFor(jonas);
 const c = (await api('POST', '/communities', maya.token, { name: 'Lantern Club' })).data;

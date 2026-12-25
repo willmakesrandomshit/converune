@@ -1,8 +1,8 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="base" content="%BASE%">
-<title>Documentation · Converune</title><meta name="description" content="Self-hosting, configuration, backups and the developer API for Converune."><meta name="theme-color" content="#061B18">
-<meta property="og:title" content="Documentation · Converune"><meta property="og:description" content="Self-hosting, configuration, backups and the developer API for Converune."><meta property="og:image" content="%URL%/assets/brand/share.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Friends around a glowing stone in a snowy forest, under northern lights. Converune: talk like nobody's watching."><meta name="twitter:card" content="summary_large_image">
+<title>Documentation · Converune</title><meta name="description" content="How to use Converune, run a rune, host your own server and build with the API."><meta name="theme-color" content="#061B18">
+<meta property="og:title" content="Documentation · Converune"><meta property="og:description" content="How to use Converune, run a rune, host your own server and build with the API."><meta property="og:image" content="%URL%/assets/brand/share.jpg"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="Friends around a glowing stone in a snowy forest, under northern lights. Converune: talk like nobody's watching."><meta name="twitter:card" content="summary_large_image">
 <link rel="icon" type="image/svg+xml" href="%BASE%/assets/favicon.svg"><link rel="icon" type="image/png" sizes="32x32" href="%BASE%/assets/brand/icon-32.png"><link rel="apple-touch-icon" href="%BASE%/assets/brand/apple-touch-icon.png"><link rel="manifest" href="%BASE%/manifest.webmanifest">
 <link rel="stylesheet" href="%BASE%/assets/site.css">
 </head><body class="inner" data-page="docs"><a class="skip" href="#main">Skip to content</a>
@@ -14,7 +14,39 @@
 </svg><span class="voices-node" aria-hidden="true"></span>
 <div class="wrap">%NAV%<div class="subhero-body"><h1>Documentation</h1></div></div></header>
 <div class="wrap"><main id="main" class="page">
-<div class="toc"><a href="#self-host">Self-host</a><a href="#config">Configuration</a><a href="#docker">Docker</a><a href="#admin">Admin and backups</a><a href="#api">Developer API</a><a href="#dev">Develop</a></div>
+<div class="toc"><a href="#start">Start</a><a href="#every-device">On every device</a><a href="#calls">Calls</a><a href="#run-a-rune">Run a rune</a><a href="#trouble">When something is wrong</a><a href="#self-host">Self-host</a><a href="#config">Configuration</a><a href="#docker">Docker</a><a href="#admin">Admin and backups</a><a href="#api">Developer API</a><a href="#dev">Develop</a></div>
+<h2 id="start">Start</h2>
+<p><a href="%BASE%/app">Open the app</a> and type a name. That is an account already. A community here is called a rune. Join one with an invite link, look for a public one under <b>Browse public runes</b>, or make your own with the plus button.</p>
+<ul>
+<li><b>Keep your account.</b> Set a password or a passkey in Settings, and write down the recovery code. Without one of these, clearing this browser loses the account, and nobody can bring it back.</li>
+<li><b>Install it.</b> In Chrome or Edge choose Install from the address bar. On an iPhone or iPad tap Share, then Add to Home Screen. Notifications on iPhone need this.</li>
+<li><b>Get around.</b> <kbd>Ctrl</kbd>+<kbd>K</kbd> (<kbd>⌘</kbd>+<kbd>K</kbd> on a Mac) jumps to any chat or action. You can change the shortcuts.</li>
+<li><b>Home</b> collects mentions, unread chats, saved messages and events. <b>Arrange Home</b> changes the order and hides what you do not use.</li>
+</ul>
+<h2 id="every-device">On every device</h2>
+<p>Encrypted messages are locked with keys that only your devices have. When you sign in with your password, older messages open on the new device too, because a locked copy is kept with your account. If you see <b>See your messages on every device</b>, choose <b>Turn on</b> and type your password once.</p>
+<p>If you reset your password by email, that copy stays locked with the old one. You can open it with the old password, the recovery code, or a device you used before. We cannot open it for you.</p>
+<h2 id="calls">Calls</h2>
+<ul>
+<li>Your IP address is hidden from the others unless you choose a direct connection.</li>
+<li>Nobody can hear you, or you hear nobody: open the call panel. It names the device in use and says how each connection is doing. <b>Connect again</b> starts the connections over without leaving.</li>
+<li>To take a call with you, open Converune on the other device and choose <b>Move here</b>.</li>
+<li>Voice rooms hold up to 8 people.</li>
+</ul>
+<h2 id="run-a-rune">Run a rune</h2>
+<ul>
+<li><b>Front page.</b> Click the rune's name, then Front page. Write what the place is about and up to a few first steps. People read it before they join.</li>
+<li><b>Encrypted or not.</b> You choose when you make it. Encrypted runes cannot have bots, webhooks, or search on the server.</li>
+<li><b>Roles and private channels.</b> A private channel has its own keys, so somebody who cannot open it also cannot decrypt it. To see a channel the way a role does, use <b>View as</b>.</li>
+<li><b>Many people at once.</b> Under People you can choose members, see what a change would do, make it, and undo it.</li>
+<li><b>Moving from Discord.</b> Make a Server Template there, copy its link, and choose <b>Copy my Discord server</b>. Channels, categories and roles come across. Messages and members do not.</li>
+</ul>
+<h2 id="trouble">When something is wrong</h2>
+<ul>
+<li><b>A message says it cannot be read.</b> This device joined after it was sent and has no copy. Turn on your messages on every device, or open the chat on a device that can read it.</li>
+<li><b>A message was not sent.</b> It waits in Home under Not sent and goes out when you are connected again.</li>
+<li><b>Somebody bothers you.</b> Blocking hides what they write and stops direct messages from them. Reporting sends the message to the people who look after the rune. <a href="%BASE%/safety">Staying safe</a> says more.</li>
+</ul>
 <h2 id="self-host">Self-host</h2>
 <p>You need Node.js 24 or newer. There is one runtime dependency and no database server.</p>
 <pre><code>git clone https://github.com/willmakesrandomshit/converune

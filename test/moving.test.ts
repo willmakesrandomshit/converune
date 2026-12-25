@@ -71,7 +71,7 @@ test('joining from an invite needs only a name, and the account can be kept', as
     const a = await reg(base, 'maya'), c = (await call(base, 'POST', '/communities', a.token, { name: 'Owls & "co" <b>', encrypted: false })).data;
     const code = (await call(base, 'POST', `/communities/${c.id}/invites`, a.token, {})).data.code;
     const card = (await call(base, 'GET', '/invites/' + code)).data;
-    assert.deepEqual(card, { badge: null, name: 'Owls & "co" <b>', description: null, encrypted: false, members: 1, registration: 'open' });
+    assert.deepEqual(card, { badge: null, name: 'Owls & "co" <b>', description: null, encrypted: false, members: 1, registration: 'open', intro: '', topics: [], language: null });
     assert.equal((await call(base, 'GET', '/invites/nope')).status, 404);
     const page = await (await fetch(`${base}/i/${code}`)).text();
     assert.ok(page.includes(`url=/app#/invite/${code}`)); assert.ok(page.includes('Join Owls')); assert.equal(page.includes('<b>'), false); assert.equal(page.includes('"co"'), false);

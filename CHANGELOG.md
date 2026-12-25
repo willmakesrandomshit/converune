@@ -10,6 +10,11 @@
 - Ctrl/Cmd + K finds every channel, rune, person and action. Unread and recent chats come first; `>` shows actions only.
 - Alt + B goes back to the last chat, Alt + Shift + Up or Down to the next unread one. Change any shortcut under Keyboard shortcuts.
 
+**Forums**
+- The list shows who asked, how a post begins, replies and the last activity. Posts can be kept at the top.
+- While you type a title, older posts that may already answer it show up.
+- Fixed: on a phone the channel list stayed in front of a forum.
+
 **Yours**
 - Sort saved messages into collections and add a note only you can read. Arrange Home, hide what you do not use, and keep channels on it.
 - Begin a message on one device and finish it on another, if you turn that on under Arrange Home.
