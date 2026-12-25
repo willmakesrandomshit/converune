@@ -703,7 +703,7 @@ async function syncE2ee() {
       if (!have && c.ready) have = await S.e2ee.joinSelf(c.id);
       else if (have && c.ready && !c.hasInfo) { await S.e2ee.syncCommunity(c.id); c.hasInfo = await S.e2ee.publishInfo(c.id); }
       if (!have && c.role === 'owner' && !c.ready && !S.settingUp.has(c.id)) { S.settingUp.add(c.id); try { await S.e2ee.createCommunityGroup(c.id); c.ready = true; } finally { S.settingUp.delete(c.id); } }
-      else if (have && c.ready) { await sleep(Math.random() * 900); await S.e2ee.maintainCommunity(c.id); }
+      else if (have && c.ready) { await sleep(Math.random() * 900); await S.e2ee.maintainCommunity(c.id); part('papers').then((x) => x.serve(c.id)).catch(() => {}); }
     } catch (e) { console.warn('rune encryption', c.name, e); if (S.chan?.cid === c.id) toast(e.message); }
   }
 }
@@ -1049,6 +1049,7 @@ function communityMenu(c) {
     }),
     btn('Front page', async () => { closeDlg(); (await part('front')).show(c.id); }),
     btn('Library', there(() => library())),
+    btn('Projects', there(() => projects())),
     btn('Pick your roles', () => { closeDlg(); pickRoles(c.id); }),
     btn('Mark all as read',async () => {
       closeDlg();
@@ -2113,6 +2114,7 @@ async function followLink() {
   const [, ,channel, message] = location.hash.split('/');
   if (location.hash.startsWith('#/chat/')) return navigate(channel,message);
   if (location.hash.startsWith('#/guide/') && S.me) { history.replaceState(null, '', location.pathname); return guides('view', channel); }
+  if (location.hash.startsWith('#/project/') && S.me) { history.replaceState(null, '', location.pathname); return projects('view', channel); }
   if (location.hash.startsWith('#/device/')) { await takeDevice(); return; }
   if (await takeArrival()) return;
   if (location.hash === '#/discord' && S.me) { history.replaceState(null, '', location.pathname); await copyDiscord(); return; }
@@ -2239,17 +2241,23 @@ function sections(text) {
 }
 let libraryStamp = 0; // goes up when what may be opened, or what is still there, can have changed for a whole channel
 const library = async () => { const d = S.dms.find((x) => x.id === S.chan?.dmId); if (d) return (await part('library')).show({ id: d.id, name: dmName(d), locked: true }); if (S.cur) return (await part('library')).show({ id: S.cur.id, name: S.cur.name, locked: !!S.cur.e2ee }); };
-const kit = { part: (name) => part(name), access: (...a) => access(...a), isAdminRole, BASE, COMMUNITY_BADGES, communityPin, dayOf: (t) => dayOf(t), download: (...a) => download(...a), emojiImg: (...a) => emojiImg(...a), inviteLink: (c) => inviteLink(c), loadCommands: () => loadCommands(), loadEmoji: (...a) => loadEmoji(...a), prepareFile: (...a) => prepareFile(...a), refreshMembers: () => refreshMembersSoon(true), library: () => library(), stamp: () => libraryStamp, recall: (rows) => recall(rows), sync: (id) => S.e2ee.syncCommunity(id), channelName: (id) => { for (const c of S.communities) { const ch = c.channels.find((x) => x.id === id); if (ch) return ch.name; } return null; }, item, imageUrl, fileCard,  S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
+const kit = { part: (name) => part(name), access: (...a) => access(...a), isAdminRole, BASE, COMMUNITY_BADGES, communityPin, dayOf: (t) => dayOf(t), download: (...a) => download(...a), emojiImg: (...a) => emojiImg(...a), inviteLink: (c) => inviteLink(c), loadCommands: () => loadCommands(), loadEmoji: (...a) => loadEmoji(...a), prepareFile: (...a) => prepareFile(...a), refreshMembers: () => refreshMembersSoon(true), library: () => library(), projects: () => projects(), stamp: () => libraryStamp, recall: (rows) => recall(rows), sync: (id) => S.e2ee.syncCommunity(id), channelName: (id) => { for (const c of S.communities) { const ch = c.channels.find((x) => x.id === id); if (ch) return ch.name; } return null; }, item, imageUrl, fileCard,  S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
   prefs, savePrefs, themes: THEMES, keys: keysNow, comboOf, visited: () => visited ?? [], openDm: (d) => openDm(d), dmName: (d) => dmName(d), newRune: () => createCommunity(), invite: () => invitePeople(), drawMembers: () => drawMembers(),
   openThread: (id) => openThread(id), say: (text) => { $('#text').value = text; $('#composer').requestSubmit(); }, known: (id) => placeName(id) !== 'a chat', keepDrafts: () => keepDrafts(), shelf: () => part('shelf'), pickRoles: (id) => pickRoles(id), guide: (id) => guides('view', id), nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { manage: () => import('./manage.js').then((x) => x.createManage(kit)), roles: () => import('./roles.js').then((x) => x.createRolesView(kit)), home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), library: () => import('./library.js').then((x) => x.createLibrary(kit)), forum: () => import('./forum.js').then((x) => x.createForum(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { manage: () => import('./manage.js').then((x) => x.createManage(kit)), roles: () => import('./roles.js').then((x) => x.createRolesView(kit)), home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), papers: () => import('./papers.js').then((x) => x.createPapers(kit)), projects: () => import('./projects.js').then((x) => x.createProjects(kit)), 'sealed-guides': () => import('./sealed-guides.js').then((x) => x.createSealedGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), library: () => import('./library.js').then((x) => x.createLibrary(kit)), forum: () => import('./forum.js').then((x) => x.createForum(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const giveRoles = async (u) => (await part('roles')).give(u);
 const events = async (again) => { if (again && !$('#eventsbox')) return; (await part('events')).show(again); };
-const guides = async (what = 'list', ...a) => (await part('guides'))[what](...a), access = async (what, ...a) => (await part('access'))[what](...a);
+const projects = async (what = 'list', ...a) => (await part('projects'))[what](...a);
+/** Guides of an encrypted rune are sealed pages, others are stored so that the server can search them. A link does not say which it is. */
+async function guides(what = 'list', ...a) {
+  if (what === 'view') { const p = await api('GET', '/papers/' + a[0]).catch(() => null); if (p) return (await part('sealed-guides')).view(p.id, await (await part('papers')).open(p)); return (await part('guides')).view(...a); }
+  return (await part(S.cur?.e2ee ? 'sealed-guides' : 'guides'))[what](...a);
+}
+const access = async (what, ...a) => (await part('access'))[what](...a);
 $('#inbox').onclick = async () => (await part('home')).show(); $('#guidesbtn').onclick = () => guides(); $('#eventsbtn').onclick = () => events();
 async function editMessage(m) { closeDlg(); const v = await ask('Edit message', [{ name: 'content', label: 'Message', value: unborrow(m.content), max: 4000 }], { ok: 'Save' }); if (v) try { const text = await borrow(v.content, m.channelId); await (S.chan?.e2ee ? sendEvent({ t: 'edit', target: m.id, text }) : api('PATCH', `/messages/${m.id}`, { content: text })); } catch (e) { toast(e.message); } }
 const live = () => S.cur?.channels.find((c) => c.id === S.chan?.id);
@@ -2274,7 +2282,7 @@ async function messageActions(m) {
       }) : null,
       !m.deleted ? btn('Remind me…', () => { closeDlg(); remindMe(m); }) : null,
       btn('Copy message link', () => { closeDlg(); copyLink(S.chan.id, m.id); }),
-!m.deleted && !m.poll && S.mode === 'community' && !S.cur?.e2ee ? btn('Add to a guide', () => { closeDlg(); guides('promote', m); }) : null,
+!m.deleted && !m.poll && S.mode === 'community' ? btn('Add to a guide', () => { closeDlg(); guides('promote', m); }) : null,
       !m.deleted && answerable() ? btn(live()?.answerId === m.id ? 'Not the answer' : 'Mark as the answer', () => { closeDlg(); setAnswer(live().answerId === m.id ? null : m.id); }) : null,
       btn(recalled('saved', m.id) || savedIds.has(m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); toggleSaved(m); }),
       S.shelf && !recalled('saved', m.id) ? btn('Collection and note…', async () => { closeDlg(); (await part('shelf')).collect(m); }) : null,
@@ -2670,7 +2678,7 @@ $('#chtitle').onclick = () => {
   if (!S.chan || !(onPhone.matches || S.chan.dmId)) return;
   const group = S.dms.find((d) => d.id === S.chan.dmId && d.kind === 'group');
   const via = (label, sel) => { const b = $(sel); return b.hidden ? null : btn(label, () => { closeDlg(); b.click(); }); };
-  menu($('#chtitle').textContent, el('div', {}, el('div', { className: 'row' }, via('Pinned messages', '#pinsbtn'), via('Events', '#eventsbtn'), via('Guides', '#guidesbtn'), btn('Library', () => { closeDlg(); library(); }), via('Scheduled messages', '#schedbtn'), btn('People', () => { closeDlg(); $('#people').click(); }), S.chan.dmId ? btn('Disappearing messages', () => { closeDlg(); dmExpiry(); }) : null),
+  menu($('#chtitle').textContent, el('div', {}, el('div', { className: 'row' }, via('Pinned messages', '#pinsbtn'), via('Events', '#eventsbtn'), via('Guides', '#guidesbtn'), S.chan.dmId ? null : btn('Projects', () => { closeDlg(); projects(); }), btn('Library', () => { closeDlg(); library(); }), via('Scheduled messages', '#schedbtn'), btn('People', () => { closeDlg(); $('#people').click(); }), S.chan.dmId ? btn('Disappearing messages', () => { closeDlg(); dmExpiry(); }) : null),
     group ? el('div', { className: 'row' }, btn('Name this group', () => { closeDlg(); nameGroup(group); }), group.owner ? btn('Add a friend', () => { closeDlg(); growGroup(group); }) : null, btn('Leave group', () => { closeDlg(); leaveGroup(group); }, 'danger')) : null,
     el('div', { className: 'row' }, via('Invite people', '#invitebtn'), via('Channel settings', '#chanset'))));
 };
@@ -3360,6 +3368,9 @@ function connect() {
       case 'interaction.reply': answered.add(e.id); if (answered.size > 50) answered.delete(answered.values().next().value); toast('Only you · '+e.bot+' · '+e.content, Math.min(20_000, 4000 + e.content.length * 60)); break;
       case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
       case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
+      case 'papers': if ($('#dlg').open) (await part(e.kind === 'guide' ? 'sealed-guides' : 'projects')).live(e); break;
+      case 'paper.want': if (e.userId !== S.me.id && S.e2ee) (await part('papers')).give(e, e.communityId); break;
+      case 'paper.task': toast(`A task is yours now: ${e.title}`, 7000); break;
       case 'events': events(true); break;
       case 'event.place': toast(`A place came free: you are coming to ${e.title}`, 7000); events('live'); break;
       case 'event.soon': soon({ id: e.eventId, title: e.title, startsAt: e.startsAt }); break;

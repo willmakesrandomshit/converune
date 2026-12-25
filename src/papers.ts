@@ -60,6 +60,12 @@ export function createPapers(d: Deps & More) {
   }
   const hold = (p: Row, kid: string) => { for (const uid of d.viewers(place(p))) d.run('INSERT OR IGNORE INTO paper_holders (paper_id, kid, user_id) VALUES (?,?,?)', p.id, kid, uid); };
 
+  /** Tells people about tasks that became theirs. Only in readable projects: in a sealed one the server does not know whose task is whose. */
+  function tellNew(p: Row, before: string | null, uid: string) {
+    if (p.sealed || p.kind !== 'project') return; const of = (s: string | null) => { const l = new Map<string, string>(); try { for (const t of JSON.parse(s ?? '{}').tasks ?? []) for (const w of Array.isArray(t?.who) ? t.who : []) l.set(t.id + ' ' + w, String(t.title ?? '').slice(0, 100)); } catch { /* not in the usual form */ } return l; };
+    const had = of(before), told = new Set([uid]); for (const [key, title] of of(p.body)) { const who = key.slice(key.indexOf(' ') + 1); if (had.has(key) || told.has(who) || told.size > 20 || !d.member(p.community_id, who) || !d.canSee(place(p), who)) continue; told.add(who); d.tell(who, { type: 'paper.task', paperId: p.id, communityId: p.community_id, title }, { channel: p.channel_id, rune: p.community_id }); }
+  }
+  const claims = new Map<string, number>(); // who is handing over which key right now
   return {
     async handle(req: IncomingMessage, method: string, path: string, url: URL, user: { id: string }): Promise<Reply> {
       let r: RegExpMatchArray | null; const m = (re: string) => (r = path.match(new RegExp('^' + re + '$')));
@@ -75,7 +81,7 @@ export function createPapers(d: Deps & More) {
         // the maker chooses the id, because it is part of what is signed inside
         const id = b.id === undefined ? randomUUID() : String(b.id), t = now(), p = { id, community_id: cid, channel_id: ch.id }; if (!/^[0-9a-f-]{36}$/.test(id) || d.one('SELECT 1 FROM papers WHERE id = ?', id)) throw new HttpError(400, 'invalid id'); const x = content(p, user.id, b), refs = quotes(p, b.quotes);
         d.tx(() => { d.run('INSERT INTO papers (id, community_id, channel_id, kind, sealed, kid, body, created_by, created_at, updated_by, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)', id, cid, ch.id, kind, x.kid ? 1 : 0, x.kid, x.body, user.id, t, user.id, t); keep(p, 1, x.body, x.kid, user.id, t); if (x.kid) hold(p, x.kid); refs?.(); });
-        d.audit(cid, user.id, kind + '.create', id); const made = find(id, user.id); tell(made); return [201, full(made, user.id)];
+        d.audit(cid, user.id, kind + '.create', id); const made = find(id, user.id); tell(made); tellNew(made, null, user.id); return [201, full(made, user.id)];
       }
       if (method === 'GET' && m(`/communities/${ID}/papers/wants`)) { // who is waiting for a key, for a device that just came online
         const cid = r![1]!; if (!d.member(cid, user.id)) throw new HttpError(404, 'not found');
@@ -86,6 +92,10 @@ export function createPapers(d: Deps & More) {
         if (method === 'DELETE') { d.run('DELETE FROM paper_wants WHERE paper_id = ? AND user_id = ?', p.id, user.id); d.run('INSERT OR IGNORE INTO paper_holders (paper_id, kid, user_id) VALUES (?,?,?)', p.id, p.kid, user.id); return [200, { ok: true }]; }
         d.lim(`want:${user.id}`, 200, 3600_000); d.run('INSERT OR REPLACE INTO paper_wants (paper_id, user_id, at) VALUES (?,?,?)', p.id, user.id, now()); d.run('INSERT OR IGNORE INTO paper_holders (paper_id, kid, user_id) VALUES (?,?,?)', p.id, p.kid, user.id); // from here on somebody may have sent it
         for (const uid of d.viewers(place(p))) d.notify(uid, { type: 'paper.want', communityId: p.community_id, paperId: p.id, channelId: p.channel_id, kid: p.kid, userId: user.id }); return [200, { ok: true }];
+      }
+      if (method === 'POST' && m(`/papers/${ID}/give`)) { // one device answers somebody who asks, not all of them
+        const p = find(r![1]!, user.id), who = String((await d.jbody(req)).userId), key = p.id + who, t = now(); if (!d.canSend(place(p), user.id) || !d.one('SELECT 1 FROM paper_wants WHERE paper_id = ? AND user_id = ?', p.id, who) || (claims.get(key) ?? 0) > t) return [200, { go: false }];
+        if (claims.size > 5000) claims.clear(); claims.set(key, t + 15_000); return [200, { go: true }];
       }
       if (method === 'PUT' && path === '/me/signer') { // the public half of the key a device signs papers with
         const pub = String((await d.jbody(req)).pub); if (!/^[A-Za-z0-9+/]{43}=$/.test(pub)) throw new HttpError(400, 'invalid key'); d.run('INSERT OR IGNORE INTO paper_signers (user_id, pub, created_at) VALUES (?,?,?)', user.id, pub, now());
@@ -98,7 +108,7 @@ export function createPapers(d: Deps & More) {
         if (b.version !== p.version) throw new HttpError(409, `${nameOf(p.updated_by) ?? 'Somebody'} changed this at the same moment`, { version: p.version }); const x = content(p, user.id, b), refs = quotes(p, b.quotes);
         if (x.kid && x.kid === p.kid && stale(p)) throw new HttpError(409, 'somebody left, so this needs a new key', { newKey: true });
         const t = now(); d.tx(() => { d.run('UPDATE papers SET body = ?, kid = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ?', x.body, x.kid, user.id, t, p.id); keep(p, p.version + 1, x.body, x.kid, user.id, t); if (x.kid && x.kid !== p.kid) { hold(p, x.kid); d.run('DELETE FROM paper_wants WHERE paper_id = ?', p.id); } refs?.(); });
-        const next = find(p.id, user.id); tell(next, { version: next.version, by: user.id }); return [200, full(next, user.id)];
+        const next = find(p.id, user.id); tell(next, { version: next.version, by: user.id }); tellNew(next, p.body, user.id); return [200, full(next, user.id)];
       }
       if (method === 'PATCH' && m(`/papers/${ID}`)) {
         const p = find(r![1]!, user.id), away = (await d.jbody(req)).archived === true; if (!mayPut(p, user.id)) throw new HttpError(403, 'you cannot put this away'); d.run('UPDATE papers SET archived = ? WHERE id = ?', away ? 1 : 0, p.id);
