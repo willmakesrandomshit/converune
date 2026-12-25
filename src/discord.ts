@@ -16,7 +16,7 @@ export function templateCode(link: string): { code: string } | { error: string }
 const KINDS: Record<number, LayoutChannel[1]> = { 0: 'text', 2: 'voice', 5: 'announce', 13: 'stage', 15: 'forum', 16: 'forum' };
 const bit = (n: number) => 1n << BigInt(n);
 const ADMIN = bit(3), VIEW = bit(10), SEND = bit(11), CONNECT = bit(20);
-const GRANTS: [bigint, string][] = [[bit(1), 'kick'], [bit(4), 'manage_channels'], [bit(7), 'view_audit'], [bit(13), 'delete_messages'], [bit(13), 'pin'], [bit(51), 'pin'], [bit(30), 'manage_sounds'], [bit(33), 'manage_events'], [bit(34), 'manage_threads'], [bit(40), 'timeout']];
+const GRANTS: [bigint, string][] = [[bit(1), 'kick'], [bit(2), 'ban'], [bit(4), 'manage_channels'], [bit(28), 'manage_roles'], [bit(7), 'view_audit'], [bit(13), 'delete_messages'], [bit(13), 'pin'], [bit(51), 'pin'], [bit(30), 'manage_sounds'], [bit(30), 'manage_emoji'], [bit(33), 'manage_events'], [bit(34), 'manage_threads'], [bit(40), 'timeout']];
 const bits = (v: unknown) => { try { return BigInt(String(v ?? 0)); } catch { return 0n; } };
 const text = (v: unknown, max: number) => [...String(v ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').trim()].slice(0, max).join('').trim();
 const MAX_CHANNELS = 250, MAX_ROLES = 100;

@@ -151,7 +151,7 @@ const COLUMNS: [string, string, string][] = [
   ['users', 'minor_until', 'INTEGER'], ['users', 'held', 'INTEGER NOT NULL DEFAULT 0'], ['friendships', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
   ['users', 'og_no', 'INTEGER'], // which of the first 1,000 they are: given once, never reused
   ['users', 'relic_worn', 'TEXT'], ['users', 'colors', 'TEXT'], ['users', 'join_sound', 'TEXT'], ['reactions', 'super', 'INTEGER NOT NULL DEFAULT 0'], ['roles', 'icon', "TEXT NOT NULL DEFAULT ''"], // NULL: never had one; '': has taken it off
-  ['reports', 'kind', "TEXT NOT NULL DEFAULT 'other'"], ['reports', 'author_name', 'TEXT'],
+  ['member_roles', 'until', 'INTEGER'], ['reports', 'kind', "TEXT NOT NULL DEFAULT 'other'"], ['reports', 'author_name', 'TEXT'],
   ['users', 'pw_unset', 'INTEGER NOT NULL DEFAULT 0'], ['users', 'email', 'TEXT'], ['users', 'screen_dms', 'INTEGER NOT NULL DEFAULT 0'], ['members', 'request_state', 'TEXT'],
   ['users', 'display_name', 'TEXT'], ['users', 'pronouns', 'TEXT'], ['users', 'bio', 'TEXT'], ['users', 'presence', "TEXT NOT NULL DEFAULT 'online'"], ['members', 'nickname', 'TEXT'],
   ['users', 'totp_secret', 'TEXT'], ['users', 'totp_enabled', 'INTEGER NOT NULL DEFAULT 0'],
@@ -233,6 +233,7 @@ export function initDb(db: DatabaseSync) {
   }
   db.exec('CREATE TABLE IF NOT EXISTS channel_follows (source_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, target_id TEXT NOT NULL REFERENCES channels(id) ON DELETE CASCADE, created_by TEXT NOT NULL, created_at INTEGER NOT NULL, PRIMARY KEY (source_id, target_id))');
   db.exec('CREATE TABLE IF NOT EXISTS saved_templates (code TEXT PRIMARY KEY, community_id TEXT NOT NULL UNIQUE REFERENCES communities(id) ON DELETE CASCADE, name TEXT NOT NULL, data TEXT NOT NULL, created_by TEXT NOT NULL, created_at INTEGER NOT NULL)');
+  db.exec('CREATE INDEX IF NOT EXISTS channels_community ON channels(community_id, kind)'); db.exec('CREATE INDEX IF NOT EXISTS channels_parent ON channels(parent_channel_id) WHERE parent_channel_id IS NOT NULL');
   db.exec('CREATE INDEX IF NOT EXISTS messages_room ON messages(room, epoch, seq) WHERE room IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email) WHERE email IS NOT NULL');
   db.exec('CREATE UNIQUE INDEX IF NOT EXISTS communities_vanity ON communities(vanity) WHERE vanity IS NOT NULL');

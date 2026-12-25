@@ -45,6 +45,7 @@ import { createSignin, type Mail } from './signin.ts';
 import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
 import { createFront } from './front.ts';
 import { createForum } from './forum.ts';
+import { createRoles, PERMS } from './roles.ts';
 import { createLibrary } from './library.ts';
 import { createShelf } from './shelf.ts';
 import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS } from './relics.ts';
@@ -66,7 +67,6 @@ type Raw = { raw: true; status: number; headers: Record<string, string>; body: B
 // Starting layouts for a new community. Each section becomes a category (or uncategorised channels when it has none);
 // the first channel listed is the one the creator lands in.
 type ChannelKind = 'text' | 'voice' | 'announce' | 'stage' | 'forum';
-const SELF_ASSIGN_PERMS = 'roles members pick for themselves cannot grant permissions';
 export const COMMUNITY_TEMPLATES: { id: string; name: string; description: string; sections: { category: string | null; channels: [string, ChannelKind][] }[] }[] = [
   { id: 'friends', name: 'Friends', description: 'A small place to talk and hang out.', sections: [
     { category: null, channels: [['general', 'text'], ['photos', 'text'], ['plans', 'text']] },
@@ -167,14 +167,6 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   };
   /** You are in its rune, or somebody brought it to a place you are in. */
   const maySee = (itemId: string, home: string, uid: string) => !!role(home, uid) || !!one('SELECT 1 FROM borrowed b JOIN members m ON m.community_id = b.community_id AND m.user_id = ? WHERE b.item_id = ?', uid, itemId);
-  const roleIcon = (v: unknown) => {
-    if (v === undefined || v === null || v === '') return '';
-    if (typeof v !== 'string' || v.length > 16 || [...new Intl.Segmenter().segment(v)].length !== 1 || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(v)) throw new HttpError(400, 'A role icon is one emoji');
-    return v;
-  };
-  const roleColor = (v: unknown) => { if (v === undefined || v === null || v === '') return ''; if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new HttpError(400, 'colour must look like #5B86FF'); return v; };
-  const rolePerms = (v: unknown) => { const l = Array.isArray(v) ? v.map(String) : []; if (l.some((x) => !PERMS.includes(x))) throw new HttpError(400, 'unknown permission'); return [...new Set(l)].join(','); };
-  const PERMS = ['manage_threads', 'pin', 'delete_messages', 'timeout', 'kick', 'manage_channels', 'manage_events', 'view_audit', 'manage_sounds', 'post_announcements', 'manage_guides'];
   const roleIdsOf = (cid: string, uid: string) => all<{ role_id: string }>('SELECT role_id FROM member_roles WHERE community_id = ? AND user_id = ?', cid, uid).map((x) => x.role_id);
   function can(cid: string, uid: string, perm: string) {
     const r = role(cid, uid); if (!r) return false; if (r !== 'member') return true;
@@ -357,7 +349,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   /** The channels of a rune as one person sees them. Of threads and posts only the ones with the newest activity are listed; older ones are asked for one by one. */
   function channelsOf(cid: string, uid: string, only?: string) {
     const uname = one<{ username: string }>('SELECT username FROM users WHERE id = ?', uid)!.username;
-    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null; created_by: string | null; answer: string | null; pinned_at: number | null; follow: number | null; expire_hours: number }>('SELECT created_by, (SELECT a.id FROM messages a WHERE a.id = channels.answer_id AND a.deleted = 0) AS answer, (SELECT f.following FROM thread_follows f WHERE f.channel_id = channels.id AND f.user_id = ?) AS follow, id, name, kind, pinned_at, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id, expire_hours FROM channels WHERE community_id = ?' + (only ? ' AND id = ?' : ` AND (kind != 'thread' OR id IN (SELECT t.id FROM channels t WHERE t.community_id = channels.community_id AND t.kind = 'thread' ORDER BY COALESCE((SELECT x.created_at FROM messages x WHERE x.channel_id = t.id ORDER BY x.seq DESC LIMIT 1), t.created_at) DESC LIMIT ${THREADS_LISTED}))`) + ' ORDER BY position, created_at, rowid', uid, cid, ...(only ? [only] : [])).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
+    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null; created_by: string | null; answer: string | null; pinned_at: number | null; follow: number | null; expire_hours: number }>('SELECT created_by, (SELECT a.id FROM messages a WHERE a.id = channels.answer_id AND a.deleted = 0) AS answer, (SELECT f.following FROM thread_follows f WHERE f.channel_id = channels.id AND f.user_id = ?1) AS follow, id, name, kind, pinned_at, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id, expire_hours FROM channels WHERE community_id = ?2' + (only ? ' AND id = ?3' : ` AND (kind != 'thread' OR id IN (SELECT t.id FROM channels t WHERE t.community_id = ?2 AND t.kind = 'thread' ORDER BY COALESCE((SELECT x.created_at FROM messages x WHERE x.channel_id = t.id ORDER BY x.seq DESC LIMIT 1), t.created_at) DESC LIMIT ${THREADS_LISTED}))`) + ' ORDER BY position, created_at, rowid', uid, cid, ...(only ? [only] : [])).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND quiet = 0 AND author_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)', ch.id, last, uid, uid)!.n;
@@ -832,6 +824,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   };
   const shelf = createShelf({ ...deps, notify: notifyUser, big: (req) => bigBody(req) });
   const rooms = createRooms({ ...deps, viewers, restricted, big: (req) => bigBody(req), notify: notifyUser });
+  /** Admins judge every report. Somebody trusted with reports sees those from channels they can open, and none about themselves. */
+  const mayJudge = (uid: string, cid: string, about: string, channel?: string | null) => role(cid, uid) !== 'member' || (about !== uid && !!channel && chanAccess({ id: channel, community_id: cid }, uid, 'view'));
   /** People in a call they may no longer hear leave it. */
   const clearCalls = (cid: string) => { for (const peer of sockets) if (peer.voiceCommunity === cid && peer.userId && peer.voiceChannel && !chanAccess({ id: peer.voiceChannel, community_id: cid }, peer.userId, 'view')) voiceLeave(peer); };
   function removeMember(cid: string, actor: string, target: string, action: 'member.ban' | 'member.kick') {
@@ -840,6 +834,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   }
   const bulk = createBulk({ ...deps, viewers, requireRole, remove: (cid, actor, target) => removeMember(cid, actor, target, 'member.kick'), hush: (cid, uid) => voiceDropFromCommunity(uid, cid), settle: (cid) => { clearCalls(cid); broadcast(cid, { type: 'layout', communityId: cid }); },
     mayActOn: (cid, actor, target, self) => { if (self && actor === target) return; if (RANK[role(cid, target)!] >= RANK[role(cid, actor) === 'owner' ? 'owner' : 'admin']) throw new HttpError(403, 'cannot act on equal or higher role'); checkRank(cid, actor, target); } });
+  const roles = createRoles(deps, { settle: (cid) => { clearCalls(cid); broadcast(cid, { type: 'layout', communityId: cid }); }, mayActOn: (cid, actor, target) => { if (RANK[role(cid, target)!] >= RANK[role(cid, actor) === 'owner' ? 'owner' : 'admin']) throw new HttpError(403, 'cannot act on equal or higher role'); checkRank(cid, actor, target); } });
   const inspector = createInspector({ ...deps, accessTo, rolesOf: roleIdsOf, rank: role, restricted, readRules, perms: PERMS });
 
   // ---------- HTTP ----------
@@ -994,7 +989,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, url, user) ?? await library.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, url, user) ?? await roles.handle(req, method, path, user) ?? await library.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
@@ -1140,58 +1135,6 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m(`/communities/${ID}/join-policy`)) {
       requireRole(r![1],user.id,'admin');
       return [200,one<any>('SELECT join_limit AS rate,paused_until AS until FROM communities WHERE id=?',r![1])];
-    }
-    if (method === 'PUT' && m(`/communities/${ID}/role-order`)) {
-      const ids = (await jbody(req)).ids, cid = r![1];
-      requireRole(cid,user.id,'admin');
-      const roles = all<{id:string}>('SELECT id FROM roles WHERE community_id=?',cid);
-      if (!Array.isArray(ids) || ids.length !== roles.length || roles.some(r => !ids.includes(r.id))) throw new HttpError(400,'provide all roles once');
-      tx(() => ids.forEach((id,i) => run('UPDATE roles SET position=? WHERE community_id=? AND id=?',i,cid,id)));
-      audit(cid,user.id,'role.order',cid); broadcast(cid,{type:'layout',communityId:cid});
-      return [200,{ok:true}];
-    }
-    // ---- custom roles ----
-    if (method === 'GET' && m(`/communities/${ID}/roles`)) {
-      requireRole(r![1], user.id, 'member');
-      return [200, { roles: all<any>('SELECT id, name, color, icon, perms, position, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map(({ self_assign, ...x }) => ({ ...x, selfAssign: !!self_assign, perms: x.perms ? x.perms.split(',') : [] })), mine: roleIdsOf(r![1], user.id), perms: PERMS }];
-    }
-    if (method === 'POST' && m(`/communities/${ID}/roles`)) {
-      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
-      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM roles WHERE community_id = ?', r![1])!.n >= 25) throw new HttpError(400, 'role limit reached');
-      const b = await jbody(req), name = str(b.name, 1, 32, 'name'), color = roleColor(b.color), icon = roleIcon(b.icon), perms = rolePerms(b.perms), id = randomUUID(), selfAssign = b.selfAssign === true;
-      if (selfAssign && perms) throw new HttpError(400, SELF_ASSIGN_PERMS);
-      run('INSERT INTO roles (id, community_id, name, color, icon, perms, position, self_assign) VALUES (?,?,?,?,?,?,?,?)', id, r![1], name, color, icon, perms, 1e6, selfAssign ? 1 : 0);
-      audit(r![1], user.id, 'role.create', id, name); broadcast(r![1], { type: 'layout', communityId: r![1] });
-      return [201, { id, name, color, icon, perms: perms ? perms.split(',') : [] }];
-    }
-    if ((method === 'PATCH' || method === 'DELETE') && m(`/roles/${ID}`)) {
-      const ro = one<any>('SELECT * FROM roles WHERE id = ?', r![1]);
-      if (!ro) throw new HttpError(404, 'not found');
-      requireRole(ro.community_id, user.id, 'admin');
-      if (method === 'DELETE') { run('DELETE FROM roles WHERE id = ?', ro.id); audit(ro.community_id, user.id, 'role.delete', ro.id, ro.name); }
-      else {
-        const b = await jbody(req);
-        const perms = b.perms === undefined ? ro.perms : rolePerms(b.perms), selfAssign = b.selfAssign === undefined ? !!ro.self_assign : b.selfAssign === true;
-        if (selfAssign && perms) throw new HttpError(400, SELF_ASSIGN_PERMS);
-        run('UPDATE roles SET name = ?, color = ?, icon = ?, perms = ?, self_assign = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), b.icon === undefined ? ro.icon : roleIcon(b.icon), perms, selfAssign ? 1 : 0, ro.id);
-        audit(ro.community_id, user.id, 'role.update', ro.id, ro.name);
-      }
-      clearCalls(ro.community_id);
-      broadcast(ro.community_id, { type: 'layout', communityId: ro.community_id });
-      return [200, { ok: true }];
-    }
-    if (method === 'PUT' && m(`/communities/${ID}/members/${ID}/roles`)) {
-      assertCommunity(r![1]); const mine = requireRole(r![1], user.id, 'admin');
-      const theirs = role(r![1], r![2]); if (!theirs) throw new HttpError(404, 'not a member');
-      if (RANK[theirs] >= RANK[mine] && r![2] !== user.id) throw new HttpError(403, 'cannot act on equal or higher role');
-      const body = await jbody(req);
-      const want: string[] = Array.isArray(body.roles) ? body.roles.slice(0, 25).map(String) : [];
-      const valid = new Set(all<{ id: string }>('SELECT id FROM roles WHERE community_id = ?', r![1]).map((x) => x.id));
-      if (want.some((x) => !valid.has(x))) throw new HttpError(400, 'unknown role');
-      tx(() => { run('DELETE FROM member_roles WHERE community_id = ? AND user_id = ?', r![1], r![2]); for (const x of new Set(want)) run('INSERT INTO member_roles (community_id, user_id, role_id) VALUES (?,?,?)', r![1], r![2], x); });
-      for (const peer of sockets) if (peer.userId === r![2] && peer.voiceCommunity === r![1] && peer.voiceChannel && !chanAccess({ id:peer.voiceChannel,community_id:r![1] },r![2],'view')) voiceLeave(peer);
-      audit(r![1], user.id, 'member.roles', r![2], want.length + ' roles'); broadcast(r![1], { type: 'layout', communityId: r![1] });
-      return [200, { ok: true }];
     }
     if (['GET', 'POST', 'DELETE'].includes(method) && m(`/channels/${ID}/bridge`)) {
       const ch = one<any>('SELECT ch.id, ch.community_id, ch.kind, c.e2ee FROM channels ch JOIN communities c ON c.id = ch.community_id WHERE ch.id = ?', r![1]);
@@ -2128,7 +2071,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { ok: true }];
     }
     if (method === 'POST' && m(`/communities/${ID}/invites`)) {
-      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      assertCommunity(r![1]); requirePerm(r![1], user.id, 'manage_invites');
       lim(`inv:${user.id}`, 30, 3600_000);
       const b = await jbody(req);
       const code = randomBytes(12).toString('base64url');
@@ -2207,7 +2150,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const [, cid, target, ban] = r!;
       assertCommunity(cid);
       if ((method === 'POST') !== !!ban) throw new HttpError(405, 'method not allowed');
-      const mine = ban ? requireRole(cid, user.id, 'admin') : requirePerm(cid, user.id, 'kick');
+      const mine = requirePerm(cid, user.id, ban ? 'ban' : 'kick');
       const theirs = role(cid, target);
       if (!theirs) throw new HttpError(404, 'not a member');
       if (RANK[theirs] >= RANK[mine]) throw new HttpError(403, 'cannot act on equal or higher role');
@@ -2244,8 +2187,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { entries: all('SELECT a.actor_id, u.username AS actor, a.action, a.target, a.detail, a.created_at FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE a.community_id = ? ORDER BY a.id DESC LIMIT 100', r![1]) }];
     }
     if (method === 'GET' && m(`/communities/${ID}/reports`)) {
-      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
-      return [200, { reports: all("SELECT r.id, r.message_id, r.author_id, r.snapshot, r.reason, r.created_at, COALESCE(u.username, r.author_name) AS author, m.channel_id, COALESCE(m.deleted, 1) AS gone, (SELECT timeout_until FROM members WHERE community_id = r.community_id AND user_id = r.author_id) AS timeout_until, (SELECT COUNT(DISTINCT x.message_id) FROM reports x WHERE x.community_id = r.community_id AND x.author_id = r.author_id AND x.resolution = 'delete' AND x.kind != 'child') AS before FROM reports r LEFT JOIN users u ON u.id = r.author_id AND u.deleted_at IS NULL LEFT JOIN messages m ON m.id = r.message_id WHERE r.community_id = ? AND r.status = 'open' AND r.kind != 'child' ORDER BY r.created_at", r![1]) }];
+      assertCommunity(r![1]); requirePerm(r![1], user.id, 'handle_reports');
+      return [200, { reports: all<any>("SELECT r.id, r.message_id, r.author_id, r.snapshot, r.reason, r.created_at, COALESCE(u.username, r.author_name) AS author, m.channel_id, COALESCE(m.deleted, 1) AS gone, (SELECT timeout_until FROM members WHERE community_id = r.community_id AND user_id = r.author_id) AS timeout_until, (SELECT COUNT(DISTINCT x.message_id) FROM reports x WHERE x.community_id = r.community_id AND x.author_id = r.author_id AND x.resolution = 'delete' AND x.kind != 'child') AS before FROM reports r LEFT JOIN users u ON u.id = r.author_id AND u.deleted_at IS NULL LEFT JOIN messages m ON m.id = r.message_id WHERE r.community_id = ? AND r.status = 'open' AND r.kind != 'child' ORDER BY r.created_at", r![1]).filter((x) => mayJudge(user.id, r![1], x.author_id, x.channel_id)) }];
     }
     if (method === 'GET' && m(`/communities/${ID}/webhooks`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
@@ -2755,14 +2698,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         .map((a) => ({ id: a.id, communityId: a.community_id, community: a.community, message: a.message, status: a.status, note: a.note, createdAt: a.created_at })) }];
     }
     if (method === 'GET' && m(`/communities/${ID}/appeals`)) {
-      assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
+      assertCommunity(r![1]); requirePerm(r![1], user.id, 'ban');
       return [200, { appeals: all<any>("SELECT a.id, u.username, a.message, a.created_at, b.reason AS banReason FROM appeals a JOIN users u ON u.id = a.user_id LEFT JOIN bans b ON b.community_id = a.community_id AND b.user_id = a.user_id WHERE a.community_id = ? AND a.status = 'pending' ORDER BY a.created_at", r![1])
         .map((a) => ({ id: a.id, username: a.username, message: a.message, banReason: a.banReason ?? null, createdAt: a.created_at })) }];
     }
     if (method === 'POST' && m(`/appeals/${ID}/resolve`)) {
       const ap = one<any>("SELECT * FROM appeals WHERE id = ? AND status = 'pending'", r![1]);
       if (!ap) throw new HttpError(404, 'not found');
-      requireRole(ap.community_id, user.id, 'admin');
+      requirePerm(ap.community_id, user.id, 'ban');
       const b = await jbody(req);
       const accept = b.action === 'accept';
       if (b.action !== 'accept' && b.action !== 'deny') throw new HttpError(400, 'action must be accept or deny');
@@ -2954,7 +2897,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { emojis: all<any>('SELECT id, name, sticker FROM emojis WHERE community_id = ? ORDER BY name', r![1]).map((e) => ({ ...e, sticker: !!e.sticker })) }];
     }
     if (method === 'POST' && m(`/communities/${ID}/emojis`)) {
-      requireRole(r![1], user.id, 'admin'); assertCommunity(r![1]);
+      requirePerm(r![1], user.id, 'manage_emoji'); assertCommunity(r![1]);
       lim(`emoji:${user.id}`, 20, 60_000);
       const name = url.searchParams.get('name') ?? '';
       if (!/^[A-Za-z0-9_]{2,32}$/.test(name)) throw new HttpError(400, 'emoji names are 2 to 32 letters, numbers or underscores');
@@ -2973,7 +2916,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'DELETE' && m(`/emojis/${ID}`)) {
       const e = one<any>('SELECT id, community_id, name FROM emojis WHERE id = ?', r![1]);
       if (!e) throw new HttpError(404, 'not found');
-      requireRole(e.community_id, user.id, 'admin');
+      requirePerm(e.community_id, user.id, 'manage_emoji');
       run('DELETE FROM emojis WHERE id = ?', e.id); audit(e.community_id, user.id, 'emoji.remove', e.id, e.name);
       broadcast(e.community_id, { type: 'emoji', communityId: e.community_id });
       return [200, { ok: true }];
@@ -3011,7 +2954,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const rep = one<any>("SELECT * FROM reports WHERE id = ? AND status = 'open'", r![1]);
       if (!rep || ((rep.kind === 'child' || !rep.community_id) && !user.is_admin)) throw new HttpError(404, 'not found');
       const isComm = !!rep.community_id && commKind(rep.community_id) === 'community';
-      if (!user.is_admin) { if (!isComm) throw new HttpError(404, 'not found'); requireRole(rep.community_id, user.id, 'admin'); }
+      if (!user.is_admin) { if (!isComm) throw new HttpError(404, 'not found'); requirePerm(rep.community_id, user.id, 'handle_reports'); if (!mayJudge(user.id, rep.community_id, rep.author_id, one<any>('SELECT channel_id FROM messages WHERE id = ?', rep.message_id)?.channel_id)) throw new HttpError(404, 'not found'); }
       const action = (await jbody(req)).action === 'delete' ? 'delete' : 'dismiss';
       if (action === 'delete') {
         const msg = one<any>('SELECT * FROM messages WHERE id = ?', rep.message_id);
@@ -3449,6 +3392,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   };
   // Deliver due scheduled messages through the normal posting path, so permissions, timeouts, slowmode and auto-moderation still apply at send time.
   const deliverScheduled = () => {
+    roles.expire();
     for (const x of all<any>("SELECT * FROM scheduled_messages WHERE status = 'pending' AND send_at <= ? ORDER BY send_at LIMIT 50", now())) {
       let status = 'sent', error: string | null = null;
       try {
