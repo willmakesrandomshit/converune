@@ -50,6 +50,8 @@ import { createPapers } from './papers.ts';
 import { createRoles, PERMS } from './roles.ts';
 import { createLibrary } from './library.ts';
 import { createShelf } from './shelf.ts';
+import { createSounds } from './sounds.ts';
+import { createApps } from './apps.ts';
 import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS } from './relics.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
@@ -548,24 +550,6 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   let vapid: Vapid;
   { const row = one<{ v: string }>("SELECT v FROM kv WHERE k = 'vapid'"); if (row) vapid = JSON.parse(row.v); else { vapid = makeVapid(); run("INSERT INTO kv (k, v) VALUES ('vapid', ?)", JSON.stringify(vapid)); } }
   const pushSubject = process.env.PUSH_SUBJECT ?? publicUrl ?? 'https://converune.wilbot.link';
-  interface FormField { id: string; label: string; long: boolean; required: boolean; max: number; value: string }
-  const forms = new Map<string, { bot: string; recipient: string; channel: string; expires: number; customId: string; fields: FormField[] }>();
-  const suggesting = new Map<string, { bot: string; done: (choices: string[]) => void }>();
-  /** The one bot that offers this command in this channel, either as a member or through a channel grant. */
-  function findCommand(ch: { id: string; community_id: string }, name: string, bot?: unknown): { bot_id: string; options: string } {
-    const cands = all<any>(`SELECT c.bot_id,c.options FROM commands c JOIN users u ON u.id=c.bot_id WHERE c.name=? AND u.suspended=0 AND u.deleted_at IS NULL AND
-      (EXISTS (SELECT 1 FROM members WHERE user_id=c.bot_id AND community_id=?) OR EXISTS (SELECT 1 FROM command_grants WHERE bot_id=c.bot_id AND channel_id=?))`, name, ch.community_id, ch.id).filter((x) => !bot || one<any>('SELECT 1 FROM users WHERE id = ? AND username = ? COLLATE NOCASE', x.bot_id, String(bot)));
-    if (!cands.length) throw new HttpError(404, 'no bot here has that command');
-    if (cands.length > 1) throw new HttpError(409, 'more than one bot has that command; say which with the bot field');
-    if (!one('SELECT 1 FROM command_grants WHERE channel_id=? AND bot_id=?', ch.id, cands[0].bot_id)) channelFor(ch.id, cands[0].bot_id);
-    return cands[0];
-  }
-  const interactions = new Map<string,{bot:string; recipient:string; channel:string; expires:number}>();
-  function rememberInteraction(id:string,bot:string,recipient:string,channel:string) {
-    for (const [k,v] of interactions) if (v.expires <= now()) interactions.delete(k);
-    if (interactions.size >= 4096) throw new HttpError(429,'too many pending interactions');
-    interactions.set(id,{bot,recipient,channel,expires:now()+30000});
-  }
   const pushAt = new Map<string, number>();
   const pushEndpointOk = (e: string) => { try { const u = new URL(e); return e.length <= 600 && (u.protocol === 'https:' || (allowPrivateFetch && u.protocol === 'http:')) && !u.username; } catch { return false; } };
   const watching = (uid: string) => [...sockets].some((c) => c.userId === uid && !c.hidden); // a phone in a pocket may stay connected for a while without anybody looking at it
@@ -828,6 +812,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const roles = new Map<string, Set<string>>(); for (const x of all<any>('SELECT user_id, role_id FROM member_roles WHERE community_id = ?', ch.community_id)) (roles.get(x.user_id) ?? roles.set(x.user_id, new Set()).get(x.user_id)!).add(x.role_id);
     const none = new Set<string>(), door = doorOf(ch.id, planned); return new Set(all<any>('SELECT m.user_id AS id, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0 AND u.deleted_at IS NULL', ch.community_id).filter((x) => through(door, { uid: x.id, rank: x.role, roles: () => roles.get(x.id) ?? none, young: () => young(x.id) }, 'view').ok).map((x) => x.id as string));
   };
+  const placed = { requireRole, assertCommunity, maySee };
+  const sounds = createSounds({ ...deps, ...placed });
+  const apps = createApps({ ...deps, ...placed, role, commKind, isE2eeCommunity, notifyUser, online: (uid) => [...sockets].some((c) => c.userId === uid) });
   const shelf = createShelf({ ...deps, notify: notifyUser, big: (req) => bigBody(req) });
   const rooms = createRooms({ ...deps, viewers, restricted, big: (req) => bigBody(req), notify: notifyUser });
   /** Admins judge every report. Somebody trusted with reports sees those from channels they can open, and none about themselves. */
@@ -1225,199 +1212,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       audit(r![1], user.id, 'automod.update', r![1]);
       return [200, { ok: true }];
     }
-    // ---- soundboard ----
-    if (method === 'GET' && m(`/communities/${ID}/sounds`)) {
-      requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
-      return [200, { sounds: all<any>('SELECT id, name FROM sounds WHERE community_id = ? ORDER BY name', r![1]) }];
-    }
-    if (method === 'POST' && m(`/communities/${ID}/sounds`)) {
-      requirePerm(r![1], user.id, 'manage_sounds'); assertCommunity(r![1]); lim(`snd:${user.id}`, 20, 60_000);
-      const name = url.searchParams.get('name') ?? '';
-      if (!/^[A-Za-z0-9_]{2,32}$/.test(name)) throw new HttpError(400, 'sound names are 2 to 32 letters, numbers or underscores');
-      const buf = await readBody(req, 200 * 1024), mime = sniffAudio(buf);
-      if (!mime) throw new HttpError(415, 'sounds must be MP3, OGG, WAV or WebM audio up to 200 KB');
-      if (one<any>('SELECT COUNT(*) AS n FROM sounds WHERE community_id = ?', r![1]).n >= 48) throw new HttpError(400, 'a rune can have at most 48 sounds');
-      if (one('SELECT 1 FROM sounds WHERE community_id = ? AND name = ?', r![1], name)) throw new HttpError(409, 'a sound with that name already exists');
-      const id = randomUUID();
-      run('INSERT INTO sounds (id, community_id, name, mime, data, created_by, created_at) VALUES (?,?,?,?,?,?,?)', id, r![1], name, mime, buf, user.id, now());
-      audit(r![1], user.id, 'sound.add', id, name); broadcast(r![1], { type: 'sounds', communityId: r![1] });
-      return [201, { id, name }];
-    }
-    if (method === 'DELETE' && m(`/sounds/${ID}`)) {
-      const x = one<any>('SELECT community_id, name FROM sounds WHERE id = ?', r![1]); if (!x) throw new HttpError(404, 'not found');
-      requirePerm(x.community_id, user.id, 'manage_sounds'); run('DELETE FROM sounds WHERE id = ?', r![1]); audit(x.community_id, user.id, 'sound.remove', r![1], x.name);
-      broadcast(x.community_id, { type: 'sounds', communityId: x.community_id }); return [200, { ok: true }];
-    }
-    if (method === 'GET' && m(`/sounds/${ID}`)) {
-      const x = one<any>('SELECT community_id, mime, data FROM sounds WHERE id = ?', r![1]);
-      if (!x || !maySee(r![1], x.community_id, user.id)) throw new HttpError(404, 'not found');
-      return { raw: true, status: 200, headers: { 'content-type': x.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' }, body: Buffer.from(x.data) };
-    }
-    if (m(`/channels/${ID}/apps`) && ['GET','POST','DELETE'].includes(method)) {
-      const b = method === 'GET' ? {} : await jbody(req);
-      const ch = channelFor(r![1],user.id);
-      assertCommunity(ch.community_id);
-      requireRole(ch.community_id,user.id,'admin');
-      if (user.is_bot || isE2eeCommunity(ch.community_id) || ch.kind !== 'text') throw new HttpError(403,'Apps require an open text channel');
-      if (method === 'GET') return [200,{apps:all('SELECT u.id,u.username FROM command_grants g JOIN users u ON g.bot_id=u.id WHERE g.channel_id=?',ch.id)}];
-      const bot = one('SELECT id,username FROM users WHERE username=? AND is_bot=1 AND owner_user_id IS NOT NULL AND deleted_at IS NULL AND suspended=0',String(b.username));
-      if (!bot) throw new HttpError(404,'App unavailable');
-      if (method === 'POST') {
-        if (role(ch.community_id,bot.id)) throw new HttpError(409,'This bot already has rune membership');
-        run('INSERT OR IGNORE INTO command_grants VALUES(?,?)',ch.id,bot.id);
-      } else {
-        run('DELETE FROM command_grants WHERE channel_id=? AND bot_id=?',ch.id,bot.id);
-        for (const map of [interactions, forms]) for (const [id,e] of map) if (e.bot === bot.id && e.channel === ch.id) map.delete(id);
-      }
-      audit(ch.community_id,user.id,method === 'POST'?'app.authorize':'app.revoke',bot.id,ch.id);
-      broadcast(ch.community_id,{type:'commands.changed',channelId:ch.id});
-      return [200,{ok:true}];
-    }
-    // Private interactions are single-use, in memory, and delivered only to the initiating account.
-    if (method === 'POST' && m(`/interactions/${ID}/reply`)) {
-      const text = str((await jbody(req)).content,1,500,'reply');
-      const entry = interactions.get(r![1]);
-      if (!entry || entry.bot !== user.id || entry.expires <= now()) throw new HttpError(404,'interaction unavailable');
-      if (!one('SELECT 1 FROM command_grants WHERE channel_id=? AND bot_id=?',entry.channel,user.id)) channelFor(entry.channel,user.id);
-      channelFor(entry.channel,entry.recipient);
-      interactions.delete(r![1]);
-      notifyUser(entry.recipient,{type:'interaction.reply',id:r![1],channelId:entry.channel,bot:one<any>('SELECT username FROM users WHERE id=?',user.id).username,content:text});
-      return [200,{ok:true}];
-    }
-    // A bot can answer an interaction with a form. The answers go back to that bot only, as a new interaction it can reply to.
-    if (method === 'POST' && m(`/interactions/${ID}/form`)) {
-      const b = await jbody(req), entry = interactions.get(r![1]);
-      if (!entry || entry.bot !== user.id || entry.expires <= now()) throw new HttpError(404, 'interaction unavailable');
-      if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(b.id))) throw new HttpError(400, 'invalid form id');
-      const title = str(b.title, 1, 60, 'title'), seen = new Set<string>();
-      if (!Array.isArray(b.fields) || !b.fields.length || b.fields.length > 5) throw new HttpError(400, 'a form has 1 to 5 fields');
-      const fields: FormField[] = b.fields.map((f: any) => {
-        if (!/^[A-Za-z0-9_-]{1,40}$/.test(String(f?.id)) || seen.has(f.id)) throw new HttpError(400, 'invalid field id'); seen.add(f.id);
-        const max = f.max === undefined ? 1000 : Number(f.max); if (!Number.isInteger(max) || max < 1 || max > 2000) throw new HttpError(400, 'invalid field length');
-        return { id: String(f.id), label: str(f.label, 1, 60, 'label'), long: f.long === true, required: f.required !== false, max, value: f.value === undefined ? '' : str(f.value, 0, max, 'value') };
-      });
-      channelFor(entry.channel, entry.recipient);
-      interactions.delete(r![1]);
-      for (const [k, v] of forms) if (v.expires <= now()) forms.delete(k);
-      if (forms.size >= 4096) throw new HttpError(429, 'too many open forms');
-      const id = randomUUID(); forms.set(id, { ...entry, expires: now() + 15 * 60_000, customId: String(b.id), fields });
-      notifyUser(entry.recipient, { type: 'interaction.form', id, interactionId: r![1], channelId: entry.channel, bot: one<any>('SELECT username FROM users WHERE id = ?', user.id).username, title, fields });
-      return [200, { id }];
-    }
-    if (method === 'POST' && m(`/forms/${ID}`)) {
-      const f = forms.get(r![1]); if (!f || f.recipient !== user.id || f.expires <= now()) throw new HttpError(404, 'that form has expired');
-      const v = (await jbody(req)).values ?? {}, values: Record<string, string> = Object.create(null);
-      for (const x of f.fields) { const t = typeof v[x.id] === 'string' ? v[x.id].trim() : ''; if (x.required && !t) throw new HttpError(400, 'fill in ' + x.label); if (t.length > x.max) throw new HttpError(400, x.label + ' is too long'); values[x.id] = t; }
-      const ch = channelFor(f.channel, user.id); if (!chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'cannot interact here');
-      if (!one('SELECT 1 FROM command_grants WHERE channel_id = ? AND bot_id = ?', ch.id, f.bot)) channelFor(ch.id, f.bot);
-      if (![...sockets].some((c) => c.userId === f.bot)) throw new HttpError(503, 'that bot is not connected right now');
-      if (!forms.delete(r![1])) throw new HttpError(404, 'that form has expired'); // one answer per form
-      const id = randomUUID(); rememberInteraction(id, f.bot, user.id, ch.id);
-      notifyUser(f.bot, { type: 'interaction', kind: 'form', id, customId: f.customId, values, channelId: ch.id, communityId: ch.community_id, user: { id: user.id, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username } });
-      return [202, { id }];
-    }
-    // Option autocomplete: the bot has two and a half seconds to suggest values while the person types.
-    if (method === 'POST' && m(`/interactions/${ID}/suggest`)) {
-      const w = suggesting.get(r![1]), b = await jbody(req); if (!w || w.bot !== user.id) throw new HttpError(404, 'interaction unavailable');
-      if (!Array.isArray(b.choices) || b.choices.length > 25) throw new HttpError(400, 'up to 25 choices');
-      w.done(b.choices.map((x: unknown) => str(x, 1, 100, 'choice'))); return [200, { ok: true }];
-    }
-    if (method === 'POST' && m(`/channels/${ID}/autocomplete`)) {
-      const ch = channelFor(r![1], user.id), b = await jbody(req); lim(`sug:${user.id}`, 120, 60_000);
-      if (!chanAccess(ch, user.id, 'send') || commKind(ch.community_id) !== 'community' || isE2eeCommunity(ch.community_id)) throw new HttpError(403, 'commands disabled here');
-      const cmd = findCommand(ch, String(b.name ?? '').toLowerCase(), b.bot);
-      const field = JSON.parse(cmd.options).find((f: any) => f.name === b.option && f.autocomplete); if (!field) throw new HttpError(400, 'that option has no suggestions');
-      const value = typeof b.value === 'string' ? b.value.slice(0, 100) : '';
-      if (suggesting.size >= 1000 || ![...sockets].some((c) => c.userId === cmd.bot_id)) return [200, { choices: [] }];
-      const id = randomUUID();
-      const choices = await new Promise<string[]>((resolve) => {
-        const done = (c: string[]) => { clearTimeout(t); suggesting.delete(id); resolve(c); }, t = setTimeout(() => done([]), 2500);
-        suggesting.set(id, { bot: cmd.bot_id, done });
-        notifyUser(cmd.bot_id, { type: 'interaction', kind: 'autocomplete', id, command: b.name, option: field.name, value, channelId: ch.id, communityId: ch.community_id, user: { id: user.id, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username } });
-      });
-      return [200, { choices }];
-    }
-    if ((method === 'GET' || method === 'DELETE') && m(`/bots/${ID}/commands(?:/([a-z0-9_-]{1,32}))?`)) {
-      const bot = one<any>('SELECT id FROM users WHERE id=? AND is_bot=1 AND owner_user_id=?',r![1],user.id);
-      if (!bot) throw new HttpError(404,'bot unavailable');
-      if (method === 'DELETE') {
-        if (!r![2]) throw new HttpError(400,'command required');
-        run('DELETE FROM commands WHERE bot_id=? AND name=?',bot.id,r![2]); return [200,{ok:true}];
-      }
-      return [200,{commands:all<any>('SELECT name,description,options FROM commands WHERE bot_id=?',bot.id).map(c => ({...c,options:JSON.parse(c.options)}))}];
-    }
-    // ---- bot slash commands and buttons ----
-    if (method === 'POST' && m(`/bots/${ID}/commands`)) {
-      const bot = one<any>('SELECT id FROM users WHERE id = ? AND is_bot = 1 AND owner_user_id = ?', r![1], user.id); if (!bot) throw new HttpError(404, 'not found');
-      const b = await jbody(req), name = String(b.name ?? '').toLowerCase();
-      if (!/^[a-z0-9_-]{1,32}$/.test(name)) throw new HttpError(400, 'command names are 1 to 32 lowercase letters, numbers, - or _');
-      if (!one('SELECT 1 FROM commands WHERE bot_id = ? AND name = ?', bot.id, name) && one<any>('SELECT COUNT(*) AS n FROM commands WHERE bot_id = ?', bot.id).n >= 25) throw new HttpError(400, 'at most 25 commands per bot');
-      const options = b.options ?? [];
-      if (!Array.isArray(options) || options.length > 8) throw new HttpError(400,'invalid command options');
-      const names = new Set<string>();
-      const fields = options.map((o:any) => {
-        if (typeof o?.name !== 'string' || !/^[a-z][a-z0-9_-]{0,31}$/.test(o.name) || names.has(o.name) ||
-            !['string','integer','boolean'].includes(o.type)) throw new HttpError(400,'invalid command field');
-        names.add(o.name);
-        if (o.choices && (!Array.isArray(o.choices) || o.choices.length>15 || o.type!=='string')) throw new HttpError(400,'invalid choices');
-        if (o.autocomplete && (o.type !== 'string' || o.choices?.length)) throw new HttpError(400, 'suggestions need a text option without fixed choices');
-        return {name:o.name,type:o.type,required:!!o.required,autocomplete:o.autocomplete ? true : undefined,choices:o.choices?.map((x:unknown)=>str(x,1,60,'choice'))};
-      });
-      run('INSERT INTO commands (bot_id,name,description,options) VALUES (?,?,?,?) ON CONFLICT(bot_id,name) DO UPDATE SET description=excluded.description,options=excluded.options',bot.id,name,b.description ? str(b.description,1,100,'description') : '',JSON.stringify(fields));
-      return [201, { name }];
-    }
-    if (method === 'GET' && m(`/communities/${ID}/commands`)) {
-      requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
-      const cid = r![1];
-      const commands = all(`SELECT c.name,c.description,c.options,u.username AS bot,u.id AS botId FROM commands c
-        JOIN users u ON u.id=c.bot_id JOIN members m ON m.user_id=c.bot_id
-        WHERE m.community_id=? AND u.deleted_at IS NULL AND u.suspended=0 ORDER BY c.name`,cid);
-      const scoped = all(`SELECT c.name,c.description,c.options,u.username AS bot,u.id AS botId,ch.id AS channelId FROM command_grants g
-        JOIN users u ON u.id=g.bot_id JOIN commands c ON c.bot_id=u.id JOIN channels ch ON ch.id=g.channel_id
-        WHERE ch.community_id=? AND u.deleted_at IS NULL AND u.suspended=0 ORDER BY c.name`,cid)
-        .filter(row => chanAccess({id:row.channelId,community_id:cid},user.id,'view'));
-      return [200,{commands:[...commands,...scoped].map(c => ({...c,options:JSON.parse(c.options)}))}];
-    }
-    if (method === 'POST' && m(`/channels/${ID}/commands`)) {
-      const ch = channelFor(r![1], user.id); if (commKind(ch.community_id) !== 'community') throw new HttpError(400, 'commands work in runes'); lim(`cmd:${user.id}`, 30, 60_000);
-      if (!chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot send messages in this channel');
-      const b = await jbody(req), name = String(b.name ?? '').toLowerCase(), args = typeof b.args === 'string' ? b.args.slice(0, 1000) : '';
-      channelFor(ch.id,user.id);
-      if (!chanAccess(ch,user.id,'send')) throw new HttpError(403,'Cannot send');
-      const cmd = findCommand(ch, name, b.bot), botId = cmd.bot_id;
-      if (isE2eeCommunity(ch.community_id)) throw new HttpError(403,'commands disabled here');
-      const options:Record<string,unknown> = Object.create(null);
-      for (const field of JSON.parse(cmd.options)) {
-        const val = b.options?.[field.name];
-        if (val == null || val === '') {
-          if (field.required) throw new HttpError(400,'missing '+field.name);
-          continue;
-        }
-        if (field.type === 'integer' ? !Number.isSafeInteger(val) : typeof val !== field.type ||
-            (field.type === 'string' && (val.length>400 || (field.choices?.length && !field.choices.includes(val))))) throw new HttpError(400,'invalid '+field.name);
-        options[field.name] = val;
-      }
-      if (![...sockets].some((c) => c.userId === botId)) throw new HttpError(503, 'that bot is not connected right now');
-      const id = randomUUID();
-      rememberInteraction(id,botId,user.id,ch.id);
-      notifyUser(botId, { type: 'interaction', kind: 'command', id, options, command: name, args, channelId: ch.id, communityId: ch.community_id, user: { id: user.id, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username } });
-      return [202, { id }];
-    }
-    if (method === 'POST' && m(`/messages/${ID}/components/([A-Za-z0-9_-]{1,40})`)) {
-      const msg = one<any>('SELECT * FROM messages WHERE id = ?', r![1]); if (!msg || msg.deleted || !msg.components) throw new HttpError(404, 'not found');
-      const ch = channelFor(msg.channel_id, user.id); lim(`cmp:${user.id}`, 60, 60_000);
-      const component = JSON.parse(msg.components).find((c:any) => c.id === r![2]);
-      if (!component) throw new HttpError(404,'no such button');
-      const value = component.choices ? (await jbody(req)).value : undefined;
-      if (component.choices && !component.choices.includes(value)) throw new HttpError(400,'invalid choice');
-      channelFor(ch.id,msg.author_id);
-      if (!chanAccess(ch,user.id,'send')) throw new HttpError(403,'cannot interact here');
-      if (![...sockets].some((c) => c.userId === msg.author_id)) throw new HttpError(503, 'that bot is not connected right now');
-      const id = randomUUID();
-      rememberInteraction(id,msg.author_id,user.id,ch.id);
-      notifyUser(msg.author_id, { type: 'interaction', kind: 'component', id, value, customId: r![2], messageId: msg.id, channelId: ch.id, communityId: ch.community_id, user: { id: user.id, username: one<any>('SELECT username FROM users WHERE id = ?', user.id).username } });
-      return [202, { id }];
-    }
+    { const out = await sounds.handle(req, method, path, url, user) ?? await apps.handle(req, method, path, user); if (out) return out; }
     if (method === 'PATCH' && m(`/threads/${ID}`)) {
       const body = await jbody(req);
       const ch = channelFor(r![1],user.id);

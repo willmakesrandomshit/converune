@@ -12,5 +12,5 @@ export interface Deps {
   audit(cid: string, uid: string, action: string, target?: string, detail?: string): void; announce(cid: string, event: unknown): void;
   /** Tells one person, on their open apps or else by push, as far as their settings allow. */ tell(uid: string, event: unknown, about: { channel: string; rune: string }): void;
 }
-export type Reply = readonly [number, unknown] | { raw: true; status: number; headers: Record<string, string>; body: string } | null;
+export type Reply = readonly [number, unknown] | { raw: true; status: number; headers: Record<string, string>; body: Buffer | string } | null;
 export const UUID = '([0-9a-f-]{36})';
