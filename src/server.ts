@@ -34,6 +34,7 @@ const ID = '([\\w-]+)';
 const VOICE_CAP = 8;
 const MAX_UPLOAD = 25 * 1024 * 1024, BIG_UPLOAD = 90 * 1024 * 1024; // the front door refuses anything over 100 MB
 const USER_QUOTA = 500 * 1024 * 1024, BIG_QUOTA = 1024 * 1024 * 1024;
+const THREADS_LISTED = 200, THREADS_MAX = 10_000; // for each rune
 const DISK_SPARE = 10 * 1024 * 1024 * 1024;
 const KEEP_FREE = 15 * 1024 ** 3; // uploads stop before the server's disk is full
 const DAY = 24 * 3600_000, SESSION_TTL = 30 * DAY, GUEST_TTL = 365 * DAY; // since the last visit. A guest has no other way back in, so theirs lasts much longer
@@ -353,9 +354,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const msgById = (id: string) => msgOut(one('SELECT * FROM messages WHERE id = ?', id));
   const maxSeq = (chId: string) => one<{ s: number }>('SELECT COALESCE(MAX(seq), 0) AS s FROM messages WHERE channel_id = ?', chId)!.s;
   const esc = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
-  function channelsOf(cid: string, uid: string) {
+  /** The channels of a rune as one person sees them. Of threads and posts only the ones with the newest activity are listed; older ones are asked for one by one. */
+  function channelsOf(cid: string, uid: string, only?: string) {
     const uname = one<{ username: string }>('SELECT username FROM users WHERE id = ?', uid)!.username;
-    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null; created_by: string | null; answer: string | null; pinned_at: number | null; follow: number | null; expire_hours: number }>('SELECT created_by, (SELECT a.id FROM messages a WHERE a.id = channels.answer_id AND a.deleted = 0) AS answer, (SELECT f.following FROM thread_follows f WHERE f.channel_id = channels.id AND f.user_id = ?) AS follow, id, name, kind, pinned_at, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id, expire_hours FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', uid, cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
+    return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null; created_by: string | null; answer: string | null; pinned_at: number | null; follow: number | null; expire_hours: number }>('SELECT created_by, (SELECT a.id FROM messages a WHERE a.id = channels.answer_id AND a.deleted = 0) AS answer, (SELECT f.following FROM thread_follows f WHERE f.channel_id = channels.id AND f.user_id = ?) AS follow, id, name, kind, pinned_at, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id, expire_hours FROM channels WHERE community_id = ?' + (only ? ' AND id = ?' : ` AND (kind != 'thread' OR id IN (SELECT t.id FROM channels t WHERE t.community_id = channels.community_id AND t.kind = 'thread' ORDER BY COALESCE((SELECT x.created_at FROM messages x WHERE x.channel_id = t.id ORDER BY x.seq DESC LIMIT 1), t.created_at) DESC LIMIT ${THREADS_LISTED}))`) + ' ORDER BY position, created_at, rowid', uid, cid, ...(only ? [only] : [])).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
       const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND quiet = 0 AND author_id NOT IN (SELECT blocked_id FROM blocks WHERE blocker_id = ?)', ch.id, last, uid, uid)!.n;
@@ -519,7 +521,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM devices WHERE user_id = ?', uid); // cascades to key packages and pending welcomes
     for (const c of sockets) if (c.userId === uid) voiceLeave(c);
     run('DELETE FROM sessions WHERE user_id = ?', uid);
+    const chats = all<{ id: string }>("SELECT c.id FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ? AND c.kind != 'community'", uid);
     run('DELETE FROM members WHERE user_id = ?', uid);
+    // the last one out: nobody can open this chat again. One that was reported stays, for whoever has to look at the report
+    for (const c of chats) if (!one('SELECT 1 FROM members WHERE community_id = ?', c.id) && !one("SELECT 1 FROM reports r JOIN messages m ON m.id = r.message_id JOIN channels h ON h.id = m.channel_id WHERE h.community_id = ?", c.id)) deleteCommunity(c.id);
     run('DELETE FROM blocks WHERE blocker_id = ? OR blocked_id = ?', uid, uid);
     run('DELETE FROM channel_reads WHERE user_id = ?', uid);
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
@@ -989,7 +994,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, user) ?? await library.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, url, user) ?? await library.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
@@ -1483,7 +1488,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     // ---- threads and forum posts (a thread is a channel whose access follows its parent) ----
     const makeThread = (parent: { id: string; community_id: string }, name: string, parentMessageId: string | null, uid: string, tags:string[] = []) => {
-      if (one<any>("SELECT COUNT(*) AS n FROM channels WHERE community_id = ? AND kind = 'thread'", parent.community_id).n >= 500) throw new HttpError(400, 'thread limit reached');
+      if (one<any>("SELECT COUNT(*) AS n FROM channels WHERE community_id = ? AND kind = 'thread'", parent.community_id).n >= THREADS_MAX) throw new HttpError(400, 'This rune has as many threads and posts as it can hold');
       const id = randomUUID();
       run("INSERT INTO channels (id, community_id, name, created_at, kind, position, parent_channel_id, parent_message_id, created_by) VALUES (?,?,?,?,'thread',?,?,?,?)", id, parent.community_id, name, now(), 1e6, parent.id, parentMessageId, uid); catchup.follow(uid, id);
       if (tags.length) run('UPDATE channels SET tags=? WHERE id=?',JSON.stringify(tags),id);
@@ -1493,6 +1498,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (parentMessageId) broadcast(parent.community_id, { type: 'message.update', message: msgById(parentMessageId) });
       return channel;
     };
+    if (method === 'GET' && m(`/threads/${ID}`)) { // one that is no longer in the list of a rune
+      const ch = channelFor(r![1], user.id); if (ch.kind !== 'thread') throw new HttpError(400, 'not a thread');
+      return [200, { communityId: ch.community_id, thread: channelsOf(ch.community_id, user.id, ch.id)[0] }];
+    }
     if (method === 'POST' && m(`/messages/${ID}/thread`)) {
       const msg = one<any>('SELECT * FROM messages WHERE id = ?', r![1]); if (!msg || msg.deleted) throw new HttpError(404, 'not found');
       const ch = channelFor(msg.channel_id, user.id); assertCommunity(ch.community_id);

@@ -16,20 +16,20 @@ export function matcher(q, channelName) {
   return (m) => tests.every((t) => t(m));
 }
 export function createLibrary(k) {
-  const { S, api, el, btn, ask, toast, closeDlg } = k; let held = null, timer;
+  const { S, api, el, btn, ask, toast, closeDlg } = k; let held = null, timer; const threads = new Map(), name = (d) => { for (const [id, n] of Object.entries(d.threads ?? {})) threads.set(id, n); return d; };
   const forget = () => { held = null; clearTimeout(timer); };
   /** Everything this device can read in one encrypted place, newest first. Kept in memory for a few minutes, never written down again. */
   async function gather(gid) {
     clearTimeout(timer); timer = setTimeout(forget, IDLE); const old = held?.gid === gid && held.stamp === k.stamp() ? held : null, stamp = k.stamp();
     if (S.communities.some((c) => c.id === gid)) await k.sync(gid).catch(() => {}); // read what arrived in channels nobody has opened yet
-    const d = await api('GET', `/communities/${gid}/ledger${old ? '?after=' + old.rev : ''}`), rows = old?.rows ?? new Map(), pinned = new Set(d.pinned);
+    const d = name(await api('GET', `/communities/${gid}/ledger${old ? '?after=' + old.rev : ''}`)), rows = old?.rows ?? new Map(), pinned = new Set(d.pinned);
     for (const [id, seq, channelId, authorId, createdAt, epoch, deleted, quiet] of d.messages) if (deleted) rows.delete(id); else rows.set(id, { id, seq, channelId, authorId, author: d.people[authorId], createdAt, epoch, quiet, ciphertext: '-', deleted: false });
     const raw = [...rows.values()], store = S.e2ee.store, had = new Set(); for (let i = 0; i < raw.length; i += 2000) for (const [key, p] of await store.getMany(raw.slice(i, i + 2000).map((m) => 'pt:' + m.id))) if (p && p.t !== 'lost') had.add(key.slice(3));
     await k.recall(raw.filter((m) => !had.has(m.id))); // some may be saved to the account
     const view = await S.e2ee.view(gid, raw, { community: true }), list = view.filter((m) => !m.lost).map((m) => ({ ...m, pinned: pinned.has(m.id) })).reverse();
     held = { gid, stamp, rows, rev: d.rev, more: old?.more || d.more, list, unread: view.reduce((n, m) => n + (m.lost ? m.more || 1 : 0), 0) }; return held;
   }
-  const where = (id) => k.channelName(id), shown = (m) => m.via || !S.blocked.has(m.authorId), jump = (m) => () => { closeDlg(); k.navigate(m.channelId, m.id); }, when = (t) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+  const where = (id) => k.channelName(id) ?? threads.get(id) ?? null, shown = (m) => m.via || !S.blocked.has(m.authorId), jump = (m) => () => { closeDlg(); k.navigate(m.channelId, m.id); }, when = (t) => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
   const honest = (h) => el('p', { className: 'fine', textContent: 'Searched on this device only. The server does not see what you look for.' + (h.unread ? ` ${h.unread === 1 ? 'One message' : h.unread + ' messages'} here cannot be read on this device.` : '') + (h.more ? ' Only the newest 20,000 messages are covered.' : '') });
   async function search(gid, q) {
     const h = await gather(gid), fits = matcher(q, where), hits = h.list.filter((m) => shown(m) && fits(m)), box = el('div', {}, honest(h)), list = el('div'); let at = 0;
@@ -51,7 +51,7 @@ export function createLibrary(k) {
       const q = find.value.trim().toLowerCase(), hits = all.filter((m) => shown(m) && keeps(kind, m) && (!q || [m.author, where(m.channelId), m.content, ...m.attachments.map((a) => a.name)].join(' ').toLowerCase().includes(q)));
       grid.className = kind === 'pictures' ? 'shelfgrid pics' : 'shelfgrid'; grid.replaceChildren(...hits.slice(0, limit).flatMap(cards)); more.hidden = !(next || hits.length > limit); status.textContent = hits.length ? '' : next ? 'Nothing in the newest ones. Older ones may match.' : q ? 'Nothing matches.' : { pictures: 'No pictures yet.', files: 'No files yet.', links: 'No links yet.', pinned: 'Nothing pinned yet. Pin a message from its actions menu to keep it here.' }[kind];
     }
-    async function fetchPage() { const d = await api('GET', `/communities/${place.id}/library?kind=${kind}${next ? '&before=' + next : ''}`); next = d.next; return d.messages; }
+    async function fetchPage() { const d = name(await api('GET', `/communities/${place.id}/library?kind=${kind}${next ? '&before=' + next : ''}`)); next = d.next; return d.messages; }
     async function older() { limit += 60; if (place.locked || !next) return draw(); const t = turn; more.disabled = true; try { const got = await fetchPage(); if (t === turn) { all.push(...got); draw(); } } catch (e) { toast(e.message); } more.disabled = false; }
     async function load() { const t = ++turn; limit = 60; next = null; all = []; grid.replaceChildren(); more.hidden = true; status.textContent = 'Looking…';
       try { if (place.locked) { const h = await gather(place.id); if (t !== turn) return; all = h.list; note.replaceChildren(el('p', { className: 'fine', textContent: 'Made on this device from what it can read.' + (h.unread ? ` ${h.unread === 1 ? 'One message' : h.unread + ' messages'} cannot be read here.` : '') + (h.more ? ' Only the newest 20,000 messages are covered.' : '') })); } else { const got = await fetchPage(); if (t !== turn) return; all = got; } draw(); }

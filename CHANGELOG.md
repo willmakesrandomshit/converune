@@ -1,6 +1,6 @@
 # Changelog
 
-## Next (not live yet)
+## 25 December 2026
 
 **Encryption**
 - Hidden channels in encrypted runes have keys of their own. Losing access changes the keys before the next message.

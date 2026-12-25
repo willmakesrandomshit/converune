@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createApp } from '../src/server.ts';
 import { call, reg } from './helpers.ts';
+import { mkdtempSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { DatabaseSync } from 'node:sqlite';
 // @ts-ignore plain JS module shared with the browser
 import { similar, plain, words } from '../public/assets/forum.js';
 test('forum: a title finds posts that ask the same, whatever the small words', () => {
@@ -24,4 +25,16 @@ test('forum: the list tells who asked, how it begins, replies and activity, only
 test('forum: in an encrypted rune the server says only that the beginning is locked', async () => {
   const app = await createApp({ rateLimit: false }), base = `http://localhost:${app.port}`; try { const o = await reg(base, 'mara'), c = (await call(base, 'POST', '/communities', o.token, { name: 'Den' })).data, f = (await call(base, 'POST', `/communities/${c.id}/channels`, o.token, { name: 'help', kind: 'forum' })).data.id; const t = (await call(base, 'POST', `/channels/${f}/posts`, o.token, { title: 'Hello' })).data.id;
     const p = (await call(base, 'GET', `/channels/${f}/posts`, o.token)).data.posts[0]; assert.deepEqual([p.id, p.text, p.replies], [t, null, 0]); } finally { await app.close(); }
+});
+test('forum: thousands of posts: the rune lists the newest, any other can still be found and opened', async () => {
+  const dbPath = join(mkdtempSync(join(tmpdir(), 'cv-posts-')), 'c.db'), app = await createApp({ rateLimit: false, dbPath }), base = `http://localhost:${app.port}`; try {
+    const o = await reg(base, 'mara'), z = await reg(base, 'zed'), go = (u: any, m: string, p: string, b?: any) => call(base, m, p, u.token, b), c = (await go(o, 'POST', '/communities', { name: 'Den', encrypted: false })).data, f = (await go(o, 'POST', `/communities/${c.id}/channels`, { name: 'help', kind: 'forum' })).data.id;
+    const old = (await go(o, 'POST', `/channels/${f}/posts`, { title: 'The lost trowel 100%', tags: ['tools'] })).data.id; await go(o, 'POST', `/channels/${old}/messages`, { content: 'It was behind the greenhouse', nonce: crypto.randomUUID() });
+    const db = new DatabaseSync(dbPath); db.exec('PRAGMA busy_timeout = 5000; BEGIN'); const add = db.prepare("INSERT INTO channels (id, community_id, name, created_at, kind, position, parent_channel_id, created_by) VALUES (?,?,?,?,'thread',1000000,?,?)"); for (let i = 0; i < 2000; i++) add.run(crypto.randomUUID(), c.id, 'post ' + i, Date.now() + 1000 + i, f, o.id); db.exec('COMMIT'); db.close();
+    const t = performance.now(), rune = (await go(o, 'GET', '/communities')).data.communities.find((x: any) => x.id === c.id), took = performance.now() - t; assert.equal(rune.channels.filter((x: any) => x.kind === 'thread').length, 200); assert.ok(rune.channels.some((x: any) => x.id === f)); assert.ok(took < 1500, `the list took ${took} ms`);
+    const list = (await go(o, 'GET', `/channels/${f}/posts`)).data; assert.deepEqual([list.posts.length, list.total], [300, 2001]); assert.ok(!list.posts.some((x: any) => x.id === old));
+    for (const q of ['trowel', 'LOST tool', 'greenhouse', '100%']) assert.deepEqual((await go(o, 'GET', `/channels/${f}/posts?q=${encodeURIComponent(q)}`)).data.posts.map((x: any) => x.id), [old], q); assert.equal((await go(o, 'GET', `/channels/${f}/posts?q=trowel%20spade`)).data.posts.length, 0);
+    const one = (await go(o, 'GET', `/threads/${old}`)).data; assert.deepEqual([one.communityId, one.thread.id, one.thread.name, one.thread.parentChannelId], [c.id, old, 'The lost trowel 100%', f]); assert.equal((await go(z, 'GET', `/threads/${old}`)).status, 404); assert.equal((await go(o, 'GET', `/threads/${f}`)).status, 400);
+    await go(o, 'POST', `/channels/${old}/messages`, { content: 'found it', nonce: crypto.randomUUID() });
+  } finally { await app.close(); }
 });

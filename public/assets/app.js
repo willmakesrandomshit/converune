@@ -948,11 +948,21 @@ function withEmoji(parent, text) { // plain text with :name: swapped for custom 
 // ---------- navigation ----------
 const num = (n) => (n > 99 ? '99+' : String(n));
 const lists = () => Promise.all([api('GET', '/communities'), api('GET', '/dms')]);
+// Threads that are no longer in the list of their rune, because many newer ones are, and were opened here all the same.
+const older = new Map();
+const keepOlder = (communities) => { for (const [id, x] of older) { const c = communities.find((y) => y.id === x.communityId); if (!c || c.channels.some((ch) => ch.id === id)) older.delete(id); else c.channels.push(x.thread); } };
+async function fetchThread(id) {
+  if (![...S.communities, ...S.dms].length) return null; const x = await api('GET', `/threads/${id}`).catch(() => null); if (!x) { older.delete(id); return null; }
+  const c = S.communities.find((y) => y.id === x.communityId); if (!c) return null; older.set(id, x); const at = c.channels.findIndex((ch) => ch.id === id); if (at < 0) c.channels.push(x.thread); else c.channels[at] = x.thread; channelOwners.set(id, c.id); return x.thread;
+}
 async function refresh() {
   const early = S.early; S.early = null; const [c, d] = await (early ?? lists());
+  if (S.chan?.kind === 'thread' && older.has(S.chan.id)) await fetchThread(S.chan.id); // may have been closed, renamed or answered
+  keepOlder(c.communities);
   const accessible = new Set([...c.communities.flatMap(x => x.channels.map(ch => ch.id)), ...d.dms.map(dm => dm.channelId)]);
   for (const old of [...S.communities.flatMap(x => x.channels.map(ch => ch.id)), ...S.dms.map(dm => dm.channelId)]) {
     if (accessible.has(old)) continue;
+    const was = S.communities.flatMap((x) => x.channels).find((ch) => ch.id === old); if (was?.kind === 'thread' && old !== S.chan?.id && accessible.has(was.parentChannelId)) continue; // only pushed out by newer ones; a draft in it stays
     forgetChannel(old);
     if (S.chan?.id === old) { clearChat('Conversation unavailable'); drafts.delete(old); }
     if (S.voice?.ch === old) await leaveVoice();
@@ -1972,8 +1982,8 @@ function threadTools(ch) {
     auto.value = String(ch.autoArchiveDays ?? 0); bar.append(auto);
   }
 }
-function openThread(id) {
-  const ch = S.cur?.channels.find((c) => c.id === id); if (!ch) return toast('That thread is not available');
+async function openThread(id) {
+  const ch = S.cur?.channels.find((c) => c.id === id) ?? await fetchThread(id); if (!ch || !S.cur?.channels.includes(ch)) return toast('That thread is not available');
   const parent = S.cur.channels.find((c) => c.id === ch.parentChannelId);
   return open(ch, `↳ ${ch.name}` + (parent ? ` · #${parent.name}` : ''));
 }
@@ -2101,6 +2111,7 @@ async function pushDisable() {
   try { const reg = await navigator.serviceWorker?.getRegistration(BASE + '/'); const sub = await reg?.pushManager.getSubscription(); if (sub) { await api('DELETE', `/push/subscribe?endpoint=${encodeURIComponent(sub.endpoint)}`); await sub.unsubscribe(); } toast('Push is off for this device'); } catch (e) { toast(e.message); }
 }
 async function navigate(channelId, messageId) {
+  if (!S.communities.some((c) => c.channels.some((ch) => ch.id === channelId)) && !S.dms.some((d) => d.channelId === channelId)) await fetchThread(channelId);
   const community = S.communities.find(c => c.channels.some(ch => ch.id === channelId));
   const dm = S.dms.find(d => d.channelId === channelId);
   if (S.chan?.id !== channelId) {
@@ -3464,7 +3475,7 @@ function onIncoming(m) {
   if (here) { markRead(); return; }
   let list = S.dms.find((d) => d.channelId === m.channelId), isDm = !!list, ch = null;
   if (!list) for (const c of S.communities) { ch = c.channels.find((x) => x.id === m.channelId); if (ch) { list = ch; break; } }
-  if (!list) return;
+  if (!list) return void fetchThread(m.channelId).then((t) => { if (t) { drawNav(); drawSidebar(); updateTitle(); } }); // an old thread woke up; its count comes with it
   const roleIds = S.communities?.find((c) => c.channels?.some((ch) => ch.id === m.channelId))?.roleIds ?? [];
   const mention = new RegExp(`@(${S.me.username}|everyone|here)\\b`, 'i').test(m.content) || m.replyTo?.author === S.me.username || roleIds.some((id) => String(m.content).includes(`<@&${id}>`));
   list.unread += 1; if (mention) list.mentions += 1;

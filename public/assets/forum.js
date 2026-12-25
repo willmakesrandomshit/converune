@@ -11,17 +11,18 @@ export const plain = (s) => s.replace(/<s?(:\w{2,32}:)[0-9a-f-]{36}>/g, '$1').re
 const STATUS = { Active: (c) => !c.archived, Unanswered: (c) => !c.archived && !c.answerId, Answered: (c) => !!c.answerId, Archived: (c) => c.archived, 'All posts': () => true };
 const SORT = ['Recent activity', 'Newest', 'Oldest', 'Most replies', 'Title', 'Unread'];
 export function createForum(k) {
-  const { S, api, el, btn, ask, toast } = k, view = { id: null }, known = new Map();
+  const { S, api, el, btn, ask, toast } = k, view = { id: null }, known = new Map(); let turn = 0;
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 1440 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: Date.now() - t > 300 * 86400_000 ? 'numeric' : undefined }); };
   const about = (c) => known.get(c.id) ?? {}, blocked = (p) => !!p && S.blocked.has(p.id);
-  async function load(id) {
-    const { posts } = await api('GET', `/channels/${id}/posts`), locked = posts.filter((p) => p.locked);
+  async function load(id, q = '') {
+    const { posts, total } = await api('GET', `/channels/${id}/posts${q ? '?q=' + encodeURIComponent(q) : ''}`), locked = posts.filter((p) => p.locked);
     if (locked.length && S.e2ee) { const have = await S.e2ee.store.getMany(locked.map((p) => 'pt:' + p.first)).catch(() => new Map()); for (const p of locked) { const m = have.get('pt:' + p.first); if (m?.t === 'm' && typeof m.text === 'string') p.text = m.text.slice(0, 240); } } // only what this device can already read
-    for (const p of posts) known.set(p.id, p);
+    for (const p of posts) known.set(p.id, { ...p, forum: id }); if (!q) view.total = total; return posts;
   }
   function draw() {
     const ch = S.chan; if (!ch || ch.kind !== 'forum') return; if (view.id !== ch.id) Object.assign(view, { id: ch.id, q: '', tag: '', status: 'Active', sort: SORT[0] }); // what somebody filtered by survives a new post coming in
-    const all = () => S.cur.channels.filter((c) => c.parentChannelId === ch.id), tags = [...new Set(all().flatMap((c) => c.tags ?? []))].sort(), list = el('ul', { className: 'posts' }); if (!tags.includes(view.tag)) view.tag = '';
+    // what the rune lists, and older posts this forum told us about
+    const all = () => { const near = S.cur.channels.filter((c) => c.parentChannelId === ch.id), have = new Set(near.map((c) => c.id)); return [...near, ...[...known.values()].filter((p) => p.forum === ch.id && !have.has(p.id))]; }, tags = [...new Set(all().flatMap((c) => c.tags ?? []))].sort(), list = el('ul', { className: 'posts' }); if (!tags.includes(view.tag)) view.tag = '';
     const choose = (label, key, options) => el('select', { 'aria-label': label, onchange: (e) => { view[key] = e.target.value; rows(); } }, ...options.map(([value, text]) => el('option', { value, textContent: text ?? value, selected: view[key] === value })));
     const line = (c) => { const p = about(c), text = p.text && !blocked(p.startedBy) ? plain(p.text) : '', n = p.replies ?? 0;
       return el('li', {}, el('button', { type: 'button', className: c.unread ? 'new' : '', onclick: () => k.openThread(c.id) },
@@ -31,10 +32,12 @@ export function createForum(k) {
     function rows() {
       const q = view.q.toLowerCase(), at = (c) => about(c).lastAt ?? 0, made = (c) => about(c).createdAt ?? 0, by = { 'Recent activity': (a, b) => at(b) - at(a), Newest: (a, b) => made(b) - made(a), Oldest: (a, b) => made(a) - made(b), 'Most replies': (a, b) => (about(b).replies ?? 0) - (about(a).replies ?? 0), Title: (a, b) => a.name.localeCompare(b.name), Unread: (a, b) => !!b.unread - !!a.unread }[view.sort], posts = all();
       const show = posts.reverse().filter((c) => STATUS[view.status](c) && (!view.tag || c.tags?.includes(view.tag)) && [c.name, ...(c.tags ?? []), about(c).text ?? ''].join(' ').toLowerCase().includes(q)).sort((a, b) => !!b.pinned - !!a.pinned || by(a, b));
-      list.replaceChildren(...(show.length ? show.map(line) : [el('li', { className: 'fine', textContent: posts.length ? 'No posts match.' : 'No posts yet. Start the first one.' })]));
+      list.replaceChildren(...(show.length ? show.map(line) : [el('li', { className: 'fine', textContent: posts.length ? 'No posts match.' : 'No posts yet. Start the first one.' })]), ...(view.total > posts.length ? [el('li', { className: 'fine', textContent: `Showing the ${posts.length} posts with the newest activity, of ${view.total}. Filter by a word to look through all of them.` })] : []));
     }
-    const typing = document.activeElement?.matches?.('#forum input[type=search]'), at = document.activeElement?.closest?.('#forum select')?.getAttribute('aria-label'), filter = el('input', { type: 'search', placeholder: 'Filter posts', 'aria-label': 'Filter posts', value: view.q, oninput: () => { view.q = filter.value; rows(); } }), box = document.querySelector('#forum');
-    box.replaceChildren(el('div', { className: 'fhead' }, filter, ch.canSend === false ? null : btn('New post', () => write(ch, all()), 'btn'), tags.length ? choose('Filter by tag', 'tag', [['', 'All tags'], ...tags.map((t) => [t])]) : null, choose('Post status', 'status', Object.keys(STATUS).map((x) => [x])), choose('Sort posts', 'sort', SORT.map((x) => [x]))), list); rows();
+    // posts too old to be listed here are looked for on the server, again when the forum is drawn again in the meantime
+    const look = (wait) => { const mine = ++turn, q = view.q.trim(); if (view.total > all().length && q.length > 1) setTimeout(() => { if (mine === turn && list.isConnected) load(ch.id, q).then(() => { if (mine === turn && list.isConnected) rows(); }).catch(() => {}); }, wait); };
+    const typing = document.activeElement?.matches?.('#forum input[type=search]'), at = document.activeElement?.closest?.('#forum select')?.getAttribute('aria-label'), filter = el('input', { type: 'search', placeholder: 'Filter posts', 'aria-label': 'Filter posts', value: view.q, oninput: () => { view.q = filter.value; rows(); look(300); } }), box = document.querySelector('#forum');
+    box.replaceChildren(el('div', { className: 'fhead' }, filter, ch.canSend === false ? null : btn('New post', () => write(ch, all()), 'btn'), tags.length ? choose('Filter by tag', 'tag', [['', 'All tags'], ...tags.map((t) => [t])]) : null, choose('Post status', 'status', Object.keys(STATUS).map((x) => [x])), choose('Sort posts', 'sort', SORT.map((x) => [x]))), list); rows(); look(0);
     if (typing) { filter.focus(); filter.setSelectionRange(view.q.length, view.q.length); } else if (at) box.querySelector(`select[aria-label="${at}"]`)?.focus();
     load(ch.id).then(() => { if (S.chan?.id === ch.id && list.isConnected) { const on = [...list.querySelectorAll('button')].indexOf(document.activeElement); rows(); if (on >= 0) list.querySelectorAll('button')[on]?.focus(); } }).catch((e) => { if (list.isConnected) toast(e.message); });
   }
