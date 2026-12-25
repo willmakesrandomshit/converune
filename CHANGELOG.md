@@ -10,6 +10,13 @@
 - Ctrl/Cmd + K finds every channel, rune, person and action. Unread and recent chats come first; `>` shows actions only.
 - Alt + B goes back to the last chat, Alt + Shift + Up or Down to the next unread one. Change any shortcut under Keyboard shortcuts.
 
+**New people**
+- A front page for your rune: what it is about, topics and language, readable before joining. Then up to six first steps for newcomers, such as opening a channel, reading a guide or picking roles.
+- Admins see how many newcomers did each step, as totals and only once five have joined. Never who.
+- Search Discover by word, topic or language, and read about a rune before you join.
+- Change the channels of a template before the rune is made.
+- Press the name of a rune to open its menu.
+
 **Calls**
 - The gear in a call shows how well you hear each person, why it is bad and what helps, with your devices beside it. The report you can copy has no names or addresses.
 - Plugging in or removing a headset is followed during the call.

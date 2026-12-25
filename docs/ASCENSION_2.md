@@ -10,6 +10,7 @@ Work after the release of 24 December 2026. Branch `feat/ascension-2`. **Nothing
 | Administration | Many people or channels at once, with preview and undo: `src/bulk.ts`, `public/assets/bulk.js`, `test/bulk.test.ts`, `e2e/bulk.e2e.ts` | Built and tested |
 | Getting around | Command palette, unread and last chat by keyboard, own shortcuts: `public/assets/palette.js`, `test/palette.test.ts`, `e2e/palette.e2e.ts` | Built and tested |
 | Calls | Quality of every connection in plain words, a report without names or addresses, connect again; follow a headset plugged in or out; move a call to another device; forwarded calls come back after a dropped connection: `public/assets/calls.js`, `test/calls.test.ts`, `e2e/call-panel.e2e.ts`, `e2e/forward.e2e.ts`. Hiding IP addresses is unchanged. Not tested with real headsets or on real mobile networks | Built and tested |
+| Newcomers | Front page read before joining, up to six first steps, totals for admins from five newcomers on; Discover by word, topic and language; templates changed before use; the rune's name opens its menu: `src/front.ts`, `public/assets/front.js`, `test/front.test.ts`, `e2e/front-page.e2e.ts` | Built and tested |
 
 ## Next
-Onboarding and landing pages, Home and collections, encrypted search and guides, discovery and libraries, mobile and desktop, splitting the largest files, public site.
+Home and collections, encrypted search and guides, libraries and project spaces, mobile and desktop, splitting the largest files, public site.

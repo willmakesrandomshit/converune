@@ -6,7 +6,7 @@ export interface Deps {
   str(v: unknown, min: number, max: number, what: string): string; jbody(req: IncomingMessage): Promise<any>; lim(key: string, max: number, ms: number): void;
   /** Throws "not found" for a channel this person cannot see. */ channelFor(id: string, uid: string): Place & { kind: string };
   canSee(ch: Place, uid: string): boolean; canSend(ch: Place, uid: string): boolean;
-  can(cid: string, uid: string, perm: string): boolean; member(cid: string, uid: string): boolean; requirePerm(cid: string, uid: string, perm: string): void;
+  can(cid: string, uid: string, perm: string): boolean; member(cid: string, uid: string): boolean; /** Owner or admin. */ admin(cid: string, uid: string): boolean; requirePerm(cid: string, uid: string, perm: string): void;
   /** Timeout, rules and waiting time for new members: throws when somebody may not write in this rune right now. */ mayPost(cid: string, uid: string): void;
   /** Auto-moderation for text that is not a message. */ check(ch: Place, uid: string, text: string): void;
   audit(cid: string, uid: string, action: string, target?: string, detail?: string): void; announce(cid: string, event: unknown): void;

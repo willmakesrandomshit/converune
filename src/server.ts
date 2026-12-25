@@ -41,6 +41,7 @@ import {passkeys} from './passkeys.ts';
 import { createBridge } from './bridge.ts';
 import { createSignin, type Mail } from './signin.ts';
 import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
+import { createFront } from './front.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   /** Only for tests: the app version to announce. */ build?: string;
@@ -83,6 +84,21 @@ export function channelName(raw: unknown) {
   const name = String(raw ?? '').normalize('NFC').trim().toLowerCase().replace(/[^\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}\u200d\ufe0f_-]+/gu, '-').replace(/-{2,}/g, '-').replace(/^-+|-+$/g, '').replace(/^\p{M}+/u, '');
   if (!/[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(name) || name.length > 64) throw new HttpError(400, 'A channel name needs 1 to 64 letters, numbers or emoji');
   return name;
+}
+
+/** A template as its new owner changed it. A channel that comes from the template keeps its type, topic and rules about who may see it. */
+export function ownLayout(v: any, from: Layout['sections']): Layout['sections'] {
+  const list = Array.isArray(v?.sections) ? v.sections : [], used = new Set<string>(); let n = 0;
+  if (!list.length || list.length > 60) throw new HttpError(400, 'keep at least one channel');
+  return list.map((s: any) => {
+    const channels = Array.isArray(s?.channels) ? s.channels : [], category = s?.category ? String(s.category).trim().slice(0, 64) : null; n += channels.length;
+    if (!channels.length || n > 250) throw new HttpError(400, n > 250 ? 'too many channels' : 'every category needs a channel');
+    return { category: category || null, channels: channels.map((c: any) => {
+      const at = typeof c?.from === 'string' ? /^(\d{1,3})\.(\d{1,3})$/.exec(c.from) : null, old = at && from[+at[1]]?.channels[+at[2]];
+      if (c?.from !== undefined && (!old || used.has(c.from))) throw new HttpError(400, 'unknown channel in the template'); if (old) { used.add(c.from); return [channelName(c.name), old[1], old[2]]; }
+      if (!['text', 'voice', 'announce', 'stage', 'forum'].includes(c?.kind)) throw new HttpError(400, 'unknown channel type'); return [channelName(c.name), c.kind];
+    }) };
+  });
 }
 
 export async function createApp(opts: AppOptions = {}): Promise<App> {
@@ -419,7 +435,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function inviteCard(code: string) {
     const inv = findInvite(code); if (!inv) return null;
     const c = one<any>("SELECT id, name, description, e2ee, badge FROM communities WHERE id = ? AND kind = 'community'", inv.community_id); if (!c) return null;
-    return { badge: communityBadge(c), name: c.name as string, description: (c.description ?? null) as string | null, encrypted: !!c.e2ee, members: one<{ n: number }>('SELECT COUNT(*) AS n FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0', inv.community_id)!.n };
+    return { badge: communityBadge(c), name: c.name as string, description: (c.description ?? null) as string | null, encrypted: !!c.e2ee, ...front.card(c.id), members: one<{ n: number }>('SELECT COUNT(*) AS n FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0', inv.community_id)!.n };
   }
   const discordLayouts = new Map<string, { at: number; layout: Layout }>();
   async function discordLayout(link: string): Promise<{ code: string; layout: Layout }> {
@@ -472,7 +488,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
     run('DELETE FROM community_requests WHERE user_id = ?', uid); run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid);
-    for (const t of ['saved_messages', 'thread_follows', 'event_rsvps', 'guide_keepers', 'reminders']) run(`DELETE FROM ${t} WHERE user_id = ?`, uid);
+    for (const t of ['saved_messages', 'thread_follows', 'event_rsvps', 'guide_keepers', 'reminders', 'front_done']) run(`DELETE FROM ${t} WHERE user_id = ?`, uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
   }
@@ -760,10 +776,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
 
   // ---------- features with a module of their own ----------
   const deps: Deps = { one, all, run, tx, str, jbody: (req) => jbody(req), lim, channelFor, can, requirePerm, audit, announce: broadcast,
-    canSee: (ch, uid) => chanAccess(ch, uid, 'view'), canSend: (ch, uid) => chanAccess(ch, uid, 'send'), member: (cid, uid) => !!role(cid, uid),
+    canSee: (ch, uid) => chanAccess(ch, uid, 'view'), canSend: (ch, uid) => chanAccess(ch, uid, 'send'), member: (cid, uid) => !!role(cid, uid), admin: (cid, uid) => /^(owner|admin)$/.test(role(cid, uid) ?? ''),
     mayPost: (cid, uid) => { notTimedOut(cid, uid); settledIn(cid, uid); }, check: (ch, uid, text) => automod(ch, uid, text, false),
     tell: (uid, event, about) => { notifyUser(uid, event); if (!watching(uid) && !one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", uid)) pushUser(uid, { ...about, dm: false, mention: true, crowd: false }); } };
-  const guides = createGuides(deps), events = createEvents(deps, publicUrl ?? ''), catchup = createCatchup(deps, (uid) => events.upcoming(uid), roleIdsOf);
+  const front = createFront(deps), guides = createGuides(deps), events = createEvents(deps, publicUrl ?? ''), catchup = createCatchup(deps, (uid) => events.upcoming(uid), roleIdsOf);
   /** Everybody who may see a channel. Reads people once instead of once each; the rule itself is the same as everywhere. */
   const viewers = (ch: { id: string; community_id: string }, planned?: Map<string, Override[]>) => {
     const roles = new Map<string, Set<string>>(); for (const x of all<any>('SELECT user_id, role_id FROM member_roles WHERE community_id = ?', ch.community_id)) (roles.get(x.user_id) ?? roles.set(x.user_id, new Set()).get(x.user_id)!).add(x.role_id);
@@ -773,7 +789,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   /** People in a call they may no longer hear leave it. */
   const clearCalls = (cid: string) => { for (const peer of sockets) if (peer.voiceCommunity === cid && peer.userId && peer.voiceChannel && !chanAccess({ id: peer.voiceChannel, community_id: cid }, peer.userId, 'view')) voiceLeave(peer); };
   function removeMember(cid: string, actor: string, target: string, action: 'member.ban' | 'member.kick') {
-    run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, target); mlsLeft(cid, target); voiceDropFromCommunity(target, cid); audit(cid, actor, action, target);
+    run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, target); front.forget(cid, target); mlsLeft(cid, target); voiceDropFromCommunity(target, cid); audit(cid, actor, action, target);
     notifyUser(target, { type: 'community.removed', communityId: cid }); broadcast(cid, { type: 'member.leave', communityId: cid, userId: target });
   }
   const bulk = createBulk({ ...deps, viewers, requireRole, remove: (cid, actor, target) => removeMember(cid, actor, target, 'member.kick'), hush: (cid, uid) => voiceDropFromCommunity(uid, cid), settle: (cid) => { clearCalls(cid); broadcast(cid, { type: 'layout', communityId: cid }); },
@@ -932,7 +948,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
@@ -1120,7 +1136,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const mm = one<any>('SELECT joined_at, rules_accepted_at FROM members WHERE community_id = ? AND user_id = ?', r![1], user.id)!;
       const picks = all<any>("SELECT id, name, color FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = '' ORDER BY position, rowid", r![1]);
       const have = new Set(roleIdsOf(r![1], user.id));
-      return [200, { newMember: role(r![1], user.id) === 'member' && mm.joined_at > now() - 3600_000, pickRoles: picks.map((x) => ({ ...x, mine: have.has(x.id) })), questions: (JSON.parse(c.questions) as any[]).map((q) => ({ ...q, options: q.options.filter((o: any) => picks.some((x) => x.id === o.roleId)) })).filter((q) => q.options.length), verification: c.verification, rules: c.rules, welcome: c.welcome, required: !!c.rules_required_at, mustAccept: !!c.rules_required_at && mm.joined_at >= c.rules_required_at && !mm.rules_accepted_at && role(r![1], user.id) === 'member' }];
+      return [200, { newMember: role(r![1], user.id) === 'member' && mm.joined_at > now() - 3600_000, front: front.hasSteps(r![1], user.id), pickRoles: picks.map((x) => ({ ...x, mine: have.has(x.id) })), questions: (JSON.parse(c.questions) as any[]).map((q) => ({ ...q, options: q.options.filter((o: any) => picks.some((x) => x.id === o.roleId)) })).filter((q) => q.options.length), verification: c.verification, rules: c.rules, welcome: c.welcome, required: !!c.rules_required_at, mustAccept: !!c.rules_required_at && mm.joined_at >= c.rules_required_at && !mm.rules_accepted_at && role(r![1], user.id) === 'member' }];
     }
     if (method === 'PUT' && m(`/communities/${ID}/my-roles`)) {
       // Members choose among roles the admins marked as pickable. Those roles grant no permissions; channel overrides may still open channels to them.
@@ -1680,6 +1696,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         verificationRequests: all('SELECT kind, about, links, status, note, created_at, decided_at FROM verify_requests WHERE user_id = ?', user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         savedMessages: all('SELECT message_id, saved_at FROM saved_messages WHERE user_id = ?', user.id),
+        firstSteps: all('SELECT c.name, COUNT(*) AS done FROM front_done f JOIN communities c ON c.id = f.community_id WHERE f.user_id = ? GROUP BY c.id', user.id),
         followedThreads: all('SELECT c.name, f.following FROM thread_follows f JOIN channels c ON c.id = f.channel_id WHERE f.user_id = ?', user.id),
         eventAnswers: all('SELECT e.title, e.starts_at, v.state FROM event_rsvps v JOIN events e ON e.id = v.event_id WHERE v.user_id = ?', user.id),
         guidesWritten: all('SELECT g.id, v.n AS version, v.title, v.body, v.created_at FROM guide_versions v JOIN guides g ON g.id = v.guide_id WHERE v.editor_id = ?', user.id),
@@ -1827,6 +1844,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (typeof b.templateCode === 'string' && b.templateCode) { const saved = one<any>('SELECT data FROM saved_templates WHERE code = ?', b.templateCode); if (!saved) throw new HttpError(400, 'unknown template'); tpl = JSON.parse(saved.data); }
       else if (typeof b.discordTemplate === 'string' && b.discordTemplate) tpl = (await discordLayout(b.discordTemplate)).layout;
       else if (b.template !== undefined && b.template !== null && b.template !== '' && !tpl) throw new HttpError(400, 'unknown template');
+      if (b.layout !== undefined && b.layout !== null) { if (!tpl) throw new HttpError(400, 'a layout needs a template'); tpl = { ...tpl, sections: ownLayout(b.layout, tpl.sections) }; }
       const roleIds = (tpl?.roles ?? []).map(() => randomUUID());
       tx(() => {
         run('INSERT INTO communities (id, name, owner_id, created_at, e2ee) VALUES (?,?,?,?,?)', cid, name, user.id, t, enc);
@@ -1889,14 +1907,18 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [201, { id: cid, name, channels: channelsOf(cid, user.id) }];
     }
     if (method === 'GET' && path === '/discover') {
+      const q = (url.searchParams.get('q') ?? '').trim().slice(0, 64), topic = (url.searchParams.get('topic') ?? '').slice(0, 24), language = (url.searchParams.get('language') ?? '').slice(0, 5), like = '%' + q.replace(/[\\%_]/g, '\\$&') + '%';
+      const listed = "c.kind = 'community' AND c.public = 1 AND (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) >= 3";
       const rows = all<any>(`SELECT c.id, c.name, c.description, c.badge,
           (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) AS members,
           (SELECT COUNT(DISTINCT msg.author_id) FROM messages msg JOIN channels ch ON ch.id = msg.channel_id WHERE ch.community_id = c.id AND msg.created_at > ? AND msg.deleted = 0) AS active
-        FROM communities c WHERE c.kind = 'community' AND c.public = 1
-        AND (SELECT COUNT(*) FROM members m WHERE m.community_id = c.id) >= 3
+        FROM communities c LEFT JOIN fronts f ON f.community_id = c.id WHERE ${listed}
+        AND (? = '' OR c.name LIKE ? ESCAPE '\\' OR c.description LIKE ? ESCAPE '\\' OR f.intro LIKE ? ESCAPE '\\' OR f.topics LIKE ? ESCAPE '\\')
+        AND (? = '' OR EXISTS (SELECT 1 FROM json_each(f.topics) t WHERE t.value = ?)) AND (? = '' OR f.language = ?)
         AND NOT EXISTS (SELECT 1 FROM bans b WHERE b.community_id = c.id AND b.user_id = ?)
-        ORDER BY c.badge IS 'partner' DESC, active DESC, members DESC, c.name LIMIT 50`, now() - 7 * 86400_000, user.id);
-      return [200, { ranking: 'Listed if public with at least 3 members. Partners come first, then the runes where the most different people wrote in the last 7 days, then the larger ones. Nobody can pay for a place.', communities: rows.map((c) => ({ ...c, badge: communityBadge(c), joined: !!role(c.id, user.id) })) }];
+        ORDER BY c.badge IS 'partner' DESC, active DESC, members DESC, c.name LIMIT 50`, now() - 7 * 86400_000, q, like, like, like, like, topic, topic, language, language, user.id);
+      const topics = all<any>(`SELECT t.value AS name, COUNT(*) AS n FROM fronts f JOIN communities c ON c.id = f.community_id, json_each(f.topics) t WHERE ${listed} GROUP BY t.value ORDER BY n DESC, t.value LIMIT 24`).map((x) => x.name), languages = all<any>(`SELECT DISTINCT f.language FROM fronts f JOIN communities c ON c.id = f.community_id WHERE ${listed} AND f.language IS NOT NULL ORDER BY f.language`).map((x) => x.language);
+      return [200, { ranking: 'Listed if public with at least 3 members. Partners come first, then the runes where the most different people wrote in the last 7 days, then the larger ones. Nobody can pay for a place.', topics, languages, communities: rows.map((c) => ({ ...c, ...front.card(c.id), badge: communityBadge(c), joined: !!role(c.id, user.id) })) }];
     }
     if (method === 'POST' && m(`/communities/${ID}/join`)) {
       lim(`join:${user.id}`, 20, 60_000);
@@ -1935,7 +1957,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const cid = r![1];
       const rl = requireRole(cid, user.id, 'member'), group = commKind(cid) === 'group';
       if (rl === 'owner' && commKind(cid) === 'community') throw new HttpError(400, 'owners must transfer or delete the rune');
-      run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, user.id);
+      run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, user.id); front.forget(cid, user.id);
       mlsLeft(cid, user.id);
       voiceDropFromCommunity(user.id, cid);
       notifyUser(user.id, { type: 'community.removed', communityId: cid });

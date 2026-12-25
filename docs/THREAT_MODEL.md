@@ -48,3 +48,6 @@
 - **Messages waiting to be sent** stay in the browser's storage under the account they belong to until they are sent, thrown away, or the person signs out. In encrypted chats they wait there as readable text, like drafts do.
 - **Backups** made with `ops.ts backup` are not encrypted. They hold what the server holds, apart from the private key files of other services.
 - `/readyz` is public and names only `database`, `uploads` or `stopping`. `/admin/capabilities` is for platform admins and has states and counts, no keys, addresses or paths.
+
+## Front pages
+The introduction, topics and language of a rune are readable by anyone with an invite and by the server, also when the rune is encrypted. The editor says so. First steps go to members only; a step that leads to a channel or guide somebody cannot open is left out for them, without saying so. Which steps a member ticked is stored on the server, shown to nobody else, deleted when they leave, and counted for admins only as totals once at least five people joined within 30 days.

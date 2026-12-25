@@ -337,6 +337,7 @@ async function showInvite() {
   const quick = card.registration !== 'closed';
   $('#joinName').replaceChildren(card.name, ...commBadge(card));
   $('#joinAbout').textContent = [card.description, `${card.members} ${card.members === 1 ? 'member' : 'members'}`, card.encrypted ? 'End-to-end encrypted' : ''].filter(Boolean).join(' · ');
+  $('#joinIntro').hidden = !card.intro && !card.topics?.length; if (!$('#joinIntro').hidden) part('front').then((x) => $('#joinIntro').replaceChildren(x.about(card))).catch(() => {});
   $('#joinForm').hidden = !quick; $('#authForm').hidden = $('#authTag').hidden = quick;
   if (!quick) $('#authTag').textContent = 'Sign in to join ' + card.name + '.';
   document.title = 'Join ' + card.name;
@@ -1028,6 +1029,7 @@ function communityMenu(c) {
     btn(muted ? 'Unmute rune' : 'Mute rune',() => {
       closeDlg();remember('muted',c.id,muted ? null : '1'); tellWants(); drawNav();drawSidebar();updateTitle();
     }),
+    btn('Front page', async () => { closeDlg(); (await part('front')).show(c.id); }),
     btn('Pick your roles', () => { closeDlg(); pickRoles(c.id); }),
     btn('Mark all as read',async () => {
       closeDlg();
@@ -1151,7 +1153,7 @@ function drawSidebar() {
     if (S.requests.length) ul.append(el('li',{},btn('Message requests ('+S.requests.filter(d => d.requestState === 'pending').length+')',messageRequests)));
     for (const d of S.dms) ul.append(el('li', {}, el('button', { 'aria-current': S.chan?.id === d.channelId, className: d.unread ? 'unread' : '', onclick: () => openDm(d) }, el('span', { className: 'cn dm' }, avatar(dmName(d)), dmName(d)), d.unread && !isMuted(d.channelId) ? el('span', { className: 'pill', textContent: num(d.unread) }) : null)));
   } else if (S.cur) {
-    $('#cname').replaceChildren(...(S.cur.e2ee ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock'))] : []), el('span', { className: 'cnm', textContent: S.cur.name }), ...commBadge(S.cur)); $('#cname').title = S.cur.name + (COMMUNITY_BADGES[S.cur.badge] ? ' · ' + COMMUNITY_BADGES[S.cur.badge][0] : '') + (S.cur.e2ee ? ' · end-to-end encrypted' : '');
+    $('#cname').replaceChildren(...(S.cur.e2ee ? [el('span', { className: 'lock', role: 'img', 'aria-label': 'End-to-end encrypted' }, icon('lock'))] : []), el('button', { type: 'button', id: 'commname', className: 'cnm', 'aria-haspopup': 'dialog', title: 'Rune menu', textContent: S.cur.name, onclick: () => S.cur && communityMenu(S.cur) }), ...commBadge(S.cur)); $('#cname').title = S.cur.name + (COMMUNITY_BADGES[S.cur.badge] ? ' · ' + COMMUNITY_BADGES[S.cur.badge][0] : '') + (S.cur.e2ee ? ' · end-to-end encrypted' : '');
     if (S.cur.official) { if (crowd.n) ul.append(crowdRow()); countPeople(); }
     const cats = S.cur.categories ?? [], admin = hasPerm('manage_channels'), known = new Set(cats.map((k) => k.id));
     const groups = [{ cat: null, chans: S.cur.channels.filter((c) => !c.categoryId || !known.has(c.categoryId)) }, ...cats.map((k) => ({ cat: k, chans: S.cur.channels.filter((c) => c.categoryId === k.id) }))];
@@ -1996,8 +1998,8 @@ async function checkRolePicks(id) {
   if (recalled('rolesAsked', id)) return;
   try {
     const o = await api('GET', `/communities/${id}/onboarding`);
-    if (S.cur?.id !== id || o.mustAccept || !o.newMember || !o.pickRoles?.length) return;
-    remember('rolesAsked', id, '1');
+    if (S.cur?.id !== id || o.mustAccept || !o.newMember || (!o.pickRoles?.length && !o.front)) return;
+    remember('rolesAsked', id, '1'); if (o.front) await (await part('front')).show(id, true); if (!o.pickRoles?.length || S.cur?.id !== id) return;
     if (o.questions?.length) return await askQuestions(id, o);
     if (!o.pickRoles.some((r) => r.mine)) await pickRoles(id, o.pickRoles, true);
   } catch { /* not a member */ }
@@ -2115,7 +2117,8 @@ async function followLink() {
     if (S.joining === code) { S.joining = null; await joinByCode(code); return; } // already chosen on the join screen
     const card = await api('GET', '/invites/' + encodeURIComponent(code)).catch(() => null);
     if (!card) return toast('This invite has expired or does not exist');
-    if (await ask(`Join ${card.name}?`, [], { needsOk: true, ok: 'Join', content: el('p', { textContent: `${card.members} ${card.members === 1 ? 'member' : 'members'}. You opened an invite link. Joining shows you its channels and lets its members see you in the member list.` }) })) await joinByCode(code);
+    const more = card.intro || card.topics?.length ? await part('front').then((x) => x.about(card), () => null) : null;
+    if (await ask(`Join ${card.name}?`, [], { needsOk: true, ok: 'Join', content: el('div', {}, more, el('p', { textContent: `${card.members} ${card.members === 1 ? 'member' : 'members'}. You opened an invite link. Joining shows you its channels and lets its members see you in the member list.` })) })) await joinByCode(code);
   }
 }
 window.addEventListener('hashchange',() => S.token ? followLink() : takeArrival().then((took) => { if (!took) { showInvite(); takeDevice(); } }));
@@ -2225,10 +2228,10 @@ function sections(text) {
 }
 const kit = { S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
   prefs, savePrefs, themes: THEMES, keys: keysNow, comboOf, visited: () => visited ?? [], openDm: (d) => openDm(d), dmName: (d) => dmName(d), newRune: () => createCommunity(), invite: () => invitePeople(), drawMembers: () => drawMembers(),
-  nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
+  pickRoles: (id) => pickRoles(id), guide: (id) => guides('view', id), nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const events = async (again) => { if (again && !$('#eventsbox')) return; (await part('events')).show(again); };
@@ -2737,7 +2740,8 @@ $('#channels').addEventListener('click', (e) => { if (e.target.closest('#clist b
 async function createCommunity(saved = null) {
   const templates = (await api('GET', '/community-templates').catch(() => ({ templates: [] }))).templates;
   const opts = saved ? [['saved', `${saved.name}: a saved template (${saved.sections.reduce((n, x) => n + x.channels.length, 0)} channels, ${saved.roles?.length ?? 0} roles)`]] : [...templates.filter((t) => t.id === 'friends').map((t) => [t.id, 'Friends: chat, photos, plans, voice']), ['', 'Blank: one #general channel'], ['discord', 'Copy my Discord server'], ...templates.filter((t) => t.id !== 'friends').map((t) => [t.id, `${t.name}: ${t.description}`]), ['link', 'A template link someone shared']];
-  const v = await ask('Create a rune', [{ name: 'name', label: 'Rune name', max: 64, value: saved ? saved.name : '' }, { name: 'template', label: 'Start from', type: 'select', options: opts }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create' });
+  const change = el('input', { type: 'checkbox' });
+  const v = await ask('Create a rune', [{ name: 'name', label: 'Rune name', max: 64, value: saved ? saved.name : '' }, { name: 'template', label: 'Start from', type: 'select', options: opts }, { name: 'privacy', label: 'Privacy', type: 'select', options: [['encrypted', 'End-to-end encrypted (recommended)'], ['open', 'Not encrypted: search, bots and public listing work']] }], { ok: 'Create', content: el('label', { className: 'check' }, change, 'Let me change the channels first') });
   if (!v) return;
   if (v.template === 'discord') return copyDiscord();
   let templateCode = saved?.code;
@@ -2746,7 +2750,12 @@ async function createCommunity(saved = null) {
     if (/discord/i.test(l.link)) return copyDiscord(l.link);
     templateCode = l.link.trim().match(/#\/template\/([\w-]+)/)?.[1] ?? l.link.trim().replace(/^.*\//, '');
   }
-  const body = { name: v.name, encrypted: v.privacy !== 'open', ...(templateCode ? { templateCode } : v.template && v.template !== 'link' ? { template: v.template } : {}) };
+  let layout;
+  if (change.checked && (templateCode || v.template)) {
+    let from = saved ?? templates.find((t) => t.id === v.template); if (!from) try { from = await api('GET', `/templates/${encodeURIComponent(templateCode)}`); } catch { return toast('That template link does not work any more'); }
+    layout = await (await part('front')).layout(from); if (!layout) return;
+  }
+  const body = { name: v.name, encrypted: v.privacy !== 'open', ...(layout ? { layout } : {}), ...(templateCode ? { templateCode } : v.template && v.template !== 'link' ? { template: v.template } : {}) };
   try { const c = await api('POST', '/communities', body); await goToCommunity(c.id); } catch (e) { toast(e.message === 'unknown template' ? 'That template link does not work any more' : e.message); }
 }
 // Copies the layout of a Discord server from its public template link, and shows what will be made before making it.
@@ -2793,13 +2802,18 @@ async function appealDialog(communityId) {
 async function joinCommunity() { const v = await ask('Join a rune', [{ name: 'code', label: 'Invite link or code', max: 300, placeholder: 'https://… or a code' }], { ok: 'Join' }); if (v) await joinByCode(inviteCode(v.code)); }
 async function copyText(text, done = 'Copied') { try { await navigator.clipboard.writeText(text); toast(done); } catch { toast('Copy failed: select the text instead'); } }
 async function discover() {
-  try {
-    const d = await api('GET', '/discover');
-    const box = el('div', {}, el('p', { className: 'fine', textContent: d.ranking }), d.communities.length ? null : el('p', { textContent: 'No public runes yet. Owners can opt in from Manage.' }),
-      ...d.communities.map((c) => item(el('span', {}, el('b', { textContent: c.name }), ...commBadge(c), ` · ${c.members} members · ${c.active} active this week`, c.description ? el('div', { className: 'fine', textContent: c.description }) : null),
-        c.joined ? el('span', { textContent: 'Joined' }) : btn('Join', async () => { try { await api('POST', `/communities/${c.id}/join`); closeDlg(); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }, ''))));
-    await ask('Discover runes', [], { content: box });
-  } catch (e) { toast(e.message); }
+  const { facts, about, langName } = { ...(await part('front')), ...(await import('./front.js')) }, want = { q: '', topic: '', language: '' }, list = el('div', { 'aria-live': 'polite' }), rule = el('p', { className: 'fine' }); let timer, at = 0;
+  const search = el('input', { type: 'search', placeholder: 'Search public runes', 'aria-label': 'Search public runes', oninput: () => { want.q = search.value; clearTimeout(timer); timer = setTimeout(fill, 250); } });
+  const pickOne = (key, label, all) => el('select', { 'aria-label': label, hidden: true, onchange: (e) => { want[key] = e.target.value; fill(); } }, el('option', { value: '', textContent: all })), topic = pickOne('topic', 'Topic', 'All topics'), language = pickOne('language', 'Language', 'All languages');
+  const offer = (box, values, name) => { if (box.options.length > 1 || !values.length) return; box.append(...values.map((v) => el('option', { value: v, textContent: name(v) }))); box.hidden = false; };
+  async function fill() {
+    const mine = ++at; let d; try { d = await api('GET', '/discover?' + new URLSearchParams(want)); } catch (e) { return toast(e.message); } if (mine !== at) return;
+    rule.textContent = d.ranking; offer(topic, d.topics, (v) => v); offer(language, d.languages, langName);
+    list.replaceChildren(...(d.communities.length ? d.communities.map((c) => item(el('span', {}, el('b', { textContent: c.name }), ...commBadge(c), ` · ${c.members} members · ${c.active} active this week`, c.description ? el('div', { className: 'fine', textContent: c.description }) : null, facts(c)),
+      c.intro ? btn('About', async () => { closeDlg(); if (await ask(c.name, [], { needsOk: !c.joined, ok: 'Join', cancel: 'Back', content: about(c) }) && !c.joined) return join(c); discover(); }) : null, c.joined ? el('span', { textContent: 'Joined' }) : btn('Join', () => join(c), ''))) : [el('p', { textContent: want.q || want.topic || want.language ? 'Nothing found. Try another word or topic.' : 'No public runes yet. Owners can opt in from Manage.' })]));
+  }
+  async function join(c) { try { await api('POST', `/communities/${c.id}/join`); closeDlg(); S.chan = null; await refresh(); pick(c.id); } catch (e) { toast(e.message); } }
+  await ask('Discover runes', [], { content: el('div', {}, el('div', { className: 'row finders' }, search, topic, language), list, rule), onOpen: fill });
 }
 $('#newChannel').onclick = async () => {
   if (S.mode === 'dm') {

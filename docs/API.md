@@ -158,3 +158,10 @@ For people who may manage channels. `GET /api/communities/:id/access?member=` or
 
 - `GET /communities/:id/bulk/people` everybody with rank, roles, joining date and whether they ever wrote. `POST /communities/:id/bulk/preview` and `POST /communities/:id/bulk` take `{ do, ids, ... }` with up to 500 ids. For people: `role.add` and `role.remove` (`role`), `timeout` (`minutes`, 0 lifts it), `kick`. For channels: `category` (`category` or null), `slowmode` (`seconds`), `permissions` (`from`, the channel to copy). Every target needs what the single change needs; the others come back in `skipped` with a reason. The preview adds `effect`: channels people may get into or lose.
 - `GET /communities/:id/bulk` changes of the last 7 days, `POST /communities/:id/bulk/:change/undo` puts back what is still as the change left it and lists the rest in `left`. Removing people cannot be undone.
+
+## Front pages
+- `GET /communities/:id/front`: `{intro, topics, language, version, steps: [{id, kind, text, target, name, done}], canEdit}`. Admins also get `hidden` and `progress`.
+- `PUT /communities/:id/front {version?, intro?, topics?, language?, steps?}`: owner and admins. 409 when `version` is old.
+- `PUT /communities/:id/front/done {step, done}`
+- `GET /invites/:code` and `GET /discover` include `intro`, `topics` and `language`. `GET /discover?q=&topic=&language=` narrows the list.
+- `POST /communities` takes `layout: {sections: [{category, channels: [{name, kind?, from?}]}]}` with a template. `from` is the place in the template, like `"0.1"`.
