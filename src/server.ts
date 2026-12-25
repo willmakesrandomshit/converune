@@ -525,6 +525,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM relics WHERE user_id = ?', uid); run('DELETE FROM member_images WHERE user_id = ?', uid);
     run('DELETE FROM community_requests WHERE user_id = ?', uid); run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid); shelf.drop(uid);
+    events.forget(uid);
     for (const t of ['saved_messages', 'thread_follows', 'event_rsvps', 'guide_keepers', 'reminders', 'front_done']) run(`DELETE FROM ${t} WHERE user_id = ?`, uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
@@ -829,7 +830,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   /** People in a call they may no longer hear leave it. */
   const clearCalls = (cid: string) => { for (const peer of sockets) if (peer.voiceCommunity === cid && peer.userId && peer.voiceChannel && !chanAccess({ id: peer.voiceChannel, community_id: cid }, peer.userId, 'view')) voiceLeave(peer); };
   function removeMember(cid: string, actor: string, target: string, action: 'member.ban' | 'member.kick') {
-    run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, target); front.forget(cid, target); mlsLeft(cid, target); voiceDropFromCommunity(target, cid); audit(cid, actor, action, target);
+    run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, target); front.forget(cid, target); events.forget(target, cid); mlsLeft(cid, target); voiceDropFromCommunity(target, cid); audit(cid, actor, action, target);
     notifyUser(target, { type: 'community.removed', communityId: cid }); broadcast(cid, { type: 'member.leave', communityId: cid, userId: target });
   }
   const bulk = createBulk({ ...deps, viewers, requireRole, remove: (cid, actor, target) => removeMember(cid, actor, target, 'member.kick'), hush: (cid, uid) => voiceDropFromCommunity(uid, cid), settle: (cid) => { clearCalls(cid); broadcast(cid, { type: 'layout', communityId: cid }); },
@@ -1988,7 +1989,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const cid = r![1];
       const rl = requireRole(cid, user.id, 'member'), group = commKind(cid) === 'group';
       if (rl === 'owner' && commKind(cid) === 'community') throw new HttpError(400, 'owners must transfer or delete the rune');
-      run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, user.id); front.forget(cid, user.id);
+      run('DELETE FROM members WHERE community_id = ? AND user_id = ?', cid, user.id); front.forget(cid, user.id); events.forget(user.id, cid);
       mlsLeft(cid, user.id);
       voiceDropFromCommunity(user.id, cid);
       notifyUser(user.id, { type: 'community.removed', communityId: cid });
@@ -3392,7 +3393,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   };
   // Deliver due scheduled messages through the normal posting path, so permissions, timeouts, slowmode and auto-moderation still apply at send time.
   const deliverScheduled = () => {
-    roles.expire();
+    roles.expire(); events.remind();
     for (const x of all<any>("SELECT * FROM scheduled_messages WHERE status = 'pending' AND send_at <= ? ORDER BY send_at LIMIT 50", now())) {
       let status = 'sent', error: string | null = null;
       try {

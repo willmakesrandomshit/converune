@@ -2030,17 +2030,15 @@ async function pickRoles(id, list, first = false) {
 }
 // events
 const reminded = new Set();
+function soon(event) {
+  if (S.me.presence === 'dnd' || prefs.notify === 'none' || inQuietHours() || reminded.has(event.id + event.startsAt)) return; reminded.add(event.id + event.startsAt);
+  if (document.hidden && window.Notification?.permission === 'granted') new Notification('Converune', { body: 'An event you joined starts soon.', tag: event.id });
+  else toast(`${event.title} starts ${new Date(event.startsAt).toDateString() === new Date().toDateString() ? 'at ' + fmtTime(event.startsAt) : new Date(event.startsAt).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}`, 7000);
+}
 async function checkEvents() {
-  if (!S.me || !S.token || S.me.presence === 'dnd' || prefs.notify === 'none' || inQuietHours() || !navigator.onLine) return;
+  if (!S.me || !S.token || !navigator.onLine) return;
   try {
-    const {events} = await api('GET','/me/reminders');
-    for (const event of events) {
-      if (reminded.has(event.id)) continue;
-      reminded.add(event.id);
-      const text = event.title+' starts at '+fmtTime(event.startsAt);
-      if (document.hidden && window.Notification?.permission === 'granted') new Notification('Converune',{body:'An event you joined starts soon.',tag:event.id});
-      else toast(text);
-    }
+    for (const event of (await api('GET','/me/reminders')).events) soon(event);
   } catch { /* retry on the next interval */ }
 }
 setInterval(checkEvents,60000);
@@ -3363,6 +3361,8 @@ function connect() {
       case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
       case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
       case 'events': events(true); break;
+      case 'event.place': toast(`A place came free: you are coming to ${e.title}`, 7000); events('live'); break;
+      case 'event.soon': soon({ id: e.eventId, title: e.title, startsAt: e.startsAt }); break;
       case 'event.changed': case 'event.cancelled': toast(`${e.title} ${e.type === 'event.changed' ? 'was changed' : 'was called off'}. See Events in ${S.communities.find((c) => c.id === e.communityId)?.name ?? 'its rune'}`, 7000); break;
       case 'voice.left': if (S.voice?.ch === e.channelId && S.voice.joined) { leaveVoice(true); if (e.moved) toast('The call moved to your other device'); } break;
       case 'voice.state': {

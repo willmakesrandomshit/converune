@@ -125,7 +125,8 @@ const COLUMNS: [string, string, string][] = [
   ['communities', 'description', 'TEXT'],
   ['channels', 'created_by', 'TEXT'], ['channels', 'answer_id', 'TEXT'], ['channels', 'pinned_at', 'INTEGER'], // who started a thread, and the reply that answered it
   ['events', 'tz', "TEXT NOT NULL DEFAULT 'UTC'"], ['events', 'series_id', 'TEXT'], ['events', 'cancelled_at', 'INTEGER'], ['events', 'cancel_note', 'TEXT'], ['events', 'changes', 'INTEGER NOT NULL DEFAULT 0'], ['events', 'updated_at', 'INTEGER NOT NULL DEFAULT 0'],
-  ['event_rsvps', 'state', "TEXT NOT NULL DEFAULT 'going'"],
+  ['event_rsvps', 'state', "TEXT NOT NULL DEFAULT 'going'"], ['event_rsvps', 'answered', 'INTEGER NOT NULL DEFAULT 0'], ['event_rsvps', 'remind', 'INTEGER NOT NULL DEFAULT 10'], ['event_rsvps', 'told', 'INTEGER NOT NULL DEFAULT 0'],
+  ['events', 'places', 'INTEGER'], ['events', 'names', "TEXT NOT NULL DEFAULT 'count'"], ['events', 'hosts', "TEXT NOT NULL DEFAULT ''"],
   ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],
   ['push_subs', 'wants', 'TEXT'], // what that device's owner has muted
   ['communities', 'vanity', 'TEXT'], ['communities', 'badge', 'TEXT'], // verified or partner, given by an admin
