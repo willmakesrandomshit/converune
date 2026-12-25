@@ -12,7 +12,8 @@ const NAMES = ['juno', 'maya', 'otis', 'noor', 'kai', 'wren', 'theo', 'ines']; l
 const carve = (n) => { if (n !== shown) { shown = n; stone.replaceChildren(runeSvg(n)); } };
 carve(NAMES[0]);
 if (!matchMedia('(prefers-reduced-motion: reduce)').matches) setInterval(() => { if (!name.value && document.activeElement !== name && !document.hidden) carve(NAMES[++turn % NAMES.length]); }, 3200);
-name.addEventListener('input', () => { note.className = 'fine'; note.textContent = usual; if (name.value.trim()) carve(name.value.trim()); });
+let another = ''; // the taken name they were told about: pressing again means it is not theirs
+name.addEventListener('input', () => { $('#enter .btn').textContent = 'Go in'; another = ''; note.className = 'fine'; note.textContent = usual; if (name.value.trim()) carve(name.value.trim()); });
 let me = null; try { me = JSON.parse(localStorage.getItem('cc_accounts') || '[]').find((a) => a.token === localStorage.getItem('cc_token')); } catch { /* nothing saved here */ }
 if (me) { // already signed in on this browser: no second account by accident
   carve(me.username); name.value = me.username; name.readOnly = true; $('#enter label').textContent = 'Welcome back.'; note.textContent = 'You are signed in here as ' + me.username + '.'; $('#enter .btn').textContent = 'Carry on';
@@ -28,7 +29,11 @@ $('#enter').addEventListener('submit', async (e) => {
   e.preventDefault(); if (me) return void location.assign(BASE + '/app');
   const go = $('#enter .btn'); go.disabled = true; note.className = 'fine'; note.textContent = 'Opening the door…';
   try {
-    const r = await fetch(BASE + '/api/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quick: true, name: name.value.trim() }) }), d = await r.json();
+    const r = await fetch(BASE + '/api/register', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ quick: true, name: name.value.trim(), another: another === name.value.trim() }) }), d = await r.json();
+    if (d.taken) {
+      another = name.value.trim(); const a = document.createElement('a'); a.href = BASE + '/app'; a.textContent = 'sign in'; note.className = 'fine problem'; go.textContent = 'I am new'; go.disabled = false;
+      note.replaceChildren(`Somebody here is already called ${another}. If that is you, `, a, '. If not, press I am new and you get a number after your name.'); note.scrollIntoView({ block: 'nearest' }); return;
+    }
     if (!r.ok) throw new Error(r.status === 429 ? 'Lots of people came in from your network just now. Try again in a while, or make an account in the app.' : r.status === 403 ? 'This server is not taking new people right now.' : d.error);
     localStorage.setItem('cc_token', d.token); location.assign(BASE + '/app');
   } catch (x) { note.className = 'fine problem'; note.textContent = x.message || 'The server did not answer. Try again.'; go.disabled = false; }

@@ -11,7 +11,7 @@ test('one home counts as one network, whatever address it uses', () => {
   assert.equal(network('203.0.113.9'), '203.0.113.9'); assert.equal(network('::ffff:203.0.113.9'), '203.0.113.9'); assert.equal(network('2001:db8:1:2:aaaa:bbbb:cccc:dddd'), '2001:db8:1:2::/64'); assert.equal(network('2001:DB8:1:2::1'), '2001:db8:1:2::/64'); assert.equal(network('2001:0db8:0001:0002::9'), '2001:db8:1:2::/64'); assert.equal(network('2001:db8::1'), '2001:db8:0:0::/64'); assert.notEqual(network('2001:db8:1:3::1'), network('2001:db8:1:2::1')); assert.equal(network('::1'), '0:0:0:0::/64');
 });
 test('a class of friends can join together', async () => {
-  const app = await createApp({}), base = `http://localhost:${app.port}`; try { let ok = 0, last = 0; for (let i = 0; i < 61; i++) { last = (await call(base, 'POST', '/register', null, { quick: true, name: 'Pupil' })).status; if (last === 201) ok++; } assert.deepEqual([ok, last], [60, 429]); } finally { await app.close(); }
+  const app = await createApp({}), base = `http://localhost:${app.port}`; try { let ok = 0, last = 0; for (let i = 0; i < 61; i++) { last = (await call(base, 'POST', '/register', null, { quick: true, another: true, name: 'Pupil' })).status; if (last === 201) ok++; } assert.deepEqual([ok, last], [60, 429]); } finally { await app.close(); }
 });
 test('people see what their files take up, can make room, and files that were never sent go after a month', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'cv-room-')), o = { rateLimit: false, dbPath: join(dir, 'c.db'), dataDir: dir }; let app = await createApp(o), base = `http://localhost:${app.port}`;

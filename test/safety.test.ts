@@ -96,3 +96,17 @@ test('child safety reports: blocks at once, emails the operator without details,
     assert.equal((await call(t.base, 'POST', '/admin/users/teen_x/ask-age', boss.token)).status, 200); assert.equal((await call(t.base, 'GET', '/me', x.token)).data.user.needsAge, true);
   } finally { await t.close(); }
 });
+
+test('a guest is asked about a name that is in use, and posts links only after keeping the account', async () => {
+  const t = await setup();
+  try {
+    const quick = (body: any) => call(t.base, 'POST', '/register', null, { quick: true, ...body }), a = await t.person('adult_a', ADULT), first = (await quick({ name: 'Trevor' })).data; await call(t.base, 'PUT', '/me/birth', first.token, { birth: ADULT });
+    const again = await quick({ name: 'trevor' }); assert.equal(again.status, 409); assert.equal(again.data.taken, true);
+    const other = await quick({ name: 'Trevor', another: true }); assert.equal(other.status, 201); assert.notEqual(other.data.user.username, 'Trevor');
+    const c = (await call(t.base, 'POST', '/communities', a.token, { name: 'Den', encrypted: false })).data, code = (await call(t.base, 'POST', `/communities/${c.id}/invites`, a.token, {})).data.code; await call(t.base, 'POST', `/invites/${code}/join`, first.token);
+    const say = (content: string) => call(t.base, 'POST', `/channels/${c.channels[0].id}/messages`, first.token, { content });
+    const ok = await say('hello'); assert.equal(ok.status, 201); const no = await say('win at https://x.example'); assert.equal(no.status, 403); assert.equal(no.data.guest, true);
+    assert.equal((await call(t.base, 'PATCH', `/messages/${ok.data.id}`, first.token, { content: 'win at www.x.example' })).status, 403, 'nor by editing');
+    await call(t.base, 'POST', '/me/password', first.token, { newPassword: 'a-long-password' }); assert.equal((await say('win at https://x.example')).status, 201);
+  } finally { await t.close(); }
+});

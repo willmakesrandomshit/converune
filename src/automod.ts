@@ -19,13 +19,14 @@ export function glob(pattern: string, text: string): boolean {
   return p === pattern.length;
 }
 const INVITE = /#\/invite\/|converune\/i\/|:\/\/[^/\s]+\/i\/[\w-]{3,64}(?![\w/.-])|discord(?:app)?\.com\/invite|discord\.gg\//i;
+export const LINK = /(https?:\/\/|www\.)\S+/i;
 /** Returns why a message is refused, or an empty string. */
 export function violation(a: AutomodConfig, content: string): string {
   const low = normalise(content);
   const tokens = a.words.some((w) => w.includes('*')) ? low.split(/\s+/).flatMap((t) => { const bare = t.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ''); return bare === t ? [t] : [t, bare]; }) : [];
   for (const raw of a.words) { const w = normalise(raw); if (w && (w.includes('*') ? tokens.some((t) => glob(w, t)) : low.includes(w))) return 'blocked word'; }
   if (a.blockInvites && INVITE.test(low)) return 'invite links are not allowed here';
-  if (a.blockLinks && /(https?:\/\/|www\.)\S+/i.test(low)) return 'links are not allowed here';
+  if (a.blockLinks && LINK.test(low)) return 'links are not allowed here';
   if (a.maxMentions > 0 && (content.match(/<@&[\w-]{1,40}>|@[A-Za-z0-9_]{3,32}/g)?.length ?? 0) > a.maxMentions) return 'too many mentions';
   if (a.maxCaps > 0) {
     const upper = content.match(/\p{Lu}/gu)?.length ?? 0, letters = upper + (content.match(/\p{Ll}/gu)?.length ?? 0);

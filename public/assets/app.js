@@ -345,13 +345,16 @@ async function showInvite() {
   document.title = 'Join ' + card.name;
 }
 $('#joinSignIn').onclick = () => { $('#joinForm').hidden = true; $('#authForm').hidden = $('#authTag').hidden = false; $('#authTag').textContent = hashInvite() ? 'Sign in to join ' + $('#joinName').textContent + '.' : 'Welcome back.'; $('#authForm input').focus(); };
+let takenName = ''; // they were told this one is in use: pressing again means it is not theirs
 $('#joinForm').addEventListener('submit', async (ev) => {
   ev.preventDefault(); const code = hashInvite(), go = $('#joinGo'); go.disabled = true; $('#joinErr').textContent = '';
   try {
-    const d = await api('POST', '/register', { quick: true, name: new FormData(ev.target).get('name'), ...(code ? { invite: code } : {}) });
+    const name = new FormData(ev.target).get('name').trim(), d = await api('POST', '/register', { quick: true, name, another: takenName === name, ...(code ? { invite: code } : {}) });
     S.token = d.token; localStorage.setItem('cc_token', d.token); S.joining = code; await boot();
-  } catch (e) { $('#joinErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message; }
-  finally { go.disabled = false; }
+  } catch (e) {
+    if (e.data?.taken) { takenName = new FormData(ev.target).get('name').trim(); return void ($('#joinErr').textContent = `Somebody here is already called ${takenName}. If that is you, choose "I already have an account" below. If not, press again and you get a number after your name.`); }
+    $('#joinErr').textContent = e.message === 'invalid invite' ? 'This invite has expired or does not exist' : e.message;
+  } finally { go.disabled = false; }
 });
 const THEMES = [['auto', 'Match system'], ['light', 'Snow'], ['dark', 'Pine'], ['ember', 'Ember'], ['tide', 'Tide'], ['dusk', 'Dusk'], ['blossom', 'Blossom'], ['graphite', 'Graphite'], ['contrast', 'High contrast']];
 function themePicker() {
@@ -2724,7 +2727,12 @@ async function installApp() {
   await ask('Put Converune on your phone', [], { cancel: 'Close', content: el('ol', { className: 'steps' }, ...(APPLE_TOUCH ? ['Open this page in Safari', 'Tap the Share button', 'Choose Add to Home Screen, then Add', 'Open it from there: it fills the screen and can send notifications'] : ['Open your browser menu', 'Choose Install app or Add to Home screen']).map((t) => el('li', { textContent: t }))) });
 }
 let sentHere = 0;
-function maybeInstall() { setTimeout(offerPush, 1500); sentHere++; if (sentHere >= 3) setTimeout(offerInstall, 1800); }
+/** Guests lose everything with their browser, and the bar is easy to miss. So once, after they have said something, ask properly: never while they write, look at something else or are in a call. */
+function askToKeep() {
+  const k = 'cc_keep_asked_' + S.me?.id; if (S.me?.guest !== true || inApp || localStorage.getItem(k) || $('#dlg').open || $('#text').value || S.voice) return;
+  localStorage.setItem(k, 1); keepAccount();
+}
+function maybeInstall() { setTimeout(offerPush, 1500); sentHere++; if (sentHere >= 2) setTimeout(askToKeep, 4000); if (sentHere >= 3) setTimeout(offerInstall, 1800); }
 /** A bar to take or leave, never a window on top of somebody who is writing. One bar at a time. */
 function offerInstall() {
   if (!onPhone.matches || inApp || installed() || localStorage.getItem('cc_install_shown')) return void ($('#installbar').hidden = true);

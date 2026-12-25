@@ -77,7 +77,7 @@ test('joining from an invite needs only a name, and the account can be kept', as
     assert.ok(page.includes(`url=/app#/invite/${code}`)); assert.ok(page.includes('Join Owls')); assert.equal(page.includes('<b>'), false); assert.equal(page.includes('"co"'), false);
     assert.ok((await (await fetch(`${base}/i/nope`)).text()).includes('expired'));
 
-    const quick = (name: string, invite = code) => call(base, 'POST', '/register', null, { quick: true, name, invite });
+    const quick = (name: string, invite = code) => call(base, 'POST', '/register', null, { quick: true, another: true, name, invite });
     assert.equal((await quick('Sam', 'nope')).status, 404); assert.equal((await quick('')).status, 400);
     const sam = (await quick('Sam')).data; assert.equal(sam.user.username, 'Sam'); assert.equal(sam.recoveryCode, undefined);
     const other = (await quick('Sam')).data; assert.match(other.user.username, /^Sam\d+$/);

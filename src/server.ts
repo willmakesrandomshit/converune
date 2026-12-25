@@ -13,7 +13,7 @@ import { extname, join, normalize, resolve, sep } from 'node:path';
 import { WebSocketServer } from 'ws';
 import type { WebSocket } from 'ws';
 import { fetchImage, fetchPreview } from './preview.ts';
-import { normalise, readAutomod, violation } from './automod.ts';
+import { LINK, normalise, readAutomod, violation } from './automod.ts';
 import { createOauth } from './oauth.ts';
 import { decide, type Override } from './access.ts';
 import type { Deps } from './deps.ts';
@@ -648,6 +648,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const recent = new Map<string, { at: number; text: string }[]>(); // last few messages per member, for flood and repeat checks
   function automod(ch: { id: string; community_id: string }, uid: string, content: string, fresh: boolean) {
     if (bridge.isBot(uid)) return;
+    // A name is all it takes to come in, so a script could do it too. Links are what such a script is for.
+    if (safety && LINK.test(normalise(content)) && isGuest(uid)) throw new HttpError(403, 'Set a password first, then you can post links. It keeps spam bots out', { guest: true });
     const cid = ch.community_id, raw = one<any>("SELECT automod FROM communities WHERE id = ? AND kind = 'community'", cid)?.automod;
     if (!raw || role(cid, uid) !== 'member') return;
     const am = readAutomod(raw);
@@ -871,12 +873,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
       const b = await jbody(req);
       // Guests often arrive together from one school, home or phone network, so they get more room than full accounts.
-      if (b.quick === true) lim(`guest:${network(ip)}`, regPerHour * 4, 3600_000); else lim(`reg:${network(ip)}`, regPerHour, 3600_000);
+      if (b.quick === true) { lim(`guest:${network(ip)}`, regPerHour * 4, 3600_000); lim('guest:all', 600, 3600_000); } else lim(`reg:${network(ip)}`, regPerHour, 3600_000);
       lim('reg:all', 5000, 3600_000);
       if (b.quick === true) {
         // A guest: a name is enough. There is no password until the person sets one, so nobody can sign in to it elsewhere.
         if (b.invite !== undefined && !findInvite(String(b.invite))) throw new HttpError(404, 'invalid invite');
         const shown = str(b.name, 1, 40, 'name'); decent(shown); const plain = shown.normalize('NFKD').replace(/[^A-Za-z0-9_]+/g, '').slice(0, 26);
+        // Somebody who comes back and types the same name would otherwise get a second account without noticing.
+        if (b.another !== true && one('SELECT 1 FROM users WHERE username = ? AND deleted_at IS NULL', plain)) throw new HttpError(409, 'Somebody here is already called that', { taken: true });
         const free = (n: string) => n.length >= 3 && !RESERVED.has(n.toLowerCase()) && !/^(deleted_|banned_|wh_|demo_)/i.test(n) && !one('SELECT 1 FROM users WHERE username = ?', n);
         const stem = plain.length >= 3 && !/^(deleted_|banned_|wh_|demo_)/i.test(plain) ? plain : 'guest';
         let username = plain; while (!free(username)) username = stem + randomInt(100, 100_000);
