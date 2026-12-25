@@ -76,6 +76,8 @@ export function forward(channelId, send, options, hooks) {
       else if (msg.action === 'removed') queue(() => remove(msg.producerId));
     },
     set,
+    /** What the browser measured on the way in and out, for the call panel. */
+    async connections() { return Promise.all([up,down].filter(Boolean).map(t => t.getStats())); },
     async stats() {
       const out = [];
       const camera = sending.get('camera');

@@ -946,7 +946,7 @@ async function refresh() {
     const live = S.cur.channels.find(ch => ch.id === S.chan.id);
     if (live) { for (const key of ['canSend', 'archived', 'startedBy', 'answerId', 'following']) S.chan[key] = live[key]; threadTools(S.chan); if (live.kind === 'forum') drawForum(); else composerState(S.chan); }
   }
-  drawNav(); drawSidebar(); updateTitle();
+  drawNav(); drawSidebar(); updateTitle(); drawElsewhere();
   runE2ee();
   if (!S.chan) {
     const was = !S.cur && S.dms.find((d) => d.id === recalled('last', 'dm')); // back to where you were, also when that was a private chat
@@ -2224,10 +2224,11 @@ function sections(text) {
   return [el('nav', { className: 'gtoc', 'aria-label': 'Contents' }, ...heads.map((h) => btn(h.textContent, () => { h.tabIndex = -1; h.scrollIntoView({ block: 'start' }); h.focus({ preventScroll: true }); }, 'link'))), body];
 }
 const kit = { S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
-  prefs, savePrefs, themes: THEMES, keys: keysNow, comboOf, visited: () => visited ?? [], openDm: (d) => openDm(d), dmName: (d) => dmName(d), newRune: () => createCommunity(), invite: () => invitePeople(), drawMembers: () => drawMembers() };
+  prefs, savePrefs, themes: THEMES, keys: keysNow, comboOf, visited: () => visited ?? [], openDm: (d) => openDm(d), dmName: (d) => dmName(d), newRune: () => createCommunity(), invite: () => invitePeople(), drawMembers: () => drawMembers(),
+  nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const events = async (again) => { if (again && !$('#eventsbox')) return; (await part('events')).show(again); };
@@ -3260,8 +3261,10 @@ async function micTest(bar, button) {
     if (performance.now() - t0 > 10000 || !bar.isConnected) { clearInterval(timer); st.getTracks().forEach((t) => t.stop()); ctx.close(); delete bar.dataset.on; bar.style.setProperty('--lv', 0); button.textContent = 'Test microphone'; }
   }, 60);
 }
+const devicePickers = () => ({ mic: devSel('mic', 'micId', switchMic), spk: devSel('spk', 'speakerId', () => applySpeaker()), cam: devSel('cam', 'camId', () => { if (S.voice?.local.camera) { stopLocal('camera'); toggleCamera(); } }) });
+const deviceFields = () => { const d = devicePickers(); return [el('label', {}, 'Microphone', d.mic), HTMLMediaElement.prototype.setSinkId ? el('label', {}, 'Speaker', d.spk) : null, el('label', {}, 'Camera', d.cam)].filter(Boolean); };
 function voiceSettings(sel, lab) {
-  const mic = devSel('mic', 'micId', switchMic), spk = devSel('spk', 'speakerId', applySpeaker), cam = devSel('cam', 'camId', () => { if (S.voice?.local.camera) { stopLocal('camera'); toggleCamera(); } });
+  const { mic, spk, cam } = devicePickers();
   const bar = el('div', { className: 'meter', role: 'img', 'aria-label': 'Microphone level' }, el('i')); bar.style.setProperty('--lv', 0);
   const test = el('button', { type: 'button', className: 'ghost', textContent: 'Test microphone' }); test.onclick = async () => { await micTest(bar, test); mic.refill(); spk.refill(); cam.refill(); };
   const mode = el('select', { 'aria-label': 'Input mode', onchange: (e) => { prefs.ptt = e.target.value === 'ptt'; savePrefs(); if (S.voice) { S.voice.pttDown = false; applyMic(); } keyRow.hidden = !prefs.ptt; } }, el('option', { value: 'vad', textContent: 'Voice activity', selected: !prefs.ptt }), el('option', { value: 'ptt', textContent: 'Push to talk', selected: prefs.ptt }));
@@ -3519,11 +3522,11 @@ function connect() {
       case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
       case 'events': events(true); break;
       case 'event.changed': case 'event.cancelled': toast(`${e.title} ${e.type === 'event.changed' ? 'was changed' : 'was called off'}. See Events in ${S.communities.find((c) => c.id === e.communityId)?.name ?? 'its rune'}`, 7000); break;
-      case 'voice.left': if (S.voice?.ch === e.channelId && S.voice.joined) leaveVoice(true); break;
+      case 'voice.left': if (S.voice?.ch === e.channelId && S.voice.joined) { leaveVoice(true); if (e.moved) toast('The call moved to your other device'); } break;
       case 'voice.state': {
         for (const c of S.communities) for (const ch of c.channels) if (ch.id === e.channelId) { ch.voiceUsers = e.users; ch.voiceMedia = e.media ?? {}; }
         if (S.voice?.ch === e.channelId && !S.voice.away) for (const id of [...S.voice.peers.keys()]) if (!e.users.includes(id) && Date.now() > S.voice.settle) dropPeer(id);
-        drawSidebar(); drawPeople(); break;
+        drawSidebar(); drawPeople(); drawElsewhere(); break;
       }
       case 'sfu.response': case 'sfu.event':
         if (S.voice?.ch === e.channelId) S.voice.forwarder?.handle(e);
@@ -3531,7 +3534,7 @@ function connect() {
       case 'voice.peers':
         if (S.voice?.ch === e.channelId) {
           S.voice.joined = true;
-          if (e.sfu) startForwarding(S.voice);
+          if (e.sfu) { if (S.voice.away) { S.voice.away = false; clearTimeout(S.voice.awayTimer); } stopForwarding(S.voice); startForwarding(S.voice); announceMedia(); }
           else if (S.voice.away) backInCall(e.peers);
           else for (const id of e.peers) makePeer(id);
           drawPeople();
@@ -3545,7 +3548,7 @@ function connect() {
     }
   };
   ws.onclose = (ev) => {
-    if (S.voice) { if (S.voice.forwarder || ev.code === 4401) { leaveVoice(true); toast('The call ended because the connection dropped.'); } else holdCall(); }
+    if (S.voice) { if (ev.code === 4401) { leaveVoice(true); toast('The call ended because you were signed out.'); } else holdCall(); }
     $('#conn').className = '';
     if (ev.code === 4401) { // signed out, it says. A guest has nothing but this sign-in, so make sure before it is thrown away: a refusal from the server itself does that, nothing else.
       api('GET', '/me').then(() => setTimeout(connect, 1000), (e) => { if (S.token && e.status !== 401) setTimeout(connect, 3000); }); return;
@@ -3567,7 +3570,7 @@ async function getMic() {
   if (prefs.micId) try { return await navigator.mediaDevices.getUserMedia({ audio: { ...base, deviceId: { exact: prefs.micId } } }); } catch { /* that device is gone: use the default */ }
   return navigator.mediaDevices.getUserMedia({ audio: base });
 }
-function setSink(a) { if (prefs.speakerId && a.setSinkId) a.setSinkId(prefs.speakerId).catch(() => {}); a.volume = Math.max(0, Math.min(1, prefs.volume / 100)); }
+function setSink(a, plain) { if (a.setSinkId && (prefs.speakerId || plain)) a.setSinkId(plain ? '' : prefs.speakerId).catch(() => {}); a.volume = Math.max(0, Math.min(1, prefs.volume / 100)); }
 const mediaCounter = {value:0};
 function updateForwarding(v) {
   if (!v.forwarder) return;
@@ -3577,18 +3580,20 @@ function updateForwarding(v) {
   v.forwarder.set('screen',allowed && v.local.screen?.getVideoTracks()[0]);
   v.forwarder.set('screenAudio',allowed && v.local.screen?.getAudioTracks()[0]);
 }
-function adjustForwardAudio(v) {
+function adjustForwardAudio(v, lost) {
   for (const [audio,id] of v?.receivers ?? []) {
-    setSink(audio); audio.volume *= userVol(id); audio.muted = S.mic.deaf || S.blocked.has(id);
+    setSink(audio, lost); audio.volume *= userVol(id); audio.muted = S.mic.deaf || S.blocked.has(id);
   }
 }
 async function startForwarding(v) {
-  const fail = e => { if (S.voice === v) { toast(e.message); leaveVoice(); } };
+  // A lost connection to the media server is made again, three times at most; then the reason is told.
+  let mine = null;
+  const fail = e => { if (S.voice !== v || v.away || (mine && v.forwarder !== mine)) return; if ((v.redo = (v.redo ?? 0) + 1) <= 3) { stopForwarding(v); v.joined = false; drawPeople(); return void setTimeout(() => { if (S.voice === v && !v.away) wsSend({ type: 'voice.join', channelId: v.ch }); }, 700 * v.redo); } toast(e.message); leaveVoice(); };
   try {
     const {forward} = await import('./forward.js');
     if (S.voice !== v) return;
     v.receivers = new Map();
-    v.forwarder = forward(v.ch,wsSend,{iceServers:S.config.iceServers,iceTransportPolicy:prefs.route !== 'direct' && hasTurn(S.config) ? 'relay' : 'all'},{ // people only ever meet the server here, never each other
+    mine = v.forwarder = forward(v.ch,wsSend,{iceServers:S.config.iceServers,iceTransportPolicy:prefs.route !== 'direct' && hasTurn(S.config) ? 'relay' : 'all'},{ // people only ever meet the server here, never each other
       counter:mediaCounter,fail,warn:e => toast(e.message),
       receive(id,source,stream) {
         if (source === 'mic' || source === 'screenAudio') {
@@ -3602,9 +3607,10 @@ async function startForwarding(v) {
       },
     });
     updateForwarding(v);
-    await v.forwarder.start();
+    await mine.start(); if (v.forwarder === mine) setTimeout(() => { if (v.forwarder === mine) v.redo = 0; }, 20_000);
   } catch(e) { fail(e); }
 }
+function stopForwarding(v) { v.forwarder?.close(); v.forwarder = null; for (const [id, t] of [...v.tiles]) if (!t.local) removeTile(id); }
 /** Why there is no microphone, and what helps. */
 const micTrouble = (e) => e.name === 'NotAllowedError' ? 'Your microphone is blocked for this site. To talk, allow it in the browser\'s settings for this site.'
   : e.name === 'NotFoundError' ? 'No microphone was found. To talk, plug one in.' : e.name === 'NotReadableError' ? 'Your microphone is being used by something else. To talk, close that first.' : 'Your microphone could not be started.';
@@ -3639,7 +3645,7 @@ async function joinVoice(ch) {
   $('#voicebar').hidden = false; $('#callname').textContent = ch.name; $('#voicelabel').textContent = ch.name + (S.config.sfu ? ' · server forwarded' : hide ? ' · IP address hidden' : ' · direct');
   $('#vscreen').hidden = !navigator.mediaDevices.getDisplayMedia; syncMediaButtons();
   watch(S.me.id, stream); applyMic(); minding(stream); keepAwake();
-  wsSend({ type: 'voice.join', channelId: ch.id }); announceMedia();
+  wsSend({ type: 'voice.join', channelId: ch.id }); announceMedia(); part('calls').then((x) => S.voice && x.start()).catch(() => {});
   drawSidebar(); drawStage(); drawPeople(); drawStageBar();
 }
 async function leaveVoice(silent) {
@@ -3716,7 +3722,7 @@ async function switchMic() {
   for (const p of v.peers.values()) for (const snd of p.micSenders) snd.replaceTrack(t).catch(() => {});
   v.stream.getTracks().forEach((x) => { x.onended = null; x.stop(); }); v.stream = st; v.relay?.setMic?.(st); unwatch(S.me.id); watch(S.me.id, st); applyMic(); minding(st);
 }
-function applySpeaker() { adjustForwardAudio(S.voice); for (const p of S.voice?.peers.values() ?? []) setSink(p.audio); for (const t of S.voice?.tiles.values() ?? []) { const vid = t.el.querySelector('video'); if (vid && !t.local) setSink(vid); } }
+function applySpeaker(lost = !prefs.speakerId) { adjustForwardAudio(S.voice, lost); for (const p of S.voice?.peers.values() ?? []) { setSink(p.audio, lost); p.audio.volume *= userVol(p.id); } for (const t of S.voice?.tiles.values() ?? []) { const vid = t.el.querySelector('video'); if (vid && !t.local) setSink(vid, lost); } }
 // --- peer connections ---
 const userVol = (id) => { if (S.blocked.has(id)) return 0; const v = prefs.vol?.[id]; return typeof v === 'number' && v >= 0 && v <= 1 ? v : 1; };
 async function volumeDialog(id) {
@@ -3791,7 +3797,7 @@ function findPath(peer) { // keep trying, less and less often, while the relay c
 }
 /** The connection to the server is gone, but the people in the call may still hear each other. Hold on for a while. */
 function holdCall() {
-  const v = S.voice; if (v.away) return; v.away = true; v.joined = false; drawPeople();
+  const v = S.voice; if (v.away) return; v.away = true; v.joined = false; if (v.forwarder) stopForwarding(v); drawPeople();
   v.awayTimer = setTimeout(() => { leaveVoice(true); toast('The call ended: Converune could not be reached for 45 seconds.'); }, 45_000);
 }
 function backInCall(ids) {
@@ -3804,7 +3810,11 @@ function backInCall(ids) {
   announceMedia();
 }
 /** A phone that changed network often does not notice that its old connection is dead, so ask, and start a new one if nobody answers. */
-function rewire() { const ws = S.ws; if (!ws) return; ws.onmessage = ws.onclose = null; try { ws.close(4000); } catch { /* already gone */ } if (S.voice && !S.voice.forwarder) holdCall(); $('#conn').className = ''; $('#conn').textContent = 'reconnecting…'; S.retry = 0; connect(); }
+function rewire() { const ws = S.ws; if (!ws) return; ws.onmessage = ws.onclose = null; try { ws.close(4000); } catch { /* already gone */ } if (S.voice) holdCall(); $('#conn').className = ''; $('#conn').textContent = 'reconnecting…'; S.retry = 0; connect(); }
+/** Seconds to the server and back, or null when it does not answer in time. */
+const pingTime = () => new Promise((done) => { const t = performance.now(), ws = S.ws; if (ws?.readyState !== 1) return done(null); const end = (x) => { clearTimeout(late); ws.removeEventListener('message', got); done(x); }, got = (ev) => { if (ev.data === '{"type":"pong"}') end((performance.now() - t) / 1000); }, late = setTimeout(() => end(null), 3000); ws.addEventListener('message', got); wsSend({ type: 'ping' }); });
+/** Starts every connection of this call again, without leaving it. */
+function reconnectCall() { const v = S.voice; if (!v || v.away) return; if (v.forwarder) { stopForwarding(v); v.joined = false; wsSend({ type: 'voice.join', channelId: v.ch }); return drawPeople(); } for (const id of [...v.peers.keys()]) { dropPeer(id); makePeer(id); } drawPeople(); }
 function stillThere(wait = 5000) { const ws = S.ws; if (ws?.readyState !== 1) return; const asked = Date.now(); wsSend({ type: 'ping' }); setTimeout(() => { if (S.ws === ws && ws.readyState === 1 && !(S.heard >= asked)) rewire(); }, wait); }
 addEventListener('online', () => stillThere(2500)); navigator.connection?.addEventListener?.('change', () => stillThere(2500));
 document.addEventListener('visibilitychange', () => { if (document.hidden) return; stillThere(); if (S.voice) { keepAwake(); S.voice.ac?.resume?.().catch(() => {}); for (const p of S.voice.peers.values()) p.audio.play().catch(() => {}); } });
@@ -3813,7 +3823,7 @@ function minding(stream) { const t = stream.getAudioTracks()[0]; if (t) t.onende
 async function keepAwake() { const v = S.voice; if (!v || document.hidden || (v.lock && !v.lock.released)) return; try { v.lock = await navigator.wakeLock?.request('screen'); if (S.voice !== v) v.lock?.release(); } catch { /* not allowed here */ } }
 /** What to say about somebody whose voice is not simply there. */
 function pathNote(id) {
-  const v = S.voice; if (v.away) return 'reconnecting…'; const p = v.peers.get(id); if (!p || p.pc.connectionState === 'connected') return '';
+  const v = S.voice; if (v.away) return 'reconnecting…'; const p = v.peers.get(id); if (v.weak?.has(id)) return 'weak connection'; if (!p || p.pc.connectionState === 'connected') return '';
   return v.relay?.people?.get(id)?.open ? (v.solo ? '' : 'voice only') : 'connecting…';
 }
 function dropPeer(id) { const v = S.voice, p = v?.peers.get(id); if (!p) return; clearTimeout(p.timer); v.relay?.stop?.(id); p.pc.close(); p.audio.remove(); v.peers.delete(id); unwatch(id); for (const [sid, t] of [...v.tiles]) if (t.userId === id) removeTile(sid); }
@@ -3865,7 +3875,7 @@ function startLocal(kind, stream) {
   stream.getVideoTracks()[0]?.addEventListener('ended', () => stopLocal(kind, stream)); // the browser's own "Stop sharing" button
   addTile(S.me.id, S.me.username, kind, stream, true);
   for (const [id, peer] of v.peers) sendStream(id, peer, kind, stream);
-  const blind = [...v.peers].filter(([id]) => pathNote(id) === 'voice only').map(([id]) => S.names.get(id) ?? 'someone'); if (blind.length) toast(`${blind.join(', ')} can hear you but not see this: only voice gets through between you.`);
+  const blind = [...v.peers].filter(([id]) => v.peers.get(id)?.pc.connectionState !== 'connected' && v.relay?.people?.get(id)?.open && !v.solo).map(([id]) => S.names.get(id) ?? 'someone'); if (blind.length) toast(`${blind.join(', ')} can hear you but not see this: only voice gets through between you.`);
   announceMedia();
 }
 function stopLocal(kind, only) {
@@ -3931,9 +3941,13 @@ function addTile(userId, name, kind, stream, local) {
   $('#stage .grid').append(fig); drawStage();
 }
 function removeTile(streamId) { const t = S.voice?.tiles.get(streamId); if (!t) return; t.el.remove(); S.voice.tiles.delete(streamId); $('#stage .grid').classList.toggle('has-focus', !!$('#stage .tile.focus')); drawStage(); }
-function drawStage() { $('#stage').hidden = !S.voice; $('#stage .grid').hidden = !S.voice || S.voice.tiles.size === 0; }
+/** In a call on another phone or computer: say so, and offer to carry on here. */
+function drawElsewhere() {
+  const ch = !S.voice && !S.joiningCall && S.me && S.communities.flatMap((c) => c.channels).find((x) => x.voiceUsers?.includes(S.me.id)), box = $('#elsewhere'); box.hidden = !ch; if (ch && box.dataset.ch !== ch.id) box.replaceChildren(el('span', { textContent: `You are in ${ch.name} on another device` }), btn('Move here', () => { closeDrawer(); joinVoice(ch); }, '')); box.dataset.ch = ch?.id ?? '';
+}
+function drawStage() { drawElsewhere(); $('#stage').hidden = !S.voice; $('#stage .grid').hidden = !S.voice || S.voice.tiles.size === 0; }
 $('#vcam').onclick = toggleCamera; $('#vscreen').onclick = toggleScreen;
-$('#vleave').onclick = $('#cleave').onclick = () => leaveVoice();
+$('#vleave').onclick = $('#cleave').onclick = () => leaveVoice(); for (const b of [$('#cinfo'), $('#vinfo')]) { setIcon(b, 'gear', 'Call quality and devices'); b.onclick = async () => (await part('calls')).show(); }
 $('#ccam').onclick = toggleCamera; $('#cmute').onclick = () => $('#umute').click(); // the same controls, where a thumb can find them on a phone
 // Diagnostic hook used by the automated end-to-end test to prove real audio and video flow between browsers.
 window.__converune = { cut() { S.ws.close(4000); }, closed(code) { const ws = S.ws, f = ws.onclose; ws.onclose = null; ws.close(4000); f({ code }); }, historySize:() => Math.max(S.raw.size,S.msgs.size), async forwardedStats() { return S.voice?.forwarder?.stats() ?? []; }, relayed() { return [...(S.voice?.relay?.people ?? [])].map(([id, p]) => ({ id, sent: p.sent, pieces: p.pieces, open: !!p.open })); }, async voiceStats() { const out = []; for (const [id, p] of S.voice?.peers ?? []) { let bytes = 0, videoBytes = 0, frames = 0; for (const r of (await p.pc.getStats()).values()) if (r.type === 'inbound-rtp') { if (r.kind === 'audio') bytes += r.bytesReceived; else if (r.kind === 'video') { videoBytes += r.bytesReceived; frames += r.framesDecoded ?? 0; } } out.push({ id, state: p.pc.connectionState, signaling: p.pc.signalingState, ice: p.pc.iceConnectionState, gathering: p.pc.iceGatheringState, remote: !!p.pc.remoteDescription, bytes, videoBytes, frames }); } return out; }, tiles() { return [...(S.voice?.tiles.values() ?? [])].map((t) => ({ kind: [...t.el.classList].find((c) => c === 'camera' || c === 'screen'), user: t.userId })); }, speaking() { return [...(S.voice?.speaking ?? [])]; }, micEnabled() { return S.voice?.stream.getAudioTracks()[0]?.enabled; } };

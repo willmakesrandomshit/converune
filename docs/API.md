@@ -46,7 +46,7 @@ Moderation: `DELETE /communities/:id/members/:uid` (kick), `POST …/members/:ui
 ## WebSocket: `<basePath>/ws`
 1. Send `{"type":"auth","token":"…"}` within 5 s → `{"type":"ready"}`.
 2. Server pushes `message.create|update|delete`, `channel.create|delete`, `dm.create`, `community.removed`, `presence`, `voice.state`, `voice.peers`, `voice.signal`.
-3. Client may send `voice.join {channelId}`, `voice.leave`, `voice.signal {to, data}` (WebRTC offer/answer/candidate relay).
+3. Client may send `voice.join {channelId}`, `voice.leave`, `voice.signal {to, data}` (WebRTC offer/answer/candidate relay). Joining on a second device takes the call over; the first gets `voice.left {channelId, moved: true}`.
 4. Close codes: `4401` unauthorised/revoked/expired, `4408` no `auth` message within 20 seconds (just reconnect), `4429` rate-limited. Reconnect, then call `GET …/messages?since=` to fill gaps.
 Membership is rechecked for every event delivered.
 

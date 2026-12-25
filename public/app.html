@@ -56,10 +56,11 @@
     <header class="chead"><span id="cname"></span><span class="hacts"><button id="newChannel" class="ghost icon" aria-label="New channel"></button><button id="people" class="ghost icon" aria-label="People and encryption codes"></button><button id="manage" class="ghost icon" aria-label="Manage rune"></button></span></header>
     <button id="invitebtn" class="ghost" hidden>Invite people</button>
     <ul id="clist"></ul>
+    <div id="elsewhere" role="status" hidden></div>
     <div id="voicebar" hidden>
       <div class="vhead"><span class="vdot" aria-hidden="true"></span><span class="vtxt"><b>Voice connected</b><small id="voicelabel"></small></span><button id="vleave" class="ghost icon danger" aria-label="Leave voice"></button></div>
       <div id="stagebar" hidden></div>
-      <div class="vbtns"><button id="vcam" class="ghost icon" aria-pressed="false" aria-label="Camera"></button><button id="vscreen" class="ghost icon" aria-pressed="false" aria-label="Share screen"></button><button id="vptt" class="ghost" hidden>Hold to talk</button><button id="vsounds" class="ghost" aria-label="Soundboard">Sounds</button><button id="vhand" class="ghost" hidden aria-pressed="false">Raise hand</button></div>
+      <div class="vbtns"><button id="vcam" class="ghost icon" aria-pressed="false" aria-label="Camera"></button><button id="vscreen" class="ghost icon" aria-pressed="false" aria-label="Share screen"></button><button id="vinfo" class="ghost icon"></button><button id="vptt" class="ghost" hidden>Hold to talk</button><button id="vsounds" class="ghost" aria-label="Soundboard">Sounds</button><button id="vhand" class="ghost" hidden aria-pressed="false">Raise hand</button></div>
     </div>
     <div class="me"><span id="meav" class="meav"></span><span class="who"><b id="mename"></b><small id="mestatus"></small></span><button id="umute" class="ghost icon" aria-pressed="false" aria-label="Mute microphone"></button><button id="udeaf" class="ghost icon" aria-pressed="false" aria-label="Deafen"></button><button id="settings" class="ghost icon" aria-label="Settings"></button></div>
   </aside>
@@ -86,7 +87,7 @@
     <div id="notifybar" class="bar" hidden><span>Get told when somebody messages you.</span><button id="notifynow">Turn on</button><button id="notifylater" class="ghost" aria-label="Not now">&times;</button></div>
     <div id="updatebar" class="bar" hidden><span>Converune was just updated.</span><button id="updatenow">Reload</button><button id="updatelater" class="ghost" aria-label="Later">&times;</button></div>
     <div id="threadTools" class="row" hidden></div>
-    <section id="stage" aria-label="Voice channel" hidden><div id="callbar" role="group" aria-label="Call"><span class="vtxt"><b>Joining…</b><small id="callname"></small></span><button id="cmute" class="ghost icon"></button><button id="ccam" class="ghost icon"></button><button id="cleave" class="danger">Leave</button></div><div id="voicepeople" aria-label="People in this voice channel"></div><div class="grid" hidden></div></section>
+    <section id="stage" aria-label="Voice channel" hidden><div id="callbar" role="group" aria-label="Call"><span class="vtxt"><b>Joining…</b><small id="callname"></small></span><button id="cmute" class="ghost icon"></button><button id="ccam" class="ghost icon"></button><button id="cinfo" class="ghost icon"></button><button id="cleave" class="danger">Leave</button></div><div id="voicepeople" aria-label="People in this voice channel"></div><div class="grid" hidden></div></section>
     <div id="more-wrap"><button id="older" class="ghost" hidden>Load older messages</button><button id="newbar" hidden></button></div>
     <div id="forum" hidden></div>
     <ol id="msgs" aria-live="polite" aria-label="Messages"></ol>

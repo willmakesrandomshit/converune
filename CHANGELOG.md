@@ -10,6 +10,12 @@
 - Ctrl/Cmd + K finds every channel, rune, person and action. Unread and recent chats come first; `>` shows actions only.
 - Alt + B goes back to the last chat, Alt + Shift + Up or Down to the next unread one. Change any shortcut under Keyboard shortcuts.
 
+**Calls**
+- The gear in a call shows how well you hear each person, why it is bad and what helps, with your devices beside it. The report you can copy has no names or addresses.
+- Plugging in or removing a headset is followed during the call.
+- In a call on another device? "Move here" carries it over.
+- Calls through a media server come back by themselves after a dropped connection.
+
 **Running a rune**
 - Change many people or channels at once: roles, timeouts, removing, categories, slow mode, permissions. You see who is affected and who gains or loses a channel first, and can undo it for a week. Undo leaves alone what somebody changed since.
 

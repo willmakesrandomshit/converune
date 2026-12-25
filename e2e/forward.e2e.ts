@@ -134,6 +134,15 @@ try {
       assert.equal(results.reduce((n,r) => n+r.additionalViewers,0),size-2);
     }
   }
+  // the connection to the server goes away for a moment, for the listener and then for the speaker: the call comes back by itself
+  for (const [who,page] of [['listener',b],['speaker',a]] as const) {
+    await page.evaluate(() => (window as any).__converune.cut());
+    await page.waitForFunction(() => document.querySelector('#voicebar b')!.textContent === 'Reconnecting…');
+    await page.waitForFunction(() => document.querySelector('#voicebar b')!.textContent === 'Voice connected');
+    await b.waitForFunction(() => document.querySelectorAll('#audio audio').length === 1);
+    await receiving(b,'audio'); await receiving(b,'video');
+    console.log('Forwarded call came back after the '+who+' lost the connection');
+  }
   await b.click('#vhand'); await a.click('#stagebar button:has-text("Invite to speak")');
   await receiving(a,'audio');
   await a.click('#stagebar button');

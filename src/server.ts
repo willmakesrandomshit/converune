@@ -261,7 +261,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const voiceUsers = (ch: string) => [...(voice.get(ch)?.keys() ?? [])];
   // who has a camera or screen share live in a voice channel
   const voiceMedia = (ch: string) => Object.fromEntries([...(voice.get(ch)?.entries() ?? [])].filter(([, e]) => e.media.camera || e.media.screen || e.media.muted || e.media.deaf).map(([id, e]) => [id, e.media]));
-  function voiceLeave(c: Entry) {
+  function voiceLeave(c: Entry, moved = false) {
     media?.current?.leave(c);
     const ch = c.voiceChannel, comm = c.voiceCommunity;
     if (!ch) return;
@@ -269,7 +269,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (room && room.get(c.userId!) === c) room.delete(c.userId!);
     { const st = stage.get(ch); if (st) { st.hands.delete(c.userId!); st.speakers.delete(c.userId!); if (!room?.size) stage.delete(ch); else for (const e of room) send(e[1].ws, { type: 'stage.state', channelId: ch, speakers: [...st.speakers], hands: [...st.hands] }); } }
     if (room && !room.size) voice.delete(ch);
-    send(c.ws,{type:'voice.left',channelId:ch});
+    send(c.ws,{type:'voice.left',channelId:ch,...(moved ? { moved } : {})});
     c.voiceChannel = null; c.voiceCommunity = null; c.media = { camera: false, screen: false, muted: false, deaf: false };
     if (comm) broadcast(comm, { type: 'voice.state', channelId: ch, users: voiceUsers(ch), media: voiceMedia(ch) });
   }
@@ -3215,7 +3215,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           // Coming back after a dropped connection: the same device takes its place again and nobody else notices.
           const held = m.resume === true && !sfu ? [...sockets].find((o) => o !== c && o.userId === c.userId && o.tokenHash === c.tokenHash && o.voiceChannel === ch.id) : undefined;
           if (held) { c.media = held.media; held.voiceChannel = held.voiceCommunity = null; if (held.away) { clearTimeout(held.away); held.away = undefined; sockets.delete(held); } else held.ws.terminate(); }
-          for (const o of sockets) if (o.userId === c.userId && o.voiceChannel) voiceLeave(o);
+          for (const o of sockets) if (o.userId === c.userId && o.voiceChannel) voiceLeave(o, o !== c);
           const peers = [...room.keys()].filter((id) => id !== c.userId);
           room.set(c.userId, c); voice.set(ch.id, room);
           c.voiceChannel = ch.id; c.voiceCommunity = ch.community_id;
