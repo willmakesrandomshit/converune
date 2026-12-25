@@ -1,9 +1,10 @@
 # Changelog
 
-## Next (not live yet)
+## 25 December 2026, night
 - Guests are asked once, after they have said something, to set a password, so they do not lose the account with their browser.
 - Somebody who types a name that is in use is told so, instead of quietly getting a second account.
 - Guests can post links once they have set a password. At most 600 guests an hour can come in; making a full account still works after that.
+- Fixed: on small phones, the Join button in Connect Four broke onto two lines.
 
 ## 25 December 2026, evening
 
