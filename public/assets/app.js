@@ -2726,10 +2726,10 @@ async function installApp() {
   if (installer) { installer.prompt(); installer = null; return; }
   await ask('Put Converune on your phone', [], { cancel: 'Close', content: el('ol', { className: 'steps' }, ...(APPLE_TOUCH ? ['Open this page in Safari', 'Tap the Share button', 'Choose Add to Home Screen, then Add', 'Open it from there: it fills the screen and can send notifications'] : ['Open your browser menu', 'Choose Install app or Add to Home screen']).map((t) => el('li', { textContent: t }))) });
 }
-let sentHere = 0;
+let sentHere = 0, touchedAt = 0; for (const e of ['pointerdown', 'keydown']) addEventListener(e, () => { touchedAt = Date.now(); }, { capture: true, passive: true });
 /** Guests lose everything with their browser, and the bar is easy to miss. So once, after they have said something, ask properly: never while they write, look at something else or are in a call. */
 function askToKeep() {
-  const k = 'cc_keep_asked_' + S.me?.id; if (S.me?.guest !== true || inApp || localStorage.getItem(k) || $('#dlg').open || $('#text').value || S.voice) return;
+  const k = 'cc_keep_asked_' + S.me?.id; if (S.me?.guest !== true || inApp || localStorage.getItem(k) || $('#dlg').open || $('#text').value || S.voice || document.hidden || Date.now() - touchedAt < 3500) return; // busy: the next message asks again
   localStorage.setItem(k, 1); keepAccount();
 }
 function maybeInstall() { setTimeout(offerPush, 1500); sentHere++; if (sentHere >= 2) setTimeout(askToKeep, 4000); if (sentHere >= 3) setTimeout(offerInstall, 1800); }

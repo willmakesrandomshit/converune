@@ -6,7 +6,7 @@ Base: `<origin><basePath>/api` (hosted alpha: `https://converune.wilbot.link/api
 | Method & path | Notes |
 |---|---|
 | `GET /config` | public; ICE servers, limits, registration state |
-| `POST /register` `{username,password}` | returns `token` and a one-time `recoveryCode`; password 10–200 chars. `{quick:true, name, invite}` makes an account with only a name, given a valid invite; the first `POST /me/password` `{newPassword}` returns its recovery code |
+| `POST /register` `{username,password}` | returns `token` and a one-time `recoveryCode`; password 10–200 chars. `{quick:true, name, invite}` makes an account with only a name, given a valid invite; `409 {taken: true}` when somebody has that name, and `another: true` then asks for a number after it; the first `POST /me/password` `{newPassword}` returns its recovery code |
 | `POST /me/device-links`, `GET|POST /device-links/:code` | one-time sign-in on another device, valid for two minutes |
 | `POST /messages/:id/reminder` `{minutes}`, `GET /reminders`, `DELETE /reminders/:id` | personal reminders; a `reminder` event arrives when one is due |
 | `GET /people` | no sign-in: how many people have an account. Bots, demo accounts and deleted accounts are left out |
