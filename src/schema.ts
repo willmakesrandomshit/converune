@@ -129,6 +129,8 @@ const COLUMNS: [string, string, string][] = [
   ['event_rsvps', 'state', "TEXT NOT NULL DEFAULT 'going'"], ['event_rsvps', 'answered', 'INTEGER NOT NULL DEFAULT 0'], ['event_rsvps', 'remind', 'INTEGER NOT NULL DEFAULT 10'], ['event_rsvps', 'told', 'INTEGER NOT NULL DEFAULT 0'],
   ['events', 'places', 'INTEGER'], ['events', 'names', "TEXT NOT NULL DEFAULT 'count'"], ['events', 'hosts', "TEXT NOT NULL DEFAULT ''"],
   ['communities', 'public', 'INTEGER NOT NULL DEFAULT 0'],
+  ['push_subs', 'session', 'TEXT'], // the sign-in it belongs to: a device that was signed out hears nothing any more
+  ['sessions', 'name', 'TEXT'], ['sessions', 'seen_on', 'INTEGER'], // what its owner calls the device, and the day (not the time) it was last used
   ['push_subs', 'wants', 'TEXT'], // what that device's owner has muted
   ['communities', 'vanity', 'TEXT'], ['communities', 'badge', 'TEXT'], // verified or partner, given by an admin
   ['roles', 'self_assign', 'INTEGER NOT NULL DEFAULT 0'],

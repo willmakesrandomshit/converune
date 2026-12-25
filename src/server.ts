@@ -374,11 +374,13 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
     run('INSERT INTO sessions (token_hash, user_id, created_at, expires_at, user_agent) VALUES (?,?,?,?,?)', sha(token), uid, now(), ttl ? now() + ttl : null, ua?.slice(0, 200) ?? null);
+    if (ttl) notifyUser(uid, { type: 'session.new', userAgent: ua?.slice(0, 200) ?? '' }); // the apps that are already open say so: it may not have been its owner
     return token;
   }
   /** Being here keeps a sign-in alive. Written at most once a day; bots' keys have no end and are left alone. */
   function keepSession(tokenHash: string, uid: string) {
     const until = now() + (isGuest(uid) ? GUEST_TTL : SESSION_TTL); run('UPDATE sessions SET expires_at = ? WHERE token_hash = ? AND expires_at IS NOT NULL AND ABS(expires_at - ?) > ?', until, tokenHash, until, DAY);
+    const today = Math.floor(now() / DAY) * DAY; run('UPDATE sessions SET seen_on = ?1 WHERE token_hash = ?2 AND seen_on IS NOT ?1', today, tokenHash); // the day, never the time
   }
   // Guests from before this was so.
   run('UPDATE sessions SET expires_at = created_at + ?1 WHERE expires_at IS NOT NULL AND expires_at < created_at + ?1 AND expires_at > ?2 AND user_id IN (SELECT u.id FROM users u WHERE u.pw_unset = 1 AND u.email IS NULL AND u.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM identities i WHERE i.user_id = u.id))', GUEST_TTL, now());
@@ -567,7 +569,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const pushEndpointOk = (e: string) => { try { const u = new URL(e); return e.length <= 600 && (u.protocol === 'https:' || (allowPrivateFetch && u.protocol === 'http:')) && !u.username; } catch { return false; } };
   const watching = (uid: string) => [...sockets].some((c) => c.userId === uid && !c.hidden); // a phone in a pocket may stay connected for a while without anybody looking at it
   function pushUser(uid: string, about?: Parameters<typeof worthTelling>[1], urgent = true): boolean {
-    const subs = all<{ endpoint: string; wants: string | null }>('SELECT endpoint, wants FROM push_subs WHERE user_id = ?', uid).filter((x) => !about || worthTelling(readWants(x.wants ? JSON.parse(x.wants) : null), about));
+    const subs = all<{ endpoint: string; wants: string | null }>('SELECT endpoint, wants FROM push_subs p WHERE user_id = ? AND (session IS NULL OR EXISTS (SELECT 1 FROM sessions s WHERE s.token_hash = p.session AND s.user_id = p.user_id AND (s.expires_at IS NULL OR s.expires_at > ?)))', uid, now()).filter((x) => !about || worthTelling(readWants(x.wants ? JSON.parse(x.wants) : null), about));
     for (const sub of subs) {
       fetch(sub.endpoint, { method: 'POST', headers: vapidHeaders(sub.endpoint, vapid, pushSubject, Date.now(), urgent), signal: AbortSignal.timeout(5000) })
         .then((r) => { if (r.status === 404 || r.status === 410) run('DELETE FROM push_subs WHERE endpoint = ?', sub.endpoint); }, () => { /* push service unreachable: best effort */ });
@@ -590,11 +592,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (one('SELECT 1 FROM blocks WHERE blocker_id = ? AND blocked_id = ?', uid, authorId)) continue; // in a rune too: nobody is called to the phone by somebody they blocked
       if (dm && (blocked(uid, authorId) || dmRequest(ch.community_id,uid))) continue;
       if (!dm && !chanAccess({ id: ch.id, community_id: ch.community_id }, uid, 'view')) continue;
-      const mention = everyone || new RegExp(`@${mrow.username}\\b`, 'i').test(text) || m.replyTo?.author === mrow.username || (!dm && text.includes('<@&') && roleIdsOf(ch.community_id, uid).some((x) => text.includes(`<@&${x}>`)));
-      const direct = dm || mention || catchup.follows(uid, ch.id), key = uid + (direct ? ':you' : ''), last = pushAt.get(key) ?? 0; // chatter never uses up the turn of something meant for them
+      const named = new RegExp(`@${mrow.username}\\b`, 'i').test(text) || m.replyTo?.author === mrow.username || (!dm && text.includes('<@&') && roleIdsOf(ch.community_id, uid).some((x) => text.includes(`<@&${x}>`))) || catchup.follows(uid, ch.id);
+      const direct = dm || named || everyone, key = uid + (direct ? ':you' : ''), last = pushAt.get(key) ?? 0; // chatter never uses up the turn of something meant for them
       if (Date.now() - last < (direct ? 15_000 : 300_000)) continue;
       if (one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", uid)) continue;
-      if (pushUser(uid, { channel: ch.id, rune: dm ? undefined : ch.community_id, dm, mention: direct, crowd }, direct)) pushAt.set(key, Date.now());
+      if (pushUser(uid, { channel: ch.id, rune: dm ? undefined : ch.community_id, dm, mention: direct, crowd, everyone: everyone && !named }, direct)) pushAt.set(key, Date.now());
     }
   }
   const slowAt = new Map<string, number>();
@@ -1522,9 +1524,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       lim(`push:${user.id}`, 60, 3600_000);
       const b = await jbody(req), endpoint = String(b.endpoint ?? ''), wants = b.wants ? JSON.stringify(readWants(b.wants)) : null;
       if (!pushEndpointOk(endpoint)) throw new HttpError(400, 'invalid push endpoint');
-      if (one<any>('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ? AND endpoint != ?', user.id, endpoint).n >= 10) throw new HttpError(400, 'too many devices subscribed');
-      run('INSERT INTO push_subs (user_id, endpoint, created_at, wants) VALUES (?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, wants = excluded.wants', user.id, endpoint, now(), wants);
+      if (one<any>('SELECT COUNT(*) AS n FROM push_subs WHERE user_id = ? AND endpoint != ? AND (session IS NULL OR session IN (SELECT token_hash FROM sessions))', user.id, endpoint).n >= 10) throw new HttpError(400, 'too many devices subscribed');
+      run('INSERT INTO push_subs (user_id, endpoint, created_at, wants, session) VALUES (?,?,?,?,?) ON CONFLICT(endpoint) DO UPDATE SET user_id = excluded.user_id, wants = excluded.wants, session = excluded.session', user.id, endpoint, now(), wants, user.token_hash);
+      run('DELETE FROM push_subs WHERE user_id = ? AND session IS NOT NULL AND session NOT IN (SELECT token_hash FROM sessions)', user.id);
       return [201, { ok: true }];
+    }
+    if (method === 'POST' && path === '/push/test') { // to this device only, whatever is muted, so that somebody can see whether it works at all
+      lim(`pushtest:${user.id}`, 10, 3600_000); const subs = all<{ endpoint: string }>('SELECT endpoint FROM push_subs WHERE user_id = ? AND session = ?', user.id, user.token_hash); if (!subs.length) throw new HttpError(400, 'push is not on for this device');
+      const got = await Promise.all(subs.map((x) => fetch(x.endpoint, { method: 'POST', headers: vapidHeaders(x.endpoint, vapid, pushSubject, Date.now(), true), signal: AbortSignal.timeout(5000) }).then((r) => r.ok, () => false))); if (!got.some(Boolean)) throw new HttpError(502, 'the push service of this browser did not take it. Turn push off and on again'); return [200, { ok: true }];
     }
     if (method === 'DELETE' && path === '/push/subscribe') {
       run('DELETE FROM push_subs WHERE user_id = ? AND endpoint = ?', user.id, String(url.searchParams.get('endpoint') ?? '')); return [200, { ok: true }];
@@ -1621,8 +1628,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return { raw: true, status: 200, headers: { 'content-type': img.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' }, body: Buffer.from(img.data) };
     }
     if (method === 'GET' && path === '/sessions')
-      return [200, { sessions: all<any>('SELECT rowid AS id, created_at, expires_at, user_agent, token_hash FROM sessions WHERE user_id = ? ORDER BY created_at DESC', user.id)
-        .map(({ token_hash, ...x }) => ({ ...x, current: token_hash === user.token_hash })) }];
+      return [200, { sessions: all<any>('SELECT rowid AS id, created_at, expires_at, user_agent, token_hash, name, seen_on, EXISTS (SELECT 1 FROM push_subs p WHERE p.session = sessions.token_hash) AS push FROM sessions WHERE user_id = ? AND (expires_at IS NULL OR expires_at > ?) ORDER BY created_at DESC', user.id, now())
+        .map(({ token_hash, push, ...x }) => ({ ...x, push: !!push, current: token_hash === user.token_hash })) }];
+    if (method === 'DELETE' && path === '/sessions') { // every device but this one
+      const others = all<{ token_hash: string }>('SELECT token_hash FROM sessions WHERE user_id = ? AND token_hash != ?', user.id, user.token_hash); run('DELETE FROM sessions WHERE user_id = ? AND token_hash != ?', user.id, user.token_hash);
+      for (const s of others) dropSessionSockets(s.token_hash); return [200, { signedOut: others.length }];
+    }
+    if (method === 'PATCH' && m('/sessions/(\\d+)')) {
+      const name = String((await jbody(req)).name ?? '').replace(/[\p{Cc}\p{Cf}]/gu, '').trim().slice(0, 40); if (!run('UPDATE sessions SET name = ? WHERE rowid = ? AND user_id = ?', name || null, Number(r![1]), user.id).changes) throw new HttpError(404, 'not found'); return [200, { ok: true }];
+    }
     if (method === 'DELETE' && m('/sessions/(\\d+)')) {
       const row = one<{ token_hash: string }>('SELECT token_hash FROM sessions WHERE rowid = ? AND user_id = ?', Number(r![1]), user.id);
       if (!row) throw new HttpError(404, 'not found');
@@ -1718,7 +1732,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         memberships: all('SELECT c.name, c.kind, m.role, m.joined_at FROM members m JOIN communities c ON c.id = m.community_id WHERE m.user_id = ?', user.id),
         messages: all('SELECT m.id, c.name AS channel, m.content, m.created_at, m.edited_at, m.deleted FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.author_id = ? ORDER BY m.seq LIMIT 50000', user.id),
         blocks: all('SELECT u.username FROM blocks b JOIN users u ON u.id = b.blocked_id WHERE b.blocker_id = ?', user.id),
-        sessions: all('SELECT created_at, expires_at, user_agent FROM sessions WHERE user_id = ?', user.id),
+        sessions: all('SELECT created_at, expires_at, user_agent, name, seen_on FROM sessions WHERE user_id = ?', user.id),
         scheduledMessages: all('SELECT channel_id, content, send_at, status, created_at FROM scheduled_messages WHERE author_id = ?', user.id),
         notes: all('SELECT u.username, n.note FROM user_notes n JOIN users u ON u.id = n.target_id WHERE n.owner_id = ?', user.id),
         connectedApps: all('SELECT a.name, t.scopes, t.created_at, t.expires_at FROM oauth_tokens t JOIN oauth_apps a ON a.id = t.app_id WHERE t.user_id = ?', user.id),

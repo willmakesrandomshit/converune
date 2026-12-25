@@ -13,19 +13,20 @@ export function makeVapid(): Vapid {
 }
 
 /** What somebody wants to be told on one device: their level, single channels, what is muted, and quiet hours. */
-export interface Wants { level: 'all' | 'mentions' | 'none'; channels: Record<string, 'all' | 'mentions' | 'none'>; muted: string[]; snoozed: Record<string, number>; quiet: [number, number, number] | null }
+export interface Wants { level: 'all' | 'mentions' | 'none'; channels: Record<string, 'all' | 'mentions' | 'none'>; muted: string[]; snoozed: Record<string, number>; quiet: [number, number, number] | null; /** a level for a whole rune */ runes?: Record<string, 'all' | 'mentions' | 'none'>; /** runes where @everyone and @here are not for this person */ calm?: string[] }
 const LEVEL = (x: unknown) => (x === 'mentions' || x === 'none' ? x : 'all'), ID = /^[0-9a-f-]{36}$/;
 export function readWants(v: any): Wants {
   const q = Array.isArray(v?.quiet) && v.quiet.length === 3 && v.quiet.every((n: unknown) => Number.isInteger(n) && Math.abs(n as number) <= 1440) ? v.quiet as [number, number, number] : null;
-  return { level: LEVEL(v?.level), channels: Object.fromEntries(Object.entries(v?.channels ?? {}).filter(([k]) => ID.test(k)).slice(0, 500).map(([k, x]) => [k, LEVEL(x)])), muted: (Array.isArray(v?.muted) ? v.muted : []).map(String).filter((x: string) => ID.test(x)).slice(0, 500),
+  const runes = Object.fromEntries(Object.entries(v?.runes ?? {}).filter(([k]) => ID.test(k)).slice(0, 500).map(([k, x]) => [k, LEVEL(x)])) as Wants['channels'], calm = (Array.isArray(v?.calm) ? v.calm : []).map(String).filter((x: string) => ID.test(x)).slice(0, 500);
+  return { ...(Object.keys(runes).length ? { runes } : {}), ...(calm.length ? { calm } : {}), level: LEVEL(v?.level), channels: Object.fromEntries(Object.entries(v?.channels ?? {}).filter(([k]) => ID.test(k)).slice(0, 500).map(([k, x]) => [k, LEVEL(x)])), muted: (Array.isArray(v?.muted) ? v.muted : []).map(String).filter((x: string) => ID.test(x)).slice(0, 500),
     snoozed: Object.fromEntries(Object.entries(v?.snoozed ?? {}).filter(([k, t]) => ID.test(k) && Number.isSafeInteger(t)).slice(0, 200)) as Record<string, number>, quiet: q };
 }
 /** `crowd`: a large rune, where only what is meant for you is worth a buzz unless you asked for everything in that channel. */
-export function worthTelling(w: Wants, about: { channel: string; rune?: string; dm: boolean; mention: boolean; crowd: boolean }, nowMs = Date.now()): boolean {
+export function worthTelling(w: Wants, about: { channel: string; rune?: string; dm: boolean; mention: boolean; crowd: boolean; /** meant for them only because it called everybody */ everyone?: boolean }, nowMs = Date.now()): boolean {
   if (w.level === 'none' || (w.snoozed?.[about.channel] ?? 0) > nowMs || w.muted.includes(about.channel) || (about.rune && w.muted.includes(about.rune))) return false;
   if (w.quiet) { const [a, b, zone] = w.quiet, m = ((Math.floor(nowMs / 60_000) + zone) % 1440 + 1440) % 1440; if (a <= b ? m >= a && m < b : m >= a || m < b) return false; }
-  const own = w.channels[about.channel], level = own ?? w.level; if (level === 'none') return false;
-  return about.dm || about.mention || (level === 'all' && (!about.crowd || own === 'all'));
+  const own = w.channels[about.channel] ?? (about.rune ? w.runes?.[about.rune] : undefined), level = own ?? w.level; if (level === 'none') return false;
+  return about.dm || (about.mention && !(about.everyone && about.rune && w.calm?.includes(about.rune))) || (level === 'all' && (!about.crowd || own === 'all'));
 }
 
 export function vapidHeaders(endpoint: string, v: Vapid, subject: string, nowMs = Date.now(), urgent = false): Record<string, string> {

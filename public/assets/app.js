@@ -970,6 +970,7 @@ async function refresh() {
   }
   channelOwners.clear();
   for (const community of c.communities) for (const ch of community.channels) channelOwners.set(ch.id,community.id);
+  for (const x of c.communities) for (const ch of x.channels) if (sealedFor.has(ch.id)) { const left = sealedFor.get(ch.id).filter((n) => n > (ch.lastRead ?? 0)); if (left.length && ch.unread) { sealedFor.set(ch.id, left); ch.mentions += left.length; } else sealedFor.delete(ch.id); }
   S.communities = c.communities; S.requests = d.dms.filter(dm => dm.requestState); S.dms = d.dms.filter(dm => !dm.requestState);
   if (S.cur) S.cur = S.communities.find((x) => x.id === S.cur.id) ?? null;
   if (S.chan && S.cur) {
@@ -1044,6 +1045,7 @@ function communityMenu(c) {
       closeDlg(); const v = await ask('Rune folder',[{name:'folder',label:'Name • leave blank to ungroup',value:recalled('folder',c.id) ?? '',max:24,required:false}],{ok:'Save'});
       if (v) {remember('folder',c.id,v.folder.trim());drawNav();}
     }),
+    btn('Notifications…', async () => { closeDlg(); (await part('notices')).show(c.id); }),
     btn(muted ? 'Unmute rune' : 'Mute rune',() => {
       closeDlg();remember('muted',c.id,muted ? null : '1'); tellWants(); drawNav();drawSidebar();updateTitle();
     }),
@@ -1660,7 +1662,7 @@ function markRead() {
   const ch = S.chan, list = S.mode === 'dm' ? S.dms.find(d => d.channelId === ch.id) : S.cur?.channels.find(c => c.id === ch.id);
   let seq = 0; for (const m of (ch.e2ee ? S.raw : S.msgs).values()) seq = Math.max(seq,m.seq);
   if (!seq || !list || (!list.unread && list.lastRead >= seq)) return;
-  list.unread = 0; list.mentions = 0; list.lastRead = seq; drawNav(); drawSidebar(); updateTitle();
+  list.unread = 0; list.mentions = 0; list.lastRead = seq; sealedFor.delete(list.channelId ?? list.id); drawNav(); drawSidebar(); updateTitle();
   clearTimeout(readTimers.get(ch.id));
   readTimers.set(ch.id, setTimeout(() => {
     readTimers.delete(ch.id);
@@ -2077,7 +2079,7 @@ function b64uToBytes(b) { const p = '='.repeat((4 - (b.length % 4)) % 4), r = at
 /** What this person muted on this device. The server needs it to stay quiet when the app is closed. */
 function wants() {
   const at = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; };
-  return { level: prefs.notify, channels: prefs.chanNotify ?? {}, muted: [...prefs.muted, ...(S.communities ?? []).filter((c) => recalled('muted', c.id)).map((c) => c.id)], snoozed: prefs.snoozed ?? {}, quiet: prefs.quietFrom && prefs.quietTo ? [at(prefs.quietFrom), at(prefs.quietTo), -new Date().getTimezoneOffset()] : null };
+  return { level: prefs.notify, channels: prefs.chanNotify ?? {}, runes: prefs.runeNotify ?? {}, calm: prefs.calm ?? [], muted: [...prefs.muted, ...(S.communities ?? []).filter((c) => recalled('muted', c.id)).map((c) => c.id)], snoozed: prefs.snoozed ?? {}, quiet: prefs.quietFrom && prefs.quietTo ? [at(prefs.quietFrom), at(prefs.quietTo), -new Date().getTimezoneOffset()] : null };
 }
 let wantsTimer = 0, wantsSaid = '';
 function tellWants(wait = 1500) {
@@ -2241,12 +2243,12 @@ function sections(text) {
 }
 let libraryStamp = 0; // goes up when what may be opened, or what is still there, can have changed for a whole channel
 const library = async () => { const d = S.dms.find((x) => x.id === S.chan?.dmId); if (d) return (await part('library')).show({ id: d.id, name: dmName(d), locked: true }); if (S.cur) return (await part('library')).show({ id: S.cur.id, name: S.cur.name, locked: !!S.cur.e2ee }); };
-const kit = { part: (name) => part(name), access: (...a) => access(...a), isAdminRole, BASE, COMMUNITY_BADGES, communityPin, dayOf: (t) => dayOf(t), download: (...a) => download(...a), emojiImg: (...a) => emojiImg(...a), inviteLink: (c) => inviteLink(c), loadCommands: () => loadCommands(), loadEmoji: (...a) => loadEmoji(...a), prepareFile: (...a) => prepareFile(...a), refreshMembers: () => refreshMembersSoon(true), library: () => library(), projects: () => projects(), stamp: () => libraryStamp, recall: (rows) => recall(rows), sync: (id) => S.e2ee.syncCommunity(id), channelName: (id) => { for (const c of S.communities) { const ch = c.channels.find((x) => x.id === id); if (ch) return ch.name; } return null; }, item, imageUrl, fileCard,  S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
+const kit = { part: (name) => part(name), access: (...a) => access(...a), isAdminRole, BASE, COMMUNITY_BADGES, communityPin, dayOf: (t) => dayOf(t), download: (...a) => download(...a), emojiImg: (...a) => emojiImg(...a), inviteLink: (c) => inviteLink(c), loadCommands: () => loadCommands(), loadEmoji: (...a) => loadEmoji(...a), prepareFile: (...a) => prepareFile(...a), refreshMembers: () => refreshMembersSoon(true), isSnoozed: (id) => isSnoozed(id), setMuted: (id, on) => { remember('muted', id, on ? '1' : null); tellWants(); }, redraw: () => { drawNav(); drawSidebar(); updateTitle(); }, recalled: (kind, id) => recalled(kind, id), pushOn: () => pushEnable(), pushOff: () => pushDisable(), library: () => library(), projects: () => projects(), stamp: () => libraryStamp, recall: (rows) => recall(rows), sync: (id) => S.e2ee.syncCommunity(id), channelName: (id) => { for (const c of S.communities) { const ch = c.channels.find((x) => x.id === id); if (ch) return ch.name; } return null; }, item, imageUrl, fileCard,  S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
   prefs, savePrefs, themes: THEMES, keys: keysNow, comboOf, visited: () => visited ?? [], openDm: (d) => openDm(d), dmName: (d) => dmName(d), newRune: () => createCommunity(), invite: () => invitePeople(), drawMembers: () => drawMembers(),
   openThread: (id) => openThread(id), say: (text) => { $('#text').value = text; $('#composer').requestSubmit(); }, known: (id) => placeName(id) !== 'a chat', keepDrafts: () => keepDrafts(), shelf: () => part('shelf'), pickRoles: (id) => pickRoles(id), guide: (id) => guides('view', id), nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { manage: () => import('./manage.js').then((x) => x.createManage(kit)), roles: () => import('./roles.js').then((x) => x.createRolesView(kit)), home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), papers: () => import('./papers.js').then((x) => x.createPapers(kit)), projects: () => import('./projects.js').then((x) => x.createProjects(kit)), 'sealed-guides': () => import('./sealed-guides.js').then((x) => x.createSealedGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), library: () => import('./library.js').then((x) => x.createLibrary(kit)), forum: () => import('./forum.js').then((x) => x.createForum(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { manage: () => import('./manage.js').then((x) => x.createManage(kit)), roles: () => import('./roles.js').then((x) => x.createRolesView(kit)), home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), notices: () => import('./notices.js').then((x) => x.createNotices(kit)), papers: () => import('./papers.js').then((x) => x.createPapers(kit)), projects: () => import('./projects.js').then((x) => x.createProjects(kit)), 'sealed-guides': () => import('./sealed-guides.js').then((x) => x.createSealedGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), library: () => import('./library.js').then((x) => x.createLibrary(kit)), forum: () => import('./forum.js').then((x) => x.createForum(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const giveRoles = async (u) => (await part('roles')).give(u);
@@ -3143,7 +3145,7 @@ $('#settings').onclick = async () => {
   const sel = (name, opts, cur) => el('select', { onchange: (e) => { prefs[name] = e.target.value; savePrefs(); } }, ...opts.map(([v, t]) => el('option', { value: v, textContent: t, selected: v === cur })));
   const lab = (t, input) => el('label', {}, t, input);
   async function fill() {
-    const [{ sessions }, { blocks }, { bots }, { user }, { apps, connected }] = await Promise.all([api('GET', '/sessions'), api('GET', '/blocks'), api('GET', '/bots'), api('GET', '/me'), api('GET', '/oauth/apps')]);
+    const [notices, { blocks }, { bots }, { user }, { apps, connected }] = await Promise.all([part('notices'), api('GET', '/blocks'), api('GET', '/bots'), api('GET', '/me'), api('GET', '/oauth/apps')]);
     S.me = user;
     const quiet = (k) => el('input', { type: 'time', value: prefs[k], onchange: (e) => { prefs[k] = e.target.value; savePrefs(); } });
     const allChans = [...S.communities.flatMap((c) => c.channels.filter((x) => x.kind === 'text').map((x) => [x.id, `${c.name} › #${x.name}`])), ...S.dms.map((d) => [d.channelId, '✉ ' + dmName(d)])];
@@ -3169,6 +3171,7 @@ $('#settings').onclick = async () => {
       el('p', { className: 'fine', textContent: 'Push notifications tell you something new happened while Converune is closed. They never include message text or names. They need a browser that supports Web Push and a push service chosen by your browser, which learns only that a notification was sent.' }),
       lab('Alert me for', sel('notify', [['all', 'Every message'], ['mentions', 'Mentions and direct messages only'], ['none', 'Nothing']], prefs.notify)),
       el('div', { className: 'row' }, lab('Quiet hours from', quiet('quietFrom')), lab('until', quiet('quietTo'))),
+      el('div', { className: 'row' }, btn('Runes, channels and words', () => { closeDlg(); notices.show(); }), btn('Send me a test', () => notices.test())),
       btn('Open on my phone or another device', openOnPhone),
       installed() ? null : btn('Install Converune on this device', installApp),
       btn('Enable desktop notifications', async () => toast(('Notification' in window ? await Notification.requestPermission() : 'unsupported') === 'granted' ? 'Enabled' : 'Not enabled')),
@@ -3191,7 +3194,7 @@ $('#settings').onclick = async () => {
         btn('Delete account', async () => { closeDlg(); if (needsPassword()) return; const fields = [{ name: 'password', label: 'Password', type: 'password' }]; if (user.totpEnabled) fields.push({ name: 'totp', label: '2FA code', max: 6 }); const v = await ask('Delete account permanently', fields, { ok: 'Delete my account', content: el('p', { textContent: 'This signs you out everywhere, wipes your messages and uploads, and cannot be undone.' }) }); if (v) sendPassword('DELETE', '/me', v).then(() => signedOut(), (e) => toast(e.message)); }, 'danger')),
       ...waysSection(user),
       section('Signed-in devices'),
-      ...sessions.map((s) => item(el('span', { textContent: `${s.current ? 'This device · ' : ''}${(s.user_agent ?? 'unknown').slice(0, 60)} · ${new Date(s.created_at).toLocaleDateString()}` }), s.current ? null : btn('Sign out', async () => { await api('DELETE', '/sessions/' + s.id); fill(); }))),
+      (() => { const box = el('div', {}); notices.devices(box); return box; })(),
       section('Blocked users'),
       ...(blocks.length ? blocks.map((b) => item(el('span', { textContent: b.username }), btn('Unblock', async () => { await api('DELETE', '/blocks/' + b.id); await loadBlocks(); fill(); }))) : [el('p', { className: 'fine', textContent: 'No one blocked.' })]),
       btn('Block a user…', async () => { closeDlg(); const v = await ask('Block a user', [{ name: 'u', label: 'Username', max: 32 }], { ok: 'Block' }); if (v) { try { const u = await api('GET', '/users/' + encodeURIComponent(v.u)); await api('POST', '/blocks/' + u.id); await loadBlocks(); toast('Blocked ' + u.username); } catch (er) { toast(er.message); } } }),
@@ -3268,6 +3271,12 @@ function inQuietHours() {
   const d = new Date(), cur = d.getHours() * 60 + d.getMinutes(), p = (s) => { const [h, m] = s.split(':').map(Number); return h * 60 + m; }, a = p(prefs.quietFrom), b = p(prefs.quietTo);
   return a <= b ? cur >= a && cur < b : cur >= a || cur < b;
 }
+/** Words somebody wants to hear about. They are compared on this device and never sent anywhere, so they work in encrypted chats too. */
+let wordRule = null, wordsWere = null;
+function hasWord(text) {
+  const words = prefs.words ?? ''; if (words !== wordsWere) { wordsWere = words; const l = words.split(',').map((w) => w.trim()).filter(Boolean).slice(0, 50).map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')); wordRule = l.length ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${l.join('|')})(?![\\p{L}\\p{N}])`, 'iu') : null; }
+  return !!wordRule?.test(text ?? '');
+}
 function onIncoming(m) {
   if (m.authorId === S.me.id || S.blocked.has(m.authorId)) return;
   const here = S.chan?.id === m.channelId && !document.hidden && atPresent();
@@ -3275,13 +3284,35 @@ function onIncoming(m) {
   let list = S.dms.find((d) => d.channelId === m.channelId), isDm = !!list, ch = null;
   if (!list) for (const c of S.communities) { ch = c.channels.find((x) => x.id === m.channelId); if (ch) { list = ch; break; } }
   if (!list) return void fetchThread(m.channelId).then((t) => { if (t) { drawNav(); drawSidebar(); updateTitle(); } }); // an old thread woke up; its count comes with it
-  const roleIds = S.communities?.find((c) => c.channels?.some((ch) => ch.id === m.channelId))?.roleIds ?? [];
-  const mention = new RegExp(`@(${S.me.username}|everyone|here)\\b`, 'i').test(m.content) || m.replyTo?.author === S.me.username || roleIds.some((id) => String(m.content).includes(`<@&${id}>`));
-  list.unread += 1; if (mention) list.mentions += 1;
+  const home = S.communities.find((c) => c.channels.some((x) => x.id === m.channelId)); list.unread += 1;
+  if (m.ciphertext && home && S.e2ee) { drawNav(); drawSidebar(); updateTitle(); sealedNews.push([home.id, m]); clearTimeout(sealedTimer); sealedTimer = setTimeout(openNews, 250); return; }
+  const mention = forMe(m, home); if (mention) list.mentions += 1;
+  drawNav(); drawSidebar(); updateTitle(); alertAbout(m, mention, isDm, ch, home?.id);
+}
+/** Is this message meant for me: my name, everybody, one of my roles, an answer to me, or one of my words? */
+function forMe(m, home) {
+  return new RegExp(`@(${S.me.username}${prefs.calm?.includes(home?.id) ? '' : '|everyone|here'})\\b`, 'i').test(m.content) || hasWord(m.content) || m.replyTo?.author === S.me.username || (home?.roleIds ?? []).some((id) => String(m.content).includes(`<@&${id}>`));
+}
+// In an encrypted rune only this device can tell whether a message is meant for you, so it is opened first, a few at a time. The server does not know, and its
+// counts leave these out: `sealedFor` keeps them until the channel has been read.
+let sealedTimer = 0; const sealedNews = [], sealedFor = new Map();
+async function openNews() {
+  const news = sealedNews.splice(0), me = S.me.id;
+  for (const cid of new Set(news.map((x) => x[0]))) {
+    const raw = news.filter((x) => x[0] === cid).map((x) => x[1]); let open = []; try { if (await S.e2ee.hasGroup(cid)) { await S.e2ee.syncCommunity(cid); open = await S.e2ee.view(cid, raw, { community: true }); } } catch (e) { console.warn('news', e); }
+    if (S.me?.id !== me) return; const home = S.communities.find((c) => c.id === cid); if (!home) continue;
+    for (const m of raw) {
+      const ch = home.channels.find((x) => x.id === m.channelId); if (!ch || (ch.lastRead ?? 0) >= m.seq) continue; // read or gone meanwhile
+      const seen = open.find((x) => x.id === m.id), mention = !!seen && !seen.lost && forMe(seen, home); if (mention) { ch.mentions += 1; sealedFor.set(ch.id, [...sealedFor.get(ch.id) ?? [], m.seq]); }
+      alertAbout({ ...m, content: seen?.content ?? '' }, mention, false, ch, cid);
+    }
+  }
   drawNav(); drawSidebar(); updateTitle();
-  const level = prefs.notify === 'none' ? 'none' : (prefs.chanNotify?.[m.channelId] ?? prefs.notify); // a channel can override the default, but "Nothing" silences everything
+}
+function alertAbout(m, mention, isDm, ch, runeId) {
+  const level = prefs.notify === 'none' ? 'none' : (prefs.chanNotify?.[m.channelId] ?? prefs.runeNotify?.[runeId] ?? prefs.notify); // a channel comes before its rune, and a rune before the default, but "Nothing" silences everything
   if (S.me.presence === 'dnd' || isMuted(m.channelId) || level === 'none' || inQuietHours() || /^@silent\s/.test(m.content ?? '') || (level === 'mentions' && !mention && !isDm)) return;
-  if (document.hidden && !onPhone.matches && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? 'New encrypted message' : unborrow(m.content).slice(0, 140), tag: m.channelId, silent: true });
+  if (document.hidden && !onPhone.matches && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? (mention ? 'A message for you' : 'New encrypted message') : unborrow(m.content).slice(0, 140), tag: m.channelId, silent: true });
 }
 
 // ---------- realtime ----------
@@ -3368,6 +3399,7 @@ function connect() {
       case 'interaction.reply': answered.add(e.id); if (answered.size > 50) answered.delete(answered.values().next().value); toast('Only you · '+e.bot+' · '+e.content, Math.min(20_000, 4000 + e.content.length * 60)); break;
       case 'voice.sound': if (S.voice?.ch === e.channelId) playSound(e.soundId); break;
       case 'call.ring': if (S.me.presence !== 'dnd' && !inQuietHours() && !$('#dlg').open && !S.voice) { const d = S.dms.find((x) => x.id === e.dmId); const v = await ask('Incoming call', [], { ok: 'Join call', needsOk: true, cancel: 'Not now', content: el('p', { textContent: `${e.from.username} is calling you.` }) }); if (v && d) { S.mode = 'dm'; S.cur = null; openDm(d); joinVoice({ id: e.channelId, name: 'Call · ' + e.from.username }); } } else toast(`${e.from.username} is calling you`); break;
+      case 'session.new': (await part('notices')).arrived(e.userAgent); break;
       case 'papers': if ($('#dlg').open) (await part(e.kind === 'guide' ? 'sealed-guides' : 'projects')).live(e); break;
       case 'paper.want': if (e.userId !== S.me.id && S.e2ee) (await part('papers')).give(e, e.communityId); break;
       case 'paper.task': toast(`A task is yours now: ${e.title}`, 7000); break;
