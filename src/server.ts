@@ -43,6 +43,7 @@ import { createSignin, type Mail } from './signin.ts';
 import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
 import { createFront } from './front.ts';
 import { createForum } from './forum.ts';
+import { createLibrary } from './library.ts';
 import { createShelf } from './shelf.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
@@ -781,7 +782,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     canSee: (ch, uid) => chanAccess(ch, uid, 'view'), canSend: (ch, uid) => chanAccess(ch, uid, 'send'), member: (cid, uid) => !!role(cid, uid), admin: (cid, uid) => /^(owner|admin)$/.test(role(cid, uid) ?? ''),
     mayPost: (cid, uid) => { notTimedOut(cid, uid); settledIn(cid, uid); }, check: (ch, uid, text) => automod(ch, uid, text, false),
     tell: (uid, event, about) => { notifyUser(uid, event); if (!watching(uid) && !one("SELECT 1 FROM users WHERE id = ? AND presence = 'dnd'", uid)) pushUser(uid, { ...about, dm: false, mention: true, crowd: false }); } };
-  const front = createFront(deps), forum = createForum(deps), guides = createGuides(deps), events = createEvents(deps, publicUrl ?? ''), catchup = createCatchup(deps, (uid) => events.upcoming(uid), roleIdsOf);
+  const front = createFront(deps), forum = createForum(deps), library = createLibrary(deps), guides = createGuides(deps), events = createEvents(deps, publicUrl ?? ''), catchup = createCatchup(deps, (uid) => events.upcoming(uid), roleIdsOf);
   /** Everybody who may see a channel. Reads people once instead of once each; the rule itself is the same as everywhere. */
   const viewers = (ch: { id: string; community_id: string }, planned?: Map<string, Override[]>) => {
     const roles = new Map<string, Set<string>>(); for (const x of all<any>('SELECT user_id, role_id FROM member_roles WHERE community_id = ?', ch.community_id)) (roles.get(x.user_id) ?? roles.set(x.user_id, new Set()).get(x.user_id)!).add(x.role_id);
@@ -951,7 +952,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, user) ?? await library.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }

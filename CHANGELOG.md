@@ -10,6 +10,11 @@
 - Ctrl/Cmd + K finds every channel, rune, person and action. Unread and recent chats come first; `>` shows actions only.
 - Alt + B goes back to the last chat, Alt + Shift + Up or Down to the next unread one. Change any shortcut under Keyboard shortcuts.
 
+**Search and library**
+- In encrypted runes and direct messages, search covers every channel you can open, not only what is loaded in the one on screen. It runs on your device, and the server does not see what you look for.
+- The library shows pictures, files, links and pinned messages of a rune or chat in one place.
+- The saved search index and its setting are gone. It is not needed any more, and the old one is deleted from your device.
+
 **Forums**
 - The list shows who asked, how a post begins, replies and the last activity. Posts can be kept at the top.
 - While you type a title, older posts that may already answer it show up.

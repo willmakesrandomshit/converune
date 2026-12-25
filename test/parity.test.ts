@@ -287,7 +287,7 @@ test('module imports between scripts are stamped with the imported file hash', a
   const dir = mkdtempSync(join(tmpdir(), 'cv-')); const app = await createApp({ dbPath: join(dir, 't.db'), rateLimit: false, basePath: '/cv' });
   try {
     const js = await (await fetch(`http://localhost:${app.port}/cv/assets/app.js`)).text();
-    for (const m of ['./search-index.js', './history-backup.js', './e2ee.js', './forward.js']) assert.match(js, new RegExp(`['"]${m.replace('.', '\\.')}\\?v=[0-9a-f]{10}['"]`), m);
+    for (const m of ['./shelf.js', './history-backup.js', './e2ee.js', './forward.js']) assert.match(js, new RegExp(`['"]${m.replace('.', '\\.')}\\?v=[0-9a-f]{10}['"]`), m);
     const demo = await (await fetch(`http://localhost:${app.port}/cv/assets/demo.js`)).text();
     assert.match(demo, /\.\/e2ee\.js\?v=[0-9a-f]{10}/);
   } finally { await app.close(); rmSync(dir, { recursive: true, force: true }); }

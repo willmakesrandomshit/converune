@@ -54,3 +54,6 @@ The introduction, topics and language of a rune are readable by anyone with an i
 
 ## The shelf
 Collections, notes, the layout of Home and (only if chosen) unfinished messages are one JSON document, encrypted in the browser with the vault key and bound to the account. The server sees when it changes and its size in steps of 4 kB. It already knew which messages somebody saved; it does not learn how they are sorted. Unfinished messages are never written to the local disk by this feature and are dropped after 14 days. A server that returned an older box could not undo newer entries on a device that still has them, but could show a new device an old state. When two devices edit the same unfinished message at the same moment, the later one wins.
+
+## Search and the library in encrypted places
+The device asks for a list of who wrote where and when, for everything the person may open, and does the rest itself. The server learns that somebody opened search or the library, not what they looked for or found. It knew the list already. Messages missing on the device may be fetched from the locked copy on the account; all missing ones are asked for, not only matches. What was gathered stays in memory for up to five minutes. Opening a picture or file in the library fetches that file, which the server sees, as it does in the chat.

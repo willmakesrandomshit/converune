@@ -13,9 +13,10 @@ Work after the release of 24 December 2026. Branch `feat/ascension-2`. **Nothing
 | Newcomers | Front page read before joining, up to six first steps, totals for admins from five newcomers on; Discover by word, topic and language; templates changed before use; the rune's name opens its menu: `src/front.ts`, `public/assets/front.js`, `test/front.test.ts`, `e2e/front-page.e2e.ts` | Built and tested |
 | Personal | Collections and private notes over saved messages, arranged Home, channels kept on Home, unfinished messages on other devices (off until chosen). One box locked with the vault key: `src/shelf.ts`, `public/assets/shelf.js`, `test/shelf.test.ts`, `e2e/shelf.e2e.ts` | Built and tested |
 | Community | Forums: list with author, beginning, replies and activity; posts kept at the top; similar posts while typing; drawer bug on phones. `src/forum.ts`, `public/assets/forum.js`, `test/forum.test.ts`, `e2e/forum.e2e.ts` | Built and tested |
+| Encryption | Search through a whole encrypted rune or chat on the device, and a library of files, links and pins: `src/library.ts`, `public/assets/library.js`, `test/library.test.ts`, `e2e/library.e2e.ts`. 20,000 messages: 57 ms for the first list, under 1 ms after (`scripts/bench-library.ts`) | Built and tested |
 | Public site | Real pictures instead of drawn examples (`scripts/shots-tour.ts`), wrong claim about cameras removed, guide for people and rune owners in the docs | Built, not live |
 
 Known limit: a rune can have 500 threads and posts in all, archived ones included. Raising it needs the channel list to stop loading every post.
 
 ## Next
-Encrypted search and guides, libraries and project spaces, mobile and desktop, splitting the largest files, public site.
+Encrypted guides (design in `docs/adr/0005-encrypted-guides.md`), project spaces, recurring and richer events, finer roles, mobile and desktop builds, splitting the largest files.

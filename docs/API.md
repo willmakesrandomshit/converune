@@ -78,7 +78,7 @@ The server stores and orders opaque blobs; it never sees keys or plaintext. All 
 - Event creation accepts `count` (1–26) and `everyDays` (1, 7, 14 or 28). Occurrences have separate IDs, RSVPs and fixed UTC intervals.
 - `PUT /communities/:id/join-policy` accepts `perMinute` (0–1000) and `pauseMinutes` (0, 15, 60 or 1440). Zero disables that restriction. `PUT /communities/:id/role-order` takes every role ID once in the `ids` array.
 - `POST /messages/:id/close-poll` closes an open-channel poll. The composer supports `/poll --multi --hours=24 Question | One | Two`. Voters are visible.
-- `GET /channels/:id/revision` checks access and returns the maximum message revision. Local encrypted search uses this to check cached results without sending a search term.
+- `GET /channels/:id/revision` checks access and returns the maximum message revision.
 
 ## Bot helpers
 
@@ -171,3 +171,6 @@ For people who may manage channels. `GET /api/communities/:id/access?member=` or
 
 ## Forum lists
 `GET /channels/:id/posts` gives each post's `startedBy`, `text` (the first 240 characters, `null` when encrypted or deleted), `replies`, `lastAt`, `lastBy`, `pinned`, `first` (id of the first message) and `locked`. `PUT|DELETE /threads/:id/pin` keeps a post at the top (up to five a forum; needs `manage_threads` or `manage_channels`).
+
+## Library
+`GET /communities/:id/library?kind=pictures|files|links|pinned&before=` for open runes: 60 messages a page, only from channels you may open. `GET /communities/:id/ledger?after=` for encrypted runes, direct messages and groups: `{rev, more, messages: [[id, seq, channelId, authorId, createdAt, epoch, deleted, quiet]], people, pinned}`, the newest 20,000, or with `after` only what changed since that `rev`.
