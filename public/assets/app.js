@@ -1184,7 +1184,7 @@ function updateTitle() {
   document.title = (t ? `(${num(t)}) ` : '') + 'Converune';
 }
 async function fetchMembers(id) {
-  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); setWorn(m.username, m.relic); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); if (m.color) roleColors.set(m.username, m.color); else roleColors.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return id === roster.id ? roster.list : []; } // a bad moment must not empty the list
+  try { const { members } = await api('GET', `/communities/${id}/members`); for (const m of members) { S.names.set(m.id, m.username); setWorn(m.username, m.relic); if (m.avatar) avatars.set(m.username, { id: m.id, ver: m.avatar }); else avatars.delete(m.username); if (m.roleIcon) roleIcons.set(m.username, m.roleIcon); else roleIcons.delete(m.username); if (m.color) roleColors.set(m.username, m.color); else roleColors.delete(m.username); S.presence.set(m.id, { online: m.online, status: m.status, mode: m.mode }); } return members; } catch { return id === roster.id ? roster.list : []; } // a bad moment must not empty the list
 }
 // ---------- member list (right-hand column) ----------
 const roster = { id: null, list: [] };
@@ -1206,7 +1206,7 @@ function drawMembers() {
       el('span', { className: 'mtext' }, el('b', {}, m.nickname || m.username, ...(m.nickname ? [el('span', { className: 'nick', textContent: m.username })] : []), ...badgeEls(m.badges)), pres ? el('small', { textContent: pres }) : null),
       m.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : m.role !== 'member' ? el('span', { className: 'rtag ' + m.role, textContent: m.role }) : null);
     b.append(el('span',{className:'visuallyHidden',textContent:on(m)?' online':' offline'}));
-    b.style.setProperty('--vc', voiceOf(m.username)); { const nb = b.querySelector('.mtext b'), c = roleColors.get(m.username); if (nb && c) { nb.classList.add('tint'); nb.style.setProperty('--rc', c); } } return b;
+    b.style.setProperty('--vc', voiceOf(m.username)); { const nb = b.querySelector('.mtext b'), c = roleColors.get(m.username); if (nb && roleIcons.has(m.username)) nb.dataset.icon = roleIcons.get(m.username); if (nb && c) { nb.classList.add('tint'); nb.style.setProperty('--rc', c); } } return b;
   };
   const online = sorted.filter(on), offline = sorted.filter((m) => !on(m)), roles = S.mode === 'community' ? S.cur?.roles ?? [] : [];
   const groups = new Map(), put = (k, m) => { if (!groups.has(k)) groups.set(k, []); groups.get(k).push(m); };
@@ -1382,7 +1382,8 @@ function voiceOf(name) { let h = 0; for (const ch of String(name)) h = (h * 31 +
 const initials = (n) => String(n ?? '?').replace(/[^A-Za-z0-9]/g, '').slice(0, 2).toUpperCase() || '?';
 S.commands = []; S.stickerNames = new Set();
 const roleColors = new Map(); // username -> #rrggbb of their top coloured role
-const whoEl = (name) => { const w = el('span', { className: 'who', textContent: name ?? 'unknown' }); const c = roleColors.get(name); if (c) { w.classList.add('tint'); w.style.setProperty('--rc', c); } return w; };
+const roleIcons = new Map(); // username -> the emoji of their highest role that has one
+const whoEl = (name) => { const w = el('span', { className: 'who', textContent: name ?? 'unknown' }); if (roleIcons.has(name)) w.dataset.icon = roleIcons.get(name); const c = roleColors.get(name); if (c) { w.classList.add('tint'); w.style.setProperty('--rc', c); } return w; };
 /** What a person is called in the community on screen: their nickname there, else their own name. */
 const shownName = (name) => { const m = S.cur && roster.id === S.cur.id && roster.list.find((u) => u.username === name); return (m && (m.nickname || m.displayName)) || name; };
 const isVoice = (k) => k === 'voice' || k === 'stage';
@@ -1523,7 +1524,7 @@ function render() {
     const cont = !hush && !hushed(prev) && !boundary && !unread && !prev.deleted && !m.deleted && !prev.lost && prev.authorId === m.authorId && prev.via?.name === m.via?.name && !m.replyTo && m.createdAt - prev.createdAt < 300000;
     let row = old.get(m.id);
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
-    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author), gameKey(m), parseJoin(m.content) && gameLinks.joins.get(m.replyTo?.id)?.id, worn.get(m.author)].join(':');
+    const identity = [member?.nickname,member?.displayName,member?.avatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author), gameKey(m), parseJoin(m.content) && gameLinks.joins.get(m.replyTo?.id)?.id, worn.get(m.author), roleIcons.get(m.author)].join(':');
     if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
       if (!hush && m.content && arrivedLive.has(m.id) && !greeted.has(m.id)) { greeted.add(m.id); if (isGreeting(m.content)) snow?.burst(); }
       row = hush ? hushEl(m, run) : msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
@@ -2034,7 +2035,7 @@ async function askQuestions(id, o) {
 async function pickRoles(id, list, first = false) {
   if (!list) { try { list = (await api('GET', `/communities/${id}/onboarding`)).pickRoles ?? []; } catch (e) { toast(e.message); return; } }
   if (!list.length) { toast('This rune has no roles to pick'); return; }
-  const chips = list.map((r) => { const i = el('input', { type: 'checkbox', name: 'pick_' + r.id, checked: r.mine }); const l = el('label', { className: 'pickrole' }, i, el('span', { textContent: r.name })); if (r.color) l.style.setProperty('--role', r.color); return l; });
+  const chips = list.map((r) => { const i = el('input', { type: 'checkbox', name: 'pick_' + r.id, checked: r.mine }); const l = el('label', { className: 'pickrole' }, i, el('span', { textContent: (r.icon ? r.icon + ' ' : '') + r.name })); if (r.color) l.style.setProperty('--role', r.color); return l; });
   const v = await ask(first ? 'Pick your roles' : 'Your roles', [], { ok: 'Save', needsOk: true, cancel: first ? 'Skip' : 'Cancel', content: el('div', {}, el('p', { className: 'fine', textContent: 'Roles show next to your name and can open channels made for them. Change them any time from the rune menu.' }), el('div', { className: 'pickroles' }, ...chips)) });
   if (!v) return;
   try { await api('PUT', `/communities/${id}/my-roles`, { roles: list.filter((r) => v['pick_' + r.id] === 'on').map((r) => r.id) }); toast('Roles saved'); await refresh(); } catch (e) { toast(e.message); }
@@ -2916,7 +2917,7 @@ async function communityBadge(c, kept = {}) {
   };
   if (kept.kind) return apply(kept.kind);
   await ask('Rune badges', [], { content: el('div', {}, v.request?.status === 'declined' && v.request.note ? el('p', { className: 'fine', textContent: 'Last time: ' + v.request.note }) : null, el('ul', { className: 'badgelist' }, row('verified'), row('partner')),
-    el('p', { className: 'fine', textContent: 'A rune has one badge at a time. While it has one its name cannot change, and the badge goes when somebody else takes over.' }), v.badge && !c.official ? btn('Give up the badge', async () => { closeDlg(); if (await ask('Give up the badge?', [], { needsOk: true, ok: 'Give it up', content: el('p', { textContent: `${c.name} would have to apply again to get it back.` }) })) { try { await api('DELETE', `/communities/${c.id}/badge`); toast('The badge is gone'); await refresh(); } catch (e) { toast(e.message); } } }, 'danger') : null) });
+    el('p', { className: 'fine', textContent: 'A rune has one badge at a time. Renaming it takes the badge off, and the badge goes when somebody else takes over.' }), v.badge && !c.official ? btn('Give up the badge', async () => { closeDlg(); if (await ask('Give up the badge?', [], { needsOk: true, ok: 'Give it up', content: el('p', { textContent: `${c.name} would have to apply again to get it back.` }) })) { try { await api('DELETE', `/communities/${c.id}/badge`); toast('The badge is gone'); await refresh(); } catch (e) { toast(e.message); } } }, 'danger') : null) });
 }
 /** Somebody's very first minutes here: tell them which of the first thousand they are. Once, and never on top of something else. */
 async function ogWelcome() {
@@ -2942,6 +2943,14 @@ function newRelics(badgeSaid) {
   const before = (recalled('relics', 'seen') ?? '').split(','), fresh = (S.me.relics ?? []).filter((r) => !before.includes(r.id)); if (!fresh.length) return;
   remember('relics', 'seen', S.me.relics.map((r) => r.id).join(','));
   setTimeout(() => toast(`New relic: ${fresh.map((r) => `${RELICS[r.id][0]} #${r.no}`).join(', ')}. See it on your profile.`, 7000), badgeSaid ? 5000 : 0);
+}
+/** Saving a rune's name and description. A badge was given to the old name, so a new one costs the badge, and only if the owner says so. */
+async function renameRune(c, v) {
+  try { await api('PATCH', `/communities/${c.id}`, v); } catch (e) {
+    if (!e.data?.badge || c.role !== 'owner' || c.official) return toast(e.message);
+    if (!await ask('Rename and lose the badge?', [], { needsOk: true, ok: 'Rename', content: el('p', { textContent: 'The badge was given to the old name. Renaming takes it off, and you can apply for it again afterwards.' }) })) return;
+    try { await api('PATCH', `/communities/${c.id}`, { ...v, dropBadge: true }); } catch (x) { toast(x.message); }
+  }
 }
 /** Says so once when a badge has arrived since last time on this device. */
 function newBadges() {
@@ -2980,7 +2989,7 @@ async function showProfile(username, anchor = null) {
     el('div', { className: 'pname' }, el('b', {}, name, ...badgeEls(u.badges), u.bot ? el('span', { className: 'rtag', textContent: 'BOT' }) : null), el('p', {}, '@' + u.username, u.pronouns ? el('span', { textContent: u.pronouns }) : null)), badgeRow(u.badges, u.og), relicRow(u, mine, again), acts.length ? el('div', { className: 'pacts' }, ...acts) : null,
     el('div', { className: 'pbody' }, u.bio ? part('About me', el('p', { className: 'pbio', textContent: u.bio })) : mine ? part('About me', el('p', { className: 'pbio fine', textContent: 'Nothing here yet. Tell people what you are into.' })) : null,
       part('Member since', el('dl', { className: 'psince' }, date('Converune', u.createdAt, el('img', { src: BASE + '/assets/brand/icon-48.png', alt: '', width: 22, height: 22 })), u.joined ? date(u.joined.name === 'Converune' ? 'This rune' : u.joined.name, u.joined.at, el('span', { className: 'cini', textContent: initials(u.joined.name) })) : null)),
-      u.roles.length || canRole ? part('Roles', el('div', { className: 'proles' }, ...u.roles.map((r) => { const s = el('span', {}, el('i'), r.name); if (r.color) s.style.setProperty('--role', r.color); return s; }), canRole ? el('button', { type: 'button', textContent: '+', title: 'Manage roles', 'aria-label': 'Manage roles', onclick: then(setRoles) }) : null)) : null,
+      u.roles.length || canRole ? part('Roles', el('div', { className: 'proles' }, ...u.roles.map((r) => { const s = el('span', {}, el('i'), (r.icon ? r.icon + ' ' : '') + r.name); if (r.color) s.style.setProperty('--role', r.color); return s; }), canRole ? el('button', { type: 'button', textContent: '+', title: 'Manage roles', 'aria-label': 'Manage roles', onclick: then(setRoles) }) : null)) : null,
       u.both.filter((n) => n !== u.joined?.name).length ? part('You are both in', el('p', { className: 'pbio', textContent: u.both.filter((n) => n !== u.joined?.name).join(', ') })) : null, noteBox));
   card.style.setProperty('--vc', voiceOf(u.username)); const place = anchor ? popFrom(anchor, true) : null;
   await ask(name, [], { content: card, focus: card.querySelector('.pacts button') && Date.now() - lastPointer.t > 1500 ? card.querySelector('.pacts button') : (card.tabIndex = -1, card), onOpen: place ?? undefined });
@@ -3152,14 +3161,14 @@ $('#manage').onclick = async () => {
         closeDlg();
         const boxes = perms.map((p) => el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'perm_' + p, checked: !!ro?.perms.includes(p) }), ' ' + p.replace('_', ' ')));
         const pick = el('label', { className: 'chk' }, el('input', { type: 'checkbox', name: 'selfAssign', checked: !!ro?.selfAssign }), ' Members can pick this role themselves (when they join, or later from the rune menu). A pickable role cannot grant permissions.');
-        const v = await ask(ro ? 'Edit role' : 'New role', [{ name: 'name', label: 'Name', value: ro?.name ?? '', max: 32 }, { name: 'color', label: 'Colour', type: 'color', value: ro?.color || '#5b86ff' }], { ok: 'Save', content: el('div', {}, pick, el('fieldset', {}, el('legend', { textContent: 'Permissions (owners and admins always have all of them)' }), ...boxes)) });
+        const v = await ask(ro ? 'Edit role' : 'New role', [{ name: 'name', label: 'Name', value: ro?.name ?? '', max: 32 }, { name: 'color', label: 'Colour', type: 'color', value: ro?.color || '#5b86ff' }, { name: 'icon', label: 'Icon (one emoji, shown by their name)', value: ro?.icon ?? '', max: 16, required: false }], { ok: 'Save', content: el('div', {}, pick, el('fieldset', {}, el('legend', { textContent: 'Permissions (owners and admins always have all of them)' }), ...boxes)) });
         if (!v) return;
-        const body = { name: v.name, color: v.color, perms: perms.filter((p) => v['perm_' + p] === 'on'), selfAssign: v.selfAssign === 'on' };
+        const body = { name: v.name, color: v.color, icon: v.icon.trim(), perms: perms.filter((p) => v['perm_' + p] === 'on'), selfAssign: v.selfAssign === 'on' };
         if (body.selfAssign && body.perms.length) { toast('A role members can pick cannot grant permissions. Untick the permissions or the pick option.'); return; }
         try { await (ro ? api('PATCH', `/roles/${ro.id}`, body) : api('POST', `/communities/${c.id}/roles`, body)); } catch (e) { toast(e.message); }
       };
       box.append(section(`Roles (${roles.length}/25)`), el('p', { className: 'fine', textContent: 'Order from highest to lowest. Moderators with custom roles can act only on lower ranks. Assign roles from a profile.' }),
-        ...roles.map((ro,i) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : ''), ro.selfAssign ? el('span', { className: 'rtag', textContent: 'members pick' }) : null), i>0 && btn('Move up',()=>reorder(i,-1)), i<roles.length-1 && btn('Move down',()=>reorder(i,1)), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
+        ...roles.map((ro,i) => item(el('span', {}, el('i', { className: 'swatch' }), ' ' + (ro.icon ? ro.icon + ' ' : '') + ro.name + (ro.perms.length ? ' · ' + ro.perms.join(', ') : ''), ro.selfAssign ? el('span', { className: 'rtag', textContent: 'members pick' }) : null), i>0 && btn('Move up',()=>reorder(i,-1)), i<roles.length-1 && btn('Move down',()=>reorder(i,1)), btn('Edit', () => roleForm(ro)), btn('Delete', async () => { try { await api('DELETE', `/roles/${ro.id}`); fill(); } catch (e) { toast(e.message); } }, 'danger'))),
         btn('New role', () => roleForm(null)), hasPerm('manage_channels') ? btn('View as…', () => { closeDlg(); access('viewAs').catch((e) => toast(e.message)); }) : null);
       for (const sw of box.querySelectorAll('.swatch')) { const ro = roles[[...box.querySelectorAll('.swatch')].indexOf(sw)]; if (ro?.color) sw.style.setProperty('background', ro.color); }
       { const { appeals } = await api('GET', `/communities/${c.id}/appeals`).catch(() => ({ appeals: [] }));
@@ -3257,7 +3266,7 @@ $('#manage').onclick = async () => {
       box.append(auditList(entries));
       box.append(section('Rune artwork'),el('p',{className:'fine',textContent:'Members can see these images. Stored on this server without end-to-end encryption.'}),
         el('div',{className:'row'},...['icon','banner'].flatMap(kind => [btn('Upload '+kind,() => changeArt(c,kind)),c.art?.[kind] ? btn('Remove '+kind,() => changeArt(c,kind,true)) : null])));
-      box.append(section('Rune'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit rune', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await api('PATCH', `/communities/${c.id}`, v).catch((e) => toast(e.message)); await refresh(); } }),
+      box.append(section('Rune'), el('div', { className: 'row' }, btn('Rename / description', async () => { closeDlg(); const v = await ask('Edit rune', [{ name: 'name', label: 'Name', value: c.name, max: 64 }, { name: 'description', label: 'Description (shown in Discover)', value: c.description ?? '', max: 300, required: false }], { ok: 'Save' }); if (v) { await renameRune(c, v); await refresh(); } }),
         btn('Export structure (JSON)', async () => { const r = await api('GET', `/communities/${c.id}/export`, undefined, true); download('converune-community.json', await r.text()); }),
         owner ? btn('Verified and partner badges', () => { closeDlg(); communityBadge(c); }) : null,
         owner && !c.e2ee ? btn(c.public ? 'Make private' : 'List in Discover', async () => { await api('PATCH', `/communities/${c.id}`, { public: !c.public }).catch((e) => toast(e.message)); await refresh(); closeDlg(); }) : null));

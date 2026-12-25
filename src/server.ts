@@ -129,6 +129,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return r;
   }
   // ---- custom roles, permissions and per-channel overrides ----
+  const roleIcon = (v: unknown) => {
+    if (v === undefined || v === null || v === '') return '';
+    if (typeof v !== 'string' || v.length > 16 || [...new Intl.Segmenter().segment(v)].length !== 1 || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(v)) throw new HttpError(400, 'A role icon is one emoji');
+    return v;
+  };
   const roleColor = (v: unknown) => { if (v === undefined || v === null || v === '') return ''; if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new HttpError(400, 'colour must look like #5B86FF'); return v; };
   const rolePerms = (v: unknown) => { const l = Array.isArray(v) ? v.map(String) : []; if (l.some((x) => !PERMS.includes(x))) throw new HttpError(400, 'unknown permission'); return [...new Set(l)].join(','); };
   const PERMS = ['manage_threads', 'pin', 'delete_messages', 'timeout', 'kick', 'manage_channels', 'manage_events', 'view_audit', 'manage_sounds', 'post_announcements', 'manage_guides'];
@@ -1048,16 +1053,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- custom roles ----
     if (method === 'GET' && m(`/communities/${ID}/roles`)) {
       requireRole(r![1], user.id, 'member');
-      return [200, { roles: all<any>('SELECT id, name, color, perms, position, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map(({ self_assign, ...x }) => ({ ...x, selfAssign: !!self_assign, perms: x.perms ? x.perms.split(',') : [] })), mine: roleIdsOf(r![1], user.id), perms: PERMS }];
+      return [200, { roles: all<any>('SELECT id, name, color, icon, perms, position, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map(({ self_assign, ...x }) => ({ ...x, selfAssign: !!self_assign, perms: x.perms ? x.perms.split(',') : [] })), mine: roleIdsOf(r![1], user.id), perms: PERMS }];
     }
     if (method === 'POST' && m(`/communities/${ID}/roles`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM roles WHERE community_id = ?', r![1])!.n >= 25) throw new HttpError(400, 'role limit reached');
-      const b = await jbody(req), name = str(b.name, 1, 32, 'name'), color = roleColor(b.color), perms = rolePerms(b.perms), id = randomUUID(), selfAssign = b.selfAssign === true;
+      const b = await jbody(req), name = str(b.name, 1, 32, 'name'), color = roleColor(b.color), icon = roleIcon(b.icon), perms = rolePerms(b.perms), id = randomUUID(), selfAssign = b.selfAssign === true;
       if (selfAssign && perms) throw new HttpError(400, SELF_ASSIGN_PERMS);
-      run('INSERT INTO roles (id, community_id, name, color, perms, position, self_assign) VALUES (?,?,?,?,?,?,?)', id, r![1], name, color, perms, 1e6, selfAssign ? 1 : 0);
+      run('INSERT INTO roles (id, community_id, name, color, icon, perms, position, self_assign) VALUES (?,?,?,?,?,?,?,?)', id, r![1], name, color, icon, perms, 1e6, selfAssign ? 1 : 0);
       audit(r![1], user.id, 'role.create', id, name); broadcast(r![1], { type: 'layout', communityId: r![1] });
-      return [201, { id, name, color, perms: perms ? perms.split(',') : [] }];
+      return [201, { id, name, color, icon, perms: perms ? perms.split(',') : [] }];
     }
     if ((method === 'PATCH' || method === 'DELETE') && m(`/roles/${ID}`)) {
       const ro = one<any>('SELECT * FROM roles WHERE id = ?', r![1]);
@@ -1068,7 +1073,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         const b = await jbody(req);
         const perms = b.perms === undefined ? ro.perms : rolePerms(b.perms), selfAssign = b.selfAssign === undefined ? !!ro.self_assign : b.selfAssign === true;
         if (selfAssign && perms) throw new HttpError(400, SELF_ASSIGN_PERMS);
-        run('UPDATE roles SET name = ?, color = ?, perms = ?, self_assign = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), perms, selfAssign ? 1 : 0, ro.id);
+        run('UPDATE roles SET name = ?, color = ?, icon = ?, perms = ?, self_assign = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), b.icon === undefined ? ro.icon : roleIcon(b.icon), perms, selfAssign ? 1 : 0, ro.id);
         audit(ro.community_id, user.id, 'role.update', ro.id, ro.name);
       }
       for (const peer of sockets) if (peer.voiceCommunity === ro.community_id && peer.userId && peer.voiceChannel && !chanAccess({id:peer.voiceChannel,community_id:ro.community_id},peer.userId,'view')) voiceLeave(peer);
@@ -1117,7 +1122,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
       const c = one<any>('SELECT rules, welcome, rules_required_at, questions, verification FROM communities WHERE id = ?', r![1])!;
       const mm = one<any>('SELECT joined_at, rules_accepted_at FROM members WHERE community_id = ? AND user_id = ?', r![1], user.id)!;
-      const picks = all<any>("SELECT id, name, color FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = '' ORDER BY position, rowid", r![1]);
+      const picks = all<any>("SELECT id, name, color, icon FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = '' ORDER BY position, rowid", r![1]);
       const have = new Set(roleIdsOf(r![1], user.id));
       return [200, { newMember: role(r![1], user.id) === 'member' && mm.joined_at > now() - 3600_000, pickRoles: picks.map((x) => ({ ...x, mine: have.has(x.id) })), questions: (JSON.parse(c.questions) as any[]).map((q) => ({ ...q, options: q.options.filter((o: any) => picks.some((x) => x.id === o.roleId)) })).filter((q) => q.options.length), verification: c.verification, rules: c.rules, welcome: c.welcome, required: !!c.rules_required_at, mustAccept: !!c.rules_required_at && mm.joined_at >= c.rules_required_at && !mm.rules_accepted_at && role(r![1], user.id) === 'member' }];
     }
@@ -1709,7 +1714,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const f = u.id === user.id ? null : one<any>('SELECT requester, status, hidden FROM friendships WHERE user_a = ? AND user_b = ?', ...pair(user.id, u.id));
       const friend = !f ? null : f.status === 'accepted' ? 'yes' : f.requester === user.id ? 'asked' : f.hidden ? null : 'asks'; // a request that is kept from them stays kept from them here too
       const both = u.id === user.id ? [] : all<any>("SELECT c.name FROM communities c JOIN members x ON x.community_id = c.id AND x.user_id = ? JOIN members y ON y.community_id = c.id AND y.user_id = ? WHERE c.kind = 'community' AND c.id != ? ORDER BY c.name LIMIT 6", user.id, u.id, officialId() ?? '').map((c) => c.name), near = u.id === user.id || shares(user.id, u.id);
-      const roles = shared ? all<any>('SELECT r.name, r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? ORDER BY r.position, r.rowid LIMIT 12', at, u.id) : [];
+      const roles = shared ? all<any>('SELECT r.name, r.color, r.icon FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? ORDER BY r.position, r.rowid LIMIT 12', at, u.id) : [];
       return [200, { id: u.id, username: u.username, bot: !!u.is_bot, og: badgeList(u.badges).includes('og') ? u.og_no : null, friend, both, roles, online: near && u.presence !== 'invisible' && online.has(u.id), mode: near && u.presence !== 'invisible' ? u.presence : 'online', status: near ? u.status : null, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), relic: u.relic_worn || null, relics: relicsOf(u.id), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
     }
     // ---- badges and verification ----
@@ -1822,7 +1827,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const name = str(b.name, 1, 64, 'name');
       const cid = randomUUID(), chid = randomUUID(), t = now();
       const enc = b.encrypted === false ? 0 : 1; // new communities are end-to-end encrypted unless the creator opts out
-      let tpl: { sections: { category: string | null; channels: Layout['sections'][0]['channels'] }[]; roles?: { name: string; color: string; perms: string; selfAssign: boolean }[] } | undefined =
+      let tpl: { sections: { category: string | null; channels: Layout['sections'][0]['channels'] }[]; roles?: { name: string; color: string; icon?: string; perms: string; selfAssign: boolean }[] } | undefined =
         typeof b.template === 'string' ? COMMUNITY_TEMPLATES.find((x) => x.id === b.template) : undefined;
       if (typeof b.templateCode === 'string' && b.templateCode) { const saved = one<any>('SELECT data FROM saved_templates WHERE code = ?', b.templateCode); if (!saved) throw new HttpError(400, 'unknown template'); tpl = JSON.parse(saved.data); }
       else if (typeof b.discordTemplate === 'string' && b.discordTemplate) tpl = (await discordLayout(b.discordTemplate)).layout;
@@ -1842,7 +1847,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
             for (const [who, view, send] of extra?.overrides ?? []) run('INSERT INTO channel_overrides (channel_id, role_id, view, send) VALUES (?,?,?,?)', id, who === 'everyone' ? who : roleIds[who], view, send);
           });
         });
-        (tpl?.roles ?? []).forEach((ro, i) => run('INSERT INTO roles (id, community_id, name, color, perms, position, self_assign) VALUES (?,?,?,?,?,?,?)', roleIds[i], cid, ro.name, ro.color, ro.selfAssign ? '' : ro.perms, i, ro.selfAssign ? 1 : 0));
+        (tpl?.roles ?? []).forEach((ro, i) => run('INSERT INTO roles (id, community_id, name, color, icon, perms, position, self_assign) VALUES (?,?,?,?,?,?,?,?)', roleIds[i], cid, ro.name, ro.color, ro.icon ?? '', ro.selfAssign ? '' : ro.perms, i, ro.selfAssign ? 1 : 0));
       });
       return [201, { id: cid, name, role: 'owner', e2ee: !!enc, ready: false, channels: channelsOf(cid, user.id) }];
     }
@@ -1865,7 +1870,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         ...cats.map((k) => ({ category: k.name, channels: chans.filter((c) => c.category_id === k.id).map((c) => [c.name, c.kind]) }))].filter((x) => x.channels.length || x.category).slice(0, 30);
       if (!sections.some((x) => x.channels.length)) throw new HttpError(400, 'nothing to save');
       if (!sections[0].channels.length) { const firstWith = sections.findIndex((x) => x.channels.length); sections.unshift(...sections.splice(firstWith, 1)); }
-      const roles = all<any>('SELECT name, color, perms, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map((x) => ({ name: x.name, color: x.color, perms: x.perms, selfAssign: !!x.self_assign }));
+      const roles = all<any>('SELECT name, color, icon, perms, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map((x) => ({ name: x.name, color: x.color, icon: x.icon, perms: x.perms, selfAssign: !!x.self_assign }));
       const name = one<any>('SELECT name FROM communities WHERE id = ?', r![1])!.name;
       const code = one<any>('SELECT code FROM saved_templates WHERE community_id = ?', r![1])?.code ?? randomBytes(9).toString('base64url');
       run('INSERT INTO saved_templates (code, community_id, name, data, created_by, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT(community_id) DO UPDATE SET name = excluded.name, data = excluded.data, created_by = excluded.created_by, created_at = excluded.created_at',
@@ -1915,8 +1920,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
       const b = await jbody(req);
       if (b.name !== undefined) { const name = str(b.name, 1, 64, 'name'), had = one<any>('SELECT name, badge FROM communities WHERE id = ?', r![1])!;
-        if (had.badge && name !== had.name) throw new HttpError(409, 'The name was checked when this rune got its badge. Give up the badge first, then rename it and apply again');
-        if (name !== had.name) decent(name); run('UPDATE communities SET name = ? WHERE id = ?', name, r![1]); }
+        const drops = !!had.badge && name !== had.name;
+        if (drops && b.dropBadge !== true) throw new HttpError(409, 'The name was checked when this rune got its badge. Give up the badge first, then rename it and apply again', { badge: true });
+        if (drops) { requireRole(r![1], user.id, 'owner'); if (r![1] === officialId()) throw new HttpError(403, 'This rune keeps its name'); }
+        if (name !== had.name) decent(name); run('UPDATE communities SET name = ? WHERE id = ?', name, r![1]);
+        if (drops) { run('UPDATE communities SET badge = NULL WHERE id = ?', r![1]); audit(r![1], user.id, 'community.badge.dropped', undefined, had.badge); broadcast(r![1], { type: 'layout', communityId: r![1] }); } }
       if (b.description !== undefined) run('UPDATE communities SET description = ? WHERE id = ?', b.description === null || b.description === '' ? null : str(b.description, 1, 300, 'description'), r![1]);
       if (b.public && isE2eeCommunity(r![1])) throw new HttpError(400, 'encrypted runes cannot be public: nobody outside can be let in without a member adding them');
       if (b.public !== undefined) { requireRole(r![1], user.id, 'owner'); run('UPDATE communities SET public = ? WHERE id = ?', b.public ? 1 : 0, r![1]); audit(r![1], user.id, 'community.public', undefined, String(!!b.public)); }
@@ -2091,7 +2099,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m(`/communities/${ID}/members`)) {
       requireRole(r![1], user.id, 'member');
       return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, u.relic_worn, u.bio, u.display_name, u.presence, u.created_at, m.nickname, m.role, m.joined_at, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
-        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), relic: x.relic_worn || null, avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, roleIds: roleIdsOf(r![1], x.id), color: one<any>("SELECT r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.color != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.color ?? null, bio: x.bio ?? null, displayName: x.display_name ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, joinedAt: x.joined_at, createdAt: x.created_at, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
+        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), relic: x.relic_worn || null, avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, roleIds: roleIdsOf(r![1], x.id), color: one<any>("SELECT r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.color != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.color ?? null, roleIcon: one<any>("SELECT r.icon FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.icon != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.icon ?? null, bio: x.bio ?? null, displayName: x.display_name ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, joinedAt: x.joined_at, createdAt: x.created_at, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
     }
     if ((method === 'DELETE' || method === 'POST') && m(`/communities/${ID}/members/${ID}(/ban)?`)) {
       const [, cid, target, ban] = r!;

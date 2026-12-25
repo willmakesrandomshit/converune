@@ -992,3 +992,6 @@ dialog .guide a:not(.btn),dialog .gquote a{color:var(--ember)}
 .relics{display:flex;flex-wrap:wrap;gap:8px}.relics button{display:flex;align-items:center;gap:10px;background:transparent;border:1px solid color-mix(in srgb,var(--mute) 40%,transparent);color:var(--ink);border-radius:12px;padding:6px 12px 6px 8px;text-align:left}.relics button[aria-pressed=true]{border-color:var(--vc)}.relics button:disabled{opacity:1;cursor:default}.relics .av{--av:28px;margin:4px}.relics small{display:block;color:var(--mute)}
 #dlg .ogname{display:flex;flex-direction:row;justify-content:center;gap:.6rem;align-items:center}#dlg .ogname input{width:auto;flex:none;margin:0}
 .ogbox a.linkbtn{color:var(--ink)}
+[data-icon]::after{content:" " attr(data-icon)}
+/* tick boxes in a dialog sit beside their words instead of stretching */
+#dlg label.chk{display:flex;flex-direction:row;gap:10px;align-items:flex-start;text-align:start}#dlg label.chk>input[type=checkbox]{width:18px;height:18px;min-height:0;flex:none;margin:2px 0 0}
