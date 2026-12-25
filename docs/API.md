@@ -19,7 +19,7 @@ Base: `<origin><basePath>/api` (hosted alpha: `https://converune.wilbot.link/api
 | `POST /auth/finish` `{ticket,secret,username?,keepEmail?,totp?}` | returns a token, `{linked}`, or `{fresh:true}` when a username must be chosen |
 | `PUT/DELETE /me/email`, `DELETE /me/linked/{google,discord}` | need the password when the account has one |
 | `POST /logout`, `GET /me`, `PUT /me/status` | |
-| `GET /sessions`, `DELETE /sessions/:id` | revoking closes that device's socket |
+| `GET /sessions`, `DELETE /sessions/:id`, `DELETE /sessions`, `PATCH /sessions/:id {"name"}` | revoking closes that device's socket and ends its push notifications. Without an id: every device but this one. `seen_on` is the day it was last used, never the time. Other open apps get `session.new` when somebody signs in |
 | `POST /me/totp/setup`, `/enable`, `/disable`; `POST /me/password` | |
 | `GET /me/export` | full JSON export of your data |
 | `DELETE /me` `{password,totp?}` | anonymises and wipes content |
@@ -134,7 +134,8 @@ Two examples that run as they are: [JavaScript](../examples/bot.mjs) and [Python
 | Bots, commands, buttons, forms | Yes | No: the server refuses them, because it cannot read or write there |
 | Webhooks | Yes | No |
 | Server search, scheduled messages, forwarding by id | Yes | No; search runs on the device |
-| Guides | Yes | No |
+| Guides | Yes | Yes, as sealed papers: bots cannot read or write them |
+| Projects | Yes | Yes, sealed the same way |
 | Channels, roles, events, reports, access inspector | Yes | Yes: names and settings are visible to the server |
 
 `400` the request is wrong · `401` the token no longer works · `403` not allowed, do not repeat it · `404` not there, or not visible to you (the two look alike on purpose) · `409` changed meanwhile or already done · `429` wait `Retry-After` seconds. Send a `nonce` with every message: the same nonce in the same channel returns the first message instead of a second one.
@@ -145,11 +146,21 @@ Two examples that run as they are: [JavaScript](../examples/bot.mjs) and [Python
 ## Guides (open runes)
 `GET /api/communities/:id/guides?q=&tag=` · `POST /api/channels/:id/guides` `{title, body, tags, quotes: [{messageId}]}` makes a draft · `GET|PATCH|DELETE /api/guides/:id` (`PATCH` takes the version you started from and answers `409` when somebody else saved in between; `published: true` shows it to everybody who can open the channel) · `PUT /api/guides/:id/keepers` · `GET /api/guides/:id/versions[/:n]`. The role permission is `manage_guides`.
 
+## Papers: projects, and guides in encrypted runes
+A paper belongs to a text channel; whoever can open the channel can read it. `kind` is `project` (any rune) or `guide` (encrypted runes only; open runes use the guides above).
+- `GET /api/communities/:id/papers?kind=` lists them without titles, because in an encrypted rune the server does not know any. `POST /api/channels/:id/papers` `{id?, kind, body, sealed?, kid?, quotes?}` needs `manage_projects` or `manage_guides`.
+- `GET /api/papers/:id` gives `body`, `version`, `kid`, `newKey` (somebody with this key lost access: the next change must use a new one) and `gone` (quoted messages that were deleted). `PUT` takes the `version` you started from: `409 {version}` when somebody was quicker, `409 {newKey: true}` when the key has to change. `PATCH {archived}`, `DELETE`, `GET /api/papers/:id/versions[/:n]` are for whoever made it and those who manage them. The last 20 versions are kept; quick changes by one person count as one.
+- In an open rune `body` is JSON. A project is `{v: 1, title, about, columns: [{id, name}], tasks: [{id, title, note, col, who: [userId], due: "YYYY-MM-DD", steps: [{t, done}]}]}`; the last column means done. Up to 200 kB.
+- In an encrypted rune `body` is sealed and `sealed: true`; the server answers `409` to anything readable. How it is sealed: [ADR 0005](adr/0005-encrypted-guides.md). `POST|DELETE /api/papers/:id/want` asks for the key and says it arrived, `GET /api/communities/:id/papers/wants` lists who waits, `POST /api/papers/:id/give {userId}` lets one device answer, `PUT /api/me/signer {pub}` and `GET /api/communities/:id/signers/:userId` are the public signing keys.
+- Sockets get `papers`, `paper.want` and, in open runes, `paper.task` when a task becomes yours.
+
 ## Who can open what
 For people who may manage channels. `GET /api/communities/:id/access?member=` or `?roles=` lists every channel with `view`, `send` and why · `GET /api/channels/:id/access` lists everybody for one channel · `POST /api/channels/:id/access/preview` `{overrides}` says who would gain or lose access and changes nothing.
 
 ## Events
 `PATCH /api/events/:id` · `POST /api/events/:id/cancel` `{note?}` keeps the event and marks it called off · `PUT /api/events/:id/rsvp` `{state: going|maybe|no}` (without a state: going) · `GET /api/events/:id.ics` and `GET /api/communities/:id/events.ics`. Repeating events keep their local time over a clock change when created with a time zone. Sockets get `event.changed` and `event.cancelled`.
+
+`places` (1 to 10,000, or null) limits who is going; the next ones get the state `waiting` and move up when a place comes free (`event.place`). `hosts` (up to five member ids) may change the event. `names` says who sees who answered: `count` nobody, `hosts`, or `all`; it cannot be widened once somebody answered. `GET /api/events/:id/people` follows that rule. `PUT /api/events/:id/remind {minutes}` is your own reminder: 0, 10, 60, 1440 or 10080 before, or null (`event.soon`).
 
 ## Health
 `GET /healthz` the process answers · `GET /readyz` `200 {ready: true}` or `503 {ready: false, failing: [...]}` · `GET /api/admin/capabilities` (platform admins).
@@ -174,3 +185,9 @@ For people who may manage channels. `GET /api/communities/:id/access?member=` or
 
 ## Library
 `GET /communities/:id/library?kind=pictures|files|links|pinned&before=` for open runes: 60 messages a page, only from channels you may open. `GET /communities/:id/ledger?after=` for encrypted runes, direct messages and groups: `{rev, more, messages: [[id, seq, channelId, authorId, createdAt, epoch, deleted, quiet]], people, pinned}`, the newest 20,000, or with `after` only what changed since that `rev`.
+
+## Threads, roles and notifications
+
+- A rune holds up to 10,000 threads and posts. The channel list carries the 200 most recent open ones; `GET /threads/:id` gets any other, `GET /channels/:id/posts?q=` pages and searches a forum and answers `{total, posts}`.
+- Role permissions: `manage_threads, pin, delete_messages, timeout, kick, ban, handle_reports, manage_channels, manage_events, manage_projects, manage_guides, manage_invites, manage_emoji, manage_sounds, post_announcements, view_audit, manage_roles`. Somebody with `manage_roles` acts only below their own highest role and gives only what they have. `PUT /communities/:id/members/:id/roles` takes `{roles, until: {roleId: time}}` for roles that end by themselves (up to 366 days).
+- `POST /push/subscribe {endpoint, wants}`: `wants` may also hold `runes` (a level for each rune) and `calm` (runes where @everyone and @here do not count). `POST /push/test` sends one to this device only.

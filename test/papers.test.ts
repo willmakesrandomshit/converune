@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { DatabaseSync } from 'node:sqlite';
 import { createApp } from '../src/server.ts';
-import { call, reg } from './helpers.ts';
+import { PW, call, reg } from './helpers.ts';
 import { e2eeClient } from './e2ee-helpers.ts';
 async function rune(names: string[], encrypted: boolean) {
   const dir = mkdtempSync(join(tmpdir(), 'cv-papers-')), db = join(dir, 'c.db'), app = await createApp({ dbPath: db, dataDir: dir, rateLimit: false }), base = `http://localhost:${app.port}`, people: any = {};
@@ -33,6 +33,7 @@ test('sealed papers: when somebody leaves, the next change has a key they never 
     const g = await t.make('ann', { title: 'Plan', body: 'one' }); await t.read('cat', g.id); await t.change('ann', g.id, { title: 'Plan', body: 'two' }); assert.equal((await t.read('cat', g.id))!.data.body, 'two'); const p2 = await t.ok('ann', 'GET', '/papers/' + g.id); assert.equal(p2.kid, g.kid, 'nobody left: the same key'); assert.equal(p2.newKey, false);
     await t.ok('ann', 'DELETE', `/communities/${t.c.id}/members/${t.people.cat.id}`); await t.e('ann').maintainCommunity(t.c.id); assert.equal((await t.go('cat', 'GET', '/papers/' + g.id)).status, 404); assert.equal((await t.ok('ann', 'GET', '/papers/' + g.id)).newKey, true);
     const same = await t.e('ann').sealPaper({ paper: g.id, channel: t.open, n: 3, kid: g.kid, data: { title: 'Plan', body: 'x' } }), r = await t.go('ann', 'PUT', '/papers/' + g.id, { version: 2, sealed: true, ...same }); assert.deepEqual([r.status, r.data.newKey], [409, true], 'the server does not take the old key any more');
+    assert.equal((await t.go('cat', 'DELETE', '/me', { password: PW })).status, 200); const left = new DatabaseSync(t.db, { readOnly: true }); assert.equal((left.prepare('SELECT COUNT(*) AS n FROM paper_signers WHERE user_id = ?').get(t.people.cat.id) as any).n, 0); left.close(); assert.equal((await t.ok('ann', 'GET', '/papers/' + g.id)).newKey, true, 'a deleted account counts as leaving too');
     const next = await t.change('ann', g.id, { title: 'Plan', body: 'three, without cat' }); assert.notEqual(next.kid, g.kid); assert.equal((await t.read('bob', g.id))!.data.body, 'three, without cat'); const row = await t.ok('ann', 'GET', '/papers/' + g.id); assert.equal(await t.e('cat').openPaper(row, async () => []), null, 'even with the sealed box in hand'); assert.equal((await t.ok('ann', 'GET', '/papers/' + g.id)).newKey, false);
   } finally { await t.close(); }
 });

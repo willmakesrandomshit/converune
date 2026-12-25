@@ -1,20 +1,28 @@
-# ADR 0005: guides in encrypted runes
+# ADR 0005: guides and projects in encrypted runes
 
-Status: proposed, not built. 25 December 2026.
+Status: built, 25 December 2026. Not reviewed by anybody outside the project.
 
 ## The problem
 A guide is mostly for people who arrive later. MLS gives a new member the keys from the moment they join, and nothing before it. A guide sent as an ordinary encrypted message would be unreadable to exactly the people it was written for.
 
 ## Options
 1. **Store guides readable by the server.** Refused: a rune that says "encrypted" would quietly hold readable pages, often with quotes from its messages.
-2. **One guide key for each rune, handed to newcomers by any member's device.** Simple, but the key outlives removals unless it changes and every guide is sealed again each time somebody leaves.
-3. **Seal a guide again for the current group.** A member's device that can read a guide sends it again, encrypted for today's members, when people joined since. No new long-lived key, and removal works as it does for messages.
+2. **One guide key for each rune.** The key outlives removals unless every guide is sealed again each time somebody leaves.
+3. **Seal the whole guide again for the current group** whenever somebody joined. No long-lived key, but the helper's device handles the text, and every newcomer means sending every guide again.
+4. **A key for each paper, passed on as a message.** Chosen. Guides and projects are the same thing to the server: a "paper".
 
-## Direction
-Option 3. What it needs before it may be built:
-- **Who wrote it must survive being sent again.** Each version is signed by its editor's device key over rune, channel, guide id, version and text. The device that seals it again cannot change a word, and readers see the editor, not the helper. Old device keys must stay verifiable after that device is gone.
-- **Quotes.** In open runes a quote is looked up for each reader and disappears with the message. Here a newcomer cannot read the quoted message, so a quote has to be copied into the guide. That needs the consent rule for showing a closed channel's words, and deletion must remove copies: the server can tell devices that a quoted message is gone, but cannot check that they obeyed.
-- **An offline rune.** If nobody who can read a guide is online, a newcomer waits. The page has to say so.
-- **Rollback.** A server could show an old version. Version numbers inside the signature make that visible only to devices that saw a newer one.
+## How it works
+- **The box.** A paper is sealed with AES-256-GCM under a random key of its own. The server stores the box, its version, who changed it and when, the channel, the kind, and which messages it quotes. It never sees a title. It refuses readable text in an encrypted rune, and the app refuses readable text from the server in a rune it has keys for.
+- **The key** travels as an ordinary MLS message in the paper's channel, so exactly the people who can read that channel now get it, also in hidden channels.
+- **Newcomers** ask the server for a paper; open apps of people who may write in the channel hear about it, the server picks one, and that app sends the key again as a new message. If nobody is online the newcomer waits, and the page says so.
+- **Leaving.** The server remembers who may have a key. When one of them can no longer open the channel, it refuses the next change unless it comes with a new key.
+- **Who wrote it.** Inside the box is the text with paper, channel, version and author, signed with an Ed25519 key of the author's device. Whoever passes the key on cannot change a word. A signing key that came in an MLS message is remembered as its sender's. For authors who never wrote to this device the server vouches for the key, and the page says that.
+- **Quotes** are copied into the guide, only from the same channel, so they show nobody anything new. The server says when a quoted message was deleted, and apps then hide the copy and leave it out of the next version.
+- **Old versions.** A device that has seen a newer version says so when the server sends an older one.
 
-Until then the app says that encrypted runes have no guides, and offers pinned messages and the library instead.
+## What it does not do
+- Somebody who had a key can still read the versions sealed with it, if they get the box some other way. A new key protects what is written after they left.
+- The server could claim a wrong author for somebody this device never heard from: it would have to list a signing key of its own for them. The page says when the name rests on the server's word.
+- The server could keep an old version from a device that never saw the newer one, or never say that a quote is gone. Old versions hold the quotes they had.
+- Anybody who may write in the channel can send wrong keys. They do not replace the right one, but can fill the list of candidates (20) before it arrives.
+- `ts-mls` and this design have not been audited.

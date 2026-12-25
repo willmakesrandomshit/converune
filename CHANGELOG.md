@@ -1,5 +1,25 @@
 # Changelog
 
+## Next (not live yet)
+
+**Together**
+- Projects: a board of tasks next to the conversation, with notes, steps, people and dates. Two people can work on it at once. In encrypted runes it is encrypted too.
+- Guides in encrypted runes. Encrypted and signed on your device; people who join later get the key from a member's open app.
+- Events can have a number of places with a waiting list, hosts who may change them, and a reminder of your own. Whoever makes one decides whether names are shown.
+- Roles have 17 separate permissions and can end by themselves. People who manage roles can only give what they have.
+- A rune holds up to 10,000 threads and posts instead of 500.
+
+**Yours**
+- Choose what alerts you rune by rune, leave out @everyone, and add words you want to hear about. The words stay on your device.
+- Fixed: in encrypted runes, mentions did not count unless that channel was open.
+- Give your devices names, see the day each was last used, and sign out all others at once. Open apps tell you when somebody signs in.
+- Fixed: a device you signed out could still get push notifications.
+- Fixed: a profile could open out of sight and block the app.
+- Fixed: colours in the role list and theme previews were the wrong size.
+
+**Desktop app (build it yourself)**
+- Links open in your browser, the Dock icon brings the window back, and it shows how much is unread.
+
 ## 25 December 2026
 
 **Encryption**

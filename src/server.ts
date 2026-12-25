@@ -528,7 +528,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM relics WHERE user_id = ?', uid); run('DELETE FROM member_images WHERE user_id = ?', uid);
     run('DELETE FROM community_requests WHERE user_id = ?', uid); run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid); shelf.drop(uid);
-    events.forget(uid);
+    events.forget(uid); papers.drop(uid);
     for (const t of ['saved_messages', 'thread_follows', 'event_rsvps', 'guide_keepers', 'reminders', 'front_done']) run(`DELETE FROM ${t} WHERE user_id = ?`, uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);

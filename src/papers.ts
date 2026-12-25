@@ -67,6 +67,8 @@ export function createPapers(d: Deps & More) {
   }
   const claims = new Map<string, number>(); // who is handing over which key right now
   return {
+    /** An account is being deleted. That they held a key stays until it is changed: that is what makes the next change use a new one. Their public signing keys stay only while something they wrote is there to be checked. */
+    drop(uid: string) { d.run('DELETE FROM paper_wants WHERE user_id = ?', uid); d.run('DELETE FROM paper_signers WHERE user_id = ?1 AND NOT EXISTS (SELECT 1 FROM papers WHERE updated_by = ?1 AND sealed = 1) AND NOT EXISTS (SELECT 1 FROM paper_versions WHERE editor_id = ?1 AND kid IS NOT NULL)', uid); },
     async handle(req: IncomingMessage, method: string, path: string, url: URL, user: { id: string }): Promise<Reply> {
       let r: RegExpMatchArray | null; const m = (re: string) => (r = path.match(new RegExp('^' + re + '$')));
       if (method === 'GET' && m(`/communities/${ID}/papers`)) {
@@ -107,7 +109,7 @@ export function createPapers(d: Deps & More) {
         const b = await d.big(req), p = find(r![1]!, user.id); if (!mayEdit(p, user.id)) throw new HttpError(403, 'you cannot change this'); d.mayPost(p.community_id, user.id); d.lim(`paperedit:${user.id}`, 120, 60_000);
         if (b.version !== p.version) throw new HttpError(409, `${nameOf(p.updated_by) ?? 'Somebody'} changed this at the same moment`, { version: p.version }); const x = content(p, user.id, b), refs = quotes(p, b.quotes);
         if (x.kid && x.kid === p.kid && stale(p)) throw new HttpError(409, 'somebody left, so this needs a new key', { newKey: true });
-        const t = now(); d.tx(() => { d.run('UPDATE papers SET body = ?, kid = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ?', x.body, x.kid, user.id, t, p.id); keep(p, p.version + 1, x.body, x.kid, user.id, t); if (x.kid && x.kid !== p.kid) { hold(p, x.kid); d.run('DELETE FROM paper_wants WHERE paper_id = ?', p.id); } refs?.(); });
+        const t = now(); d.tx(() => { d.run('UPDATE papers SET body = ?, kid = ?, version = version + 1, updated_by = ?, updated_at = ? WHERE id = ?', x.body, x.kid, user.id, t, p.id); keep(p, p.version + 1, x.body, x.kid, user.id, t); if (x.kid && x.kid !== p.kid) { d.run('DELETE FROM paper_holders WHERE paper_id = ?', p.id); hold(p, x.kid); d.run('DELETE FROM paper_wants WHERE paper_id = ?', p.id); } refs?.(); });
         const next = find(p.id, user.id); tell(next, { version: next.version, by: user.id }); tellNew(next, p.body, user.id); return [200, full(next, user.id)];
       }
       if (method === 'PATCH' && m(`/papers/${ID}`)) {

@@ -19,7 +19,7 @@ Honest and unordered by promise: this is a one-person alpha. See [docs/LEDGER.md
 
 - Verify strict NATs with operator TURN, cross-host load and worker failures on production hardware. Obtain independent media privacy and MLS reviews.
 - Test prolonged encrypted sessions, calls, notification delivery and assistive technology on physical phones. Verify signed distributions and background call integration.
-- Separate cryptographic groups for private channels: today every member's device holds the keys of the whole encrypted rune, and the server alone keeps a hidden channel from the others (see the [threat model](docs/THREAT_MODEL.md)). Guides in encrypted runes need this first. Recovery still requires a participant with working keys. See the [device and isolation review](docs/adr/0003-e2ee.md).
+- An outside review of the encryption, including keys of hidden channels and of sealed papers ([ADR 0005](docs/adr/0005-encrypted-guides.md)). Recovery still requires a participant with working keys. See the [device and isolation review](docs/adr/0003-e2ee.md).
 - Full relational PostgreSQL storage and independent application writers. Public package registries and general third-party OAuth authorization require separate rollout decisions. Federation remains research only.
 
 **Not planned:** ads, tracking, ID/face-scan age checks, selling data.

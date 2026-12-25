@@ -32,6 +32,7 @@ This working matrix includes the local parity branch. Browser tests use Chromium
 | Public discovery | Yes | Search by word, topic and language, with an introduction to read first. |
 | Server icon / banner | Yes | Member-only artwork, server-readable. Folders and ordering stay on the device. |
 | Roles: owner / admin / member | Yes | |
+| Projects: shared boards of tasks | Yes | For everybody who can open a channel; sealed and signed in encrypted runes. |
 | Custom roles with colours and per-permission toggles | Yes | Pin, delete messages, timeout, kick, manage channels, manage events, manage sounds, post announcements and view audit log. Role order affects kicks and timeouts. |
 | Channel permission overrides / private channels | Partial | View and send for everyone, roles and individual members. In encrypted runes a hidden channel has encryption keys of its own. |
 | Kick / ban / timeout | Yes | |
