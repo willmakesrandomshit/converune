@@ -8,7 +8,7 @@ import type { AppOptions } from './server.ts';
 type Env = Record<string, string | undefined>;
 export interface Config { options: AppOptions; dataDir: string; /** Reasons not to start. */ problems: string[]; /** Works, but probably not what was meant. */ advice: string[] }
 /** Names only, never values: some of these are secrets. */
-export const SETTINGS = ['PORT', 'HOST', 'DATA_DIR', 'DB_PATH', 'BACKUP_DIR', 'OFFSITE_DIR', 'OFFSITE_PASSPHRASE', 'PUBLIC_URL', 'BASE_PATH', 'LEGACY_BASE_PATH', 'MOVED_FROM', 'TRUST_PROXY', 'REGISTRATION', 'ICE_SERVERS', 'PASSKEY_ORIGIN', 'PUSH_SUBJECT', 'GIPHY_API_KEY', 'UPLOAD_BACKEND', 'SFU_IP', 'SFU_PORT', 'SFU_ANNOUNCED_ADDRESS', 'SFU_STAGE_CAP'] as const;
+export const SETTINGS = ['PORT', 'HOST', 'DATA_DIR', 'DB_PATH', 'BACKUP_DIR', 'OFFSITE_DIR', 'OFFSITE_PASSPHRASE', 'PUBLIC_URL', 'BASE_PATH', 'LEGACY_BASE_PATH', 'MOVED_FROM', 'TRUST_PROXY', 'REGISTRATION', 'ICE_SERVERS', 'PASSKEY_ORIGIN', 'PUSH_SUBJECT', 'GIPHY_API_KEY', 'UPLOAD_BACKEND', 'SFU_IP', 'SFU_PORT', 'SFU_ANNOUNCED_ADDRESS', 'SFU_STAGE_CAP', 'PICTURE_CAP_GB'] as const;
 
 export function readConfig(env: Env): Config {
   const problems: string[] = [], advice: string[] = [], dataDir = env.DATA_DIR || 'data';
@@ -33,6 +33,6 @@ export function readConfig(env: Env): Config {
   if (publicUrl?.startsWith('https:') && env.TRUST_PROXY !== '1') advice.push('PUBLIC_URL is set without TRUST_PROXY=1. Behind a proxy everybody then shares one address, and one person can use up the limits for all');
   const known = new Set<string>(SETTINGS); for (const name of Object.keys(env)) if (/^(SFU|OFFSITE|PASSKEY|UPLOAD|ICE|GIPHY|REGISTRATION)_?/.test(name) && !known.has(name)) advice.push(`${name} is not a setting of Converune. A typing mistake?`);
 
-  return { dataDir, problems, advice, options: { postgresUploads: uploads === 'postgres', passkeyOrigin, media, port, host, dbPath: env.DB_PATH || defaultDbPath(dataDir), dataDir, backupDir: env.BACKUP_DIR || join(dataDir, 'backups'), offsiteDir: env.OFFSITE_DIR || undefined, offsitePassphrase: env.OFFSITE_PASSPHRASE || undefined,
+  return { dataDir, problems, advice, options: { postgresUploads: uploads === 'postgres', pictureCapGb: number('PICTURE_CAP_GB', 100, 0, 100000), passkeyOrigin, media, port, host, dbPath: env.DB_PATH || defaultDbPath(dataDir), dataDir, backupDir: env.BACKUP_DIR || join(dataDir, 'backups'), offsiteDir: env.OFFSITE_DIR || undefined, offsitePassphrase: env.OFFSITE_PASSPHRASE || undefined,
     gifKey: env.GIPHY_API_KEY || undefined, publicUrl, movedFrom, legacyBasePath: env.LEGACY_BASE_PATH, basePath: base, trustProxy: env.TRUST_PROXY === '1', registration, iceServers } };
 }

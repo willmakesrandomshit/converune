@@ -30,7 +30,7 @@ pages['compare'] = ("Converune compared with Discord", "An honest comparison: wh
 <tr><th>Text messages</th><td class="y">End-to-end encrypted by default in communities, DMs and groups</td><td class="n">Not end-to-end encrypted. Discord has said it does not plan to change this for text.</td></tr>
 <tr><th>Voice calls</th><td class="p">Default mesh supports eight participants. Optional server forwarding provides transport encryption and lets the operator access call media.</td><td class="y">End-to-end encrypted (DAVE) outside stage channels, plus a global relay network</td></tr>
 <tr><th>Voice controls</th><td class="p">Speaking indicators, mute, deafen, push-to-talk, microphone, speaker and camera pickers, echo, noise and gain toggles, per-person volume and a soundboard. Push-to-talk only works while the tab is focused; no voice effects.</td><td class="y">All of these, plus global push-to-talk in the desktop app</td></tr>
-<tr><th>Video and screen sharing</th><td class="p">Camera, screen share, Stages and optional TURN. Forwarded Stages allow up to 25 people, tested on loopback.</td><td class="y">Mature, scales to large audiences, end-to-end encrypted</td></tr>
+<tr><th>Video and screen sharing</th><td class="p">Camera, screen share and Stages. With addresses hidden they are forwarded by this server at up to 720p, without screen audio. Forwarded Stages allow up to 25 people, tested on loopback.</td><td class="y">Mature, scales to large audiences, end-to-end encrypted</td></tr>
 <tr><th>Server-side search</th><td class="p">Works in unencrypted communities only. In encrypted ones search runs on your device, over everything it can read there.</td><td class="y">Full search</td></tr>
 <tr><th>Bots and integrations</th><td class="p">Bot tokens and webhooks work in unencrypted communities. No bot library ecosystem yet.</td><td class="y">Large ecosystem</td></tr>
 <tr><th>Apps</th><td class="p">Installable web app and desktop, Android and iOS shells in source. No signed releases.</td><td class="y">Desktop, mobile, console</td></tr>
@@ -57,7 +57,7 @@ pages['security'] = ("Privacy and security", "Exactly what Converune encrypts, w
 <h2>What the server can still see</h2>
 <ul><li>Who is in which community, DM or group, and when messages are sent and how large they are.</li>
 <li>Usernames, account creation time and, for voice, which accounts are connected.</li>
-<li>WebRTC protects voice, camera and screen sharing in transit. Mesh calls can expose participant IP addresses to each other. On servers using optional media forwarding, the operator can access call media. The app asks before your first forwarded call.</li></ul>
+<li>Calls hide your IP address unless you choose otherwise. Voice, camera and screen then pass through this server, locked in your browser for each person in the call, and are not stored. Under-18s, and people who have not given an age, share camera and screen with friends only. WebRTC protects direct calls in transit. Mesh calls can expose participant IP addresses to each other. On servers using optional media forwarding, the operator can access call media. The app asks before your first forwarded call.</li></ul>
 <h2>Known limits</h2>
 <ul><li><strong>Not audited.</strong> No independent security review of the MLS library or of Converune exists yet.</li>
 <li>New members read only messages sent after they join, and another member must be online to add them.</li>

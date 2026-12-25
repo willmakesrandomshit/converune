@@ -2,6 +2,7 @@ import { brotliCompress, constants as zlib, gzip } from 'node:zlib';
 import { crude } from './names.ts';
 import { offsiteCopy, outdated } from './backup-tools.ts';
 import { createServer } from 'node:http';
+import { pictureRelay } from './pictures.ts';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { access, readFile, writeFile, rm, stat, statfs } from 'node:fs/promises';
 import { constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs';
@@ -58,11 +59,11 @@ export interface AppOptions {
   media?: import('./sfu.ts').MediaOptions;
   dbPath?: string; port?: number; host?: string; publicDir?: string; dataDir?: string; backupDir?: string; offsiteDir?: string; offsitePassphrase?: string;
   basePath?: string; legacyBasePath?: string; /** Where people reach this, as `https://chat.example.com`. Needed for movedFrom. */ publicUrl?: string; /** The full address it used to have. Pages forward, bots keep working, browsers bring their sign-in along. */ movedFrom?: string; trustProxy?: boolean; rateLimit?: boolean; registration?: 'open' | 'closed';
-  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; turnBase?: string; /** Gigabytes a month after which the relay rests. */ turnCapGb?: number; /** How often relay use is counted. */ turnTick?: number; voiceGrace?: number; /** Asks everybody's age, protects under-18s and turns messages from strangers into requests. Always on for real servers (main.ts); tests about other things leave it out. */ safety?: boolean; // tests only: lets link previews and push endpoints target loopback
+  registerPerHour?: number; iceServers?: unknown[]; allowPrivateFetch?: boolean; gifKey?: string; gifBase?: string; discordBase?: string; sendMail?: (m: Mail) => Promise<void>; signinBase?: string; turnBase?: string; /** Gigabytes a month after which the relay rests. */ turnCapGb?: number; /** Gigabytes of camera and screen a month passed on by this server; 0 turns it off. */ pictureCapGb?: number; /** How often relay use is counted. */ turnTick?: number; voiceGrace?: number; /** Asks everybody's age, protects under-18s and turns messages from strangers into requests. Always on for real servers (main.ts); tests about other things leave it out. */ safety?: boolean; // tests only: lets link previews and push endpoints target loopback
 }
 export interface App { server: Server; port: number; close(): Promise<void>; /** Run a scheduled-message sweep now (the server also does this every 10 s). */ deliverScheduled(): void; /** Close quiet threads now (also every 5 minutes). */ archiveQuietThreads(): void }
 
-type Entry = { ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; frames?: number; /** On a phone whose screen shows something else. */ hidden?: boolean; /** Set while the connection is gone but the call is held for them. */ away?: NodeJS.Timeout; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
+type Entry = { /** Only carries pictures. */ pictured?: boolean; ws: WebSocket; userId: string | null; tokenHash: string | null; ip: string; alive: boolean; voiceChannel: string | null; voiceCommunity: string | null; msgCount: number; frames?: number; /** On a phone whose screen shows something else. */ hidden?: boolean; /** Set while the connection is gone but the call is held for them. */ away?: NodeJS.Timeout; media: { camera: boolean; screen: boolean; muted: boolean; deaf: boolean } };
 type Raw = { raw: true; status: number; headers: Record<string, string>; body: Buffer | string };
 
 // Starting layouts for a new community. Each section becomes a category (or uncategorised channels when it has none);
@@ -3236,6 +3237,17 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
   });
 
+  const pictureCap = (opts.pictureCapGb ?? 100) * 1e9, pictureMonth = () => 'pictures:' + new Date(now()).toISOString().slice(0, 7), pictureUsed = () => Number(one<any>('SELECT v FROM kv WHERE k = ?', pictureMonth())?.v ?? 0);
+  const pictureLine = pictureRelay({
+    capBytes: pictureCap, used: pictureUsed, now,
+    add: (bytes) => { const total = String(pictureUsed() + bytes); run('INSERT INTO kv (k, v) VALUES (?, ?) ON CONFLICT(k) DO UPDATE SET v = ?', pictureMonth(), total, total); },
+    inCall: (channel, user, session, sending) => { const e = voice.get(channel)?.get(user); return !!e && e.tokenHash === session && (!sending || !stage.has(channel) || stage.get(channel)!.speakers.has(user)); },
+    // Video is far more than a voice, so an under-18, or somebody who has not said, trades it with friends only.
+    may: (from, to) => {
+      const young = (id: string) => { const u = one<{ minor_until: number | null }>('SELECT minor_until FROM users WHERE id = ?', id); return !u || (u.minor_until ?? 0) > now() || (safety && u.minor_until === null); };
+      return (!young(from) && !young(to)) || !!one("SELECT 1 FROM friendships WHERE user_a = ? AND user_b = ? AND status = 'accepted'", ...pair(from, to));
+    },
+  });
   const wss = new WebSocketServer({ server, maxPayload: 64 * 1024 });
   const wsPaths = [base + '/ws', ...(movedFrom ? [oldBase + '/ws'] : [])], wsPath = (req: IncomingMessage) => (req.url ?? '').split('?')[0];
   wss.shouldHandle = (req) => wsPaths.includes(wsPath(req));
@@ -3250,6 +3262,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const rate = setInterval(() => { c.msgCount = 0; c.frames = 0; }, 10_000);
     ws.on('pong', () => { c.alive = true; });
     ws.on('message', (raw: Buffer, binary) => {
+      if (c.pictured) return; // everything on that socket is for pictures.ts
       if (binary) { // a piece of encrypted speech for one person in the same call, when the two cannot reach each other directly. Passed on, never kept
         if (!c.userId || !c.voiceChannel || media || raw.length < 40 || raw.length > 1500 || (c.frames = (c.frames ?? 0) + 1) > 3000) return;
         const st = stage.get(c.voiceChannel); if (st && !st.speakers.has(c.userId)) return;
@@ -3260,6 +3273,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       try {
         if (++c.msgCount > 200) return void ws.close(4429, 'rate limited');
         const m = JSON.parse(raw.toString());
+        if (m.type === 'pictures' && !c.userId) { // a second socket from somebody already in the call, for camera and screen only
+          const u = authUser(typeof m.token === 'string' ? m.token : undefined);
+          if (!u) return void ws.close(4401, 'unauthorized');
+          const channel = String(m.channelId), seat = voice.get(channel)?.get(u.id), session = sha(m.token);
+          if (media || !pictureCap || seat?.tokenHash !== session) return void ws.close(4403, 'not in that call');
+          clearTimeout(timer); clearInterval(rate); sockets.delete(c); c.pictured = true;
+          return void pictureLine.join(ws, u.id, channel, session);
+        }
         if (m.type === 'auth' && !c.userId) {
           const u = authUser(typeof m.token === 'string' ? m.token : undefined);
           if (!u) return void ws.close(4401, 'unauthorized');
@@ -3382,7 +3403,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       on('Email', ways.email ? 'on' : 'off', ways.email ? 'Sign-in links and password resets are sent.' : 'Nobody can reset a forgotten password by email.'),
       on('Other sign-ins', ways.providers.length ? 'on' : 'off', ways.providers.length ? ways.providers.join(', ') : 'None.'),
       on('Calls', media ? 'warn' : 'on', media ? 'Forwarded by this server, which could listen in. Members are told.' : 'Voice goes through this server without showing anybody\'s IP address.'),
-      on('Camera and screen in calls', media || turn ? 'on' : 'off', media ? 'Forwarded by this server.' : turn ? 'Through the relay, so IP addresses stay hidden.' : 'Needs a call relay, see below.'),
+      on('Camera and screen in calls', media || turn || pictureCap ? 'on' : 'off', media ? 'Forwarded by this server.' : turn ? 'Through the relay, so IP addresses stay hidden.' : pictureCap ? `Passed on encrypted by this server: ${Math.round(pictureUsed() / 1e8) / 10} of ${pictureCap / 1e9} GB used this month.` : 'Turned off (PICTURE_CAP_GB is 0).'),
       on('GIFs', gifKey ? 'on' : 'off', gifKey ? 'Searched through this server.' : 'Needs a key, see below.'),
       on('Uploaded files', 'on', blobs ? 'Kept in PostgreSQL. Back it up together with the main database.' : 'Kept as files in the data folder.'),
       on('Backups on this machine', age === null || age > 1 ? 'warn' : 'on', age === null ? 'There are none.' : `The newest is ${age < .1 ? 'fresh' : age + ' days old'}. They hold the database, not uploaded files; \`ops.ts backup\` copies both.`),
@@ -3442,7 +3463,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     server, port,
     archiveQuietThreads, deliverScheduled, // exposed so tests can trigger a sweep without waiting for the timer
     close: () => stopped ??= new Promise<void>((done) => { // a second signal to stop waits for the first
-      closing = true; for (const c of sockets) hangUp(c); media?.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(turnTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
+      closing = true; for (const c of sockets) hangUp(c); media?.close(); pictureLine.close(); clearInterval(hb); clearInterval(sweepTimer); clearInterval(turnTimer); clearInterval(expiryTimer); clearInterval(reminderTimer); clearInterval(scheduledTimer); if (backupTimer) clearInterval(backupTimer);
       for (const c of sockets) c.ws.terminate();
       server.closeIdleConnections(); setTimeout(() => server.closeAllConnections(), 3000).unref(); // somebody's slow upload may finish, but must not keep everybody else waiting; the app sends it again
       wss.close(() => server.close(async () => { await blobs?.close(); db.close(); if (ownTmp) rm(dataDir, { recursive: true, force: true }).catch(() => {}); done(); }));

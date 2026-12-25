@@ -3388,7 +3388,7 @@ async function joinVoice(ch) {
 }
 async function leaveVoice(silent) {
   const v = S.voice; if (!v) return; if (v.listening) S.mic.muted = v.wasMuted;
-  v.forwarder?.close(); v.relay?.close?.(); v.lock?.release().catch(() => {}); S.voice = null; clearInterval(v.meterTimer); clearInterval(v.pulse); clearTimeout(v.awayTimer); clearTimeout(v.pttTimer);
+  v.forwarder?.close(); v.pictures?.close(); v.relay?.close?.(); v.lock?.release().catch(() => {}); S.voice = null; clearInterval(v.meterTimer); clearInterval(v.pulse); clearTimeout(v.awayTimer); clearTimeout(v.pttTimer);
   if (!silent) wsSend({ type: 'voice.leave' });
   for (const p of v.peers.values()) { clearTimeout(p.timer); p.pc.close(); p.audio.remove(); }
   v.stream.getTracks().forEach((t) => t.stop());
@@ -3508,11 +3508,21 @@ function hear(peer, stream) {
   if (peer.audio.srcObject !== stream) { peer.audio.srcObject = stream; watch(peer.id, stream); }
   peer.audio.play().catch((e) => { if (e.name !== 'NotAllowedError' || S.voice?.blocked) return; S.voice.blocked = true; toast('Tap anywhere to hear the call', 20_000); addEventListener('pointerdown', () => { if (S.voice) { S.voice.blocked = false; for (const p of S.voice.peers.values()) p.audio.play().catch(() => {}); } }, { once: true }); });
 }
+/** Camera and screen for anyone who can only be reached through this server. */
+async function startPictures(v) {
+  try {
+    const { Pictures } = await import('./pictures.js'); if (S.voice !== v || v.pictures) return;
+    v.pictures = new Pictures({ url: (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + BASE + '/ws', token: S.token, channelId: v.ch, relay: v.relay,
+      targets: () => [...v.peers].filter(([id, p]) => p.pc.connectionState !== 'connected' && v.relay.people?.get(id)?.showLock).map(([id]) => id),
+      show: (id, kind, canvas) => addTile(id, S.names.get(id) ?? 'someone', kind, { id: `pic:${id}:${kind}` }, false, canvas), hide: (id, kind) => removeTile(`pic:${id}:${kind}`), say: (text) => toast(text, 6000) });
+    for (const [kind, stream] of Object.entries(v.local)) v.pictures.share(kind, stream);
+  } catch (e) { console.warn('pictures unavailable', e?.message); }
+}
 async function useRelay(peer, key) {
   const v = S.voice; if (!v || v.peers.get(peer.id) !== peer || v.forwarder || !v.ac || (!key && peer.pc.connectionState === 'connected')) return;
   v.hard.add(peer.id);
   try {
-    if (!v.relay) { v.relay = import('./relay.js').then(({ Relay }) => new Relay({ me: S.me.id, ac: v.ac, stream: v.stream, post: (b) => { if (S.ws?.readyState === 1 && S.ws.bufferedAmount < 32_000) S.ws.send(b); }, signal: (to, data) => wsSend({ type: 'voice.signal', to, data }) })); v.relay = await v.relay; if (S.voice !== v) return v.relay.close(); }
+    if (!v.relay) { v.relay = import('./relay.js').then(({ Relay }) => new Relay({ me: S.me.id, ac: v.ac, stream: v.stream, post: (b) => { if (S.ws?.readyState === 1 && S.ws.bufferedAmount < 32_000) S.ws.send(b); }, signal: (to, data) => wsSend({ type: 'voice.signal', to, data }) })); v.relay = await v.relay; if (S.voice !== v) return v.relay.close(); startPictures(v); }
     const relay = await v.relay; if (S.voice !== v || v.peers.get(peer.id) !== peer) return;
     const had = relay.has(peer.id), stream = relay.start(peer.id); if (key && await relay.agree(peer.id, key) && had) relay.again(peer.id); // they may have started over and not know this side's key
     if (peer.pc.connectionState !== 'connected') hear(peer, stream);
@@ -3562,9 +3572,9 @@ async function keepAwake() { const v = S.voice; if (!v || document.hidden || (v.
 /** What to say about somebody whose voice is not simply there. */
 function pathNote(id) {
   const v = S.voice; if (v.away) return 'reconnecting…'; const p = v.peers.get(id); if (v.weak?.has(id)) return 'weak connection'; if (!p || p.pc.connectionState === 'connected') return '';
-  return v.relay?.people?.get(id)?.open ? (v.solo ? '' : 'voice only') : 'connecting…';
+  return v.relay?.people?.get(id)?.open ? (v.solo ? '' : 'through this server') : 'connecting…';
 }
-function dropPeer(id) { const v = S.voice, p = v?.peers.get(id); if (!p) return; clearTimeout(p.timer); v.relay?.stop?.(id); p.pc.close(); p.audio.remove(); v.peers.delete(id); unwatch(id); for (const [sid, t] of [...v.tiles]) if (t.userId === id) removeTile(sid); }
+function dropPeer(id) { const v = S.voice, p = v?.peers.get(id); if (!p) return; clearTimeout(p.timer); v.pictures?.forget(id); v.relay?.stop?.(id); p.pc.close(); p.audio.remove(); v.peers.delete(id); unwatch(id); for (const [sid, t] of [...v.tiles]) if (t.userId === id) removeTile(sid); }
 // One at a time for each person. Handled side by side, an offer that arrives while the answer before it is still being taken in
 // looks like two people talking at once and is thrown away: whoever joined then never saw a camera that was already on.
 const signalLine = new Map();
@@ -3611,14 +3621,14 @@ function startLocal(kind, stream) {
   const v = S.voice; if (!v) { stream.getTracks().forEach((t) => t.stop()); return; }
   v.local[kind] = stream; updateForwarding(v);
   stream.getVideoTracks()[0]?.addEventListener('ended', () => stopLocal(kind, stream)); // the browser's own "Stop sharing" button
-  addTile(S.me.id, S.me.username, kind, stream, true);
+  addTile(S.me.id, S.me.username, kind, stream, true); v.pictures?.share(kind, stream);
   for (const [id, peer] of v.peers) sendStream(id, peer, kind, stream);
-  const blind = [...v.peers].filter(([id]) => v.peers.get(id)?.pc.connectionState !== 'connected' && v.relay?.people?.get(id)?.open && !v.solo).map(([id]) => S.names.get(id) ?? 'someone'); if (blind.length) toast(`${blind.join(', ')} can hear you but not see this: only voice gets through between you.`);
+  if (v.hide && !S.config.sfu && (S.me.teen || S.me.needsAge)) toast('Only your friends in this call can see it', 6000);
   announceMedia();
 }
 function stopLocal(kind, only) {
   const v = S.voice; const stream = v?.local[kind]; if (!stream || (only && only !== stream)) return;
-  delete v.local[kind]; updateForwarding(v);
+  delete v.local[kind]; updateForwarding(v); v.pictures?.stop(kind);
   stream.getTracks().forEach((t) => t.stop());
   for (const [id, peer] of v.peers) {
     for (const sender of peer.senders.get(stream.id) ?? []) try { peer.pc.removeTrack(sender); } catch { /* already gone */ }
@@ -3632,12 +3642,12 @@ function syncMediaButtons() {
   const v = S.voice;
   for (const [id, kind, on, off, ic] of [['#vcam', 'camera', 'Stop camera', 'Turn on camera', 'video'], ['#ccam', 'camera', 'Stop camera', 'Turn on camera', 'video'], ['#vscreen', 'screen', 'Stop sharing', 'Share your screen', 'screen']]) { const b = $(id), live = !!v?.local[kind]; setIcon(b, ic, live ? on : off); b.setAttribute('aria-pressed', String(live)); b.classList.toggle('on', live); }
 }
-/** Pictures are too much for this server to pass on, and sending them directly would show everybody's address. */
-function noPictures() { ask('Camera and screen sharing are not on yet', [], { ok: 'Close', content: el('div', {}, el('p', { textContent: 'Your IP address is hidden from the others in this call. Voice works like that already. Camera and screen sharing need a call relay, and this server does not have one yet.' }), S.me.isAdmin ? el('p', {}, 'You can add one: ', el('a', { href: BASE + '/admin#h-turn', textContent: 'admin page, Call relay' }), '. It then works for everyone in new calls.') : null) }); }
+/** With addresses hidden and no relay, video goes through this server (pictures.js), which needs a browser that can encode it. */
+function noPictures() { ask('This browser cannot send video', [], { ok: 'Close', content: el('p', { textContent: 'Your IP address is hidden from the others in this call, so your camera or screen has to go through this server, and this browser cannot prepare it for that. Update it, or use another one. You can still hear and see everyone else.' }) }); }
 async function toggleCamera() {
   const v = S.voice; if (!v) return;
   if (v.local.camera) return stopLocal('camera');
-  if (v.solo) return noPictures();
+  if (v.solo && !window.VideoEncoder) return noPictures();
   const hd = prefs.camQuality === '1080', base = { width: { ideal: hd ? 1920 : 1280 }, height: { ideal: hd ? 1080 : 720 }, frameRate: { ideal: 30 } }; let stream;
   try {
     if (prefs.camId) try { stream = await navigator.mediaDevices.getUserMedia({ video: { ...base, deviceId: { exact: prefs.camId } } }); } catch { /* that camera is gone */ }
@@ -3648,7 +3658,7 @@ async function toggleCamera() {
 async function toggleScreen() {
   const v = S.voice; if (!v) return;
   if (v.local.screen) return stopLocal('screen');
-  if (v.solo) return noPictures();
+  if (v.solo && !window.VideoEncoder) return noPictures();
   let stream;
   try { stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: Number(prefs.fps ?? 30) }, width: { ideal: Math.round(Number(prefs.resolution ?? 1080)*16/9) }, height: { ideal: Number(prefs.resolution ?? 1080) } }, audio: prefs.shareAudio !== 'no' }); }
   catch (e) { if (e.name === 'NotAllowedError' || e.name === 'AbortError') return; return toast('Screen sharing unavailable: ' + (e.message || e.name)); }
@@ -3663,14 +3673,14 @@ function drawPeople() {
   const ch = voiceChan(), ids = ch?.voiceUsers?.length ? ch.voiceUsers : [S.me.id];
   box.replaceChildren(...ids.map((id) => el('span', { className: 'chip' + (v.speaking.has(id) ? ' speaking' : ''), 'data-uid': id, ...(id !== S.me.id ? { tabIndex: 0, role: 'button', title: 'Adjust volume', onclick: () => volumeDialog(id), onkeydown: (e) => { if (e.key === 'Enter') volumeDialog(id); } } : {}) }, avatar(S.names.get(id) ?? S.me.username), el('span', { textContent: id === S.me.id ? 'You' : (S.names.get(id) ?? 'someone') }), id !== S.me.id && pathNote(id) ? el('small', { className: 'pathnote', textContent: pathNote(id) }) : null, ...mediaBadges(ch?.voiceMedia?.[id]))));
 }
-function addTile(userId, name, kind, stream, local) {
+function addTile(userId, name, kind, stream, local, canvas) {
   const v = S.voice; if (!v || v.tiles.has(stream.id)) return;
-  const video = el('video', { autoplay: true, playsInline: true, muted: local || S.mic.deaf }); video.srcObject = stream; video.play().catch(() => {}); if (!local) setSink(video);
+  const video = canvas ?? el('video', { autoplay: true, playsInline: true, muted: local || S.mic.deaf }); if (!canvas) { video.srcObject = stream; video.play().catch(() => {}); if (!local) setSink(video); }
   const label = (local ? 'You' : name) + (kind === 'screen' ? ' · screen' : '');
   const full = el('button', { className: 'ghost tfull', type: 'button', textContent: 'Full screen', 'aria-label': 'Full screen: ' + label, onclick: (ev) => { ev.stopPropagation(); fig.requestFullscreen?.().catch(() => {}); } });
   const fig = el('figure', { className: 'tile ' + kind + (v.speaking.has(userId) ? ' speaking' : ''), 'data-uid': userId, tabIndex: 0, 'aria-label': label + '. Press Enter to enlarge.' }, video, el('figcaption', { textContent: label }), full);
   const focus = () => { const on = !fig.classList.contains('focus'); for (const t of v.tiles.values()) t.el.classList.remove('focus'); fig.classList.toggle('focus', on); $('#stage .grid').classList.toggle('has-focus', on); };
-  if (document.pictureInPictureEnabled) fig.append(el('button',{className:'ghost tfull popvideo', type:'button',textContent:'Pop out',onclick: async e => {
+  if (document.pictureInPictureEnabled && !canvas) fig.append(el('button',{className:'ghost tfull popvideo', type:'button',textContent:'Pop out',onclick: async e => {
     e.stopPropagation();
     try { if (document.pictureInPictureElement === video) await document.exitPictureInPicture(); else await video.requestPictureInPicture(); } catch { toast('Picture-in-picture is unavailable'); }
   }}));
