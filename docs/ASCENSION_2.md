@@ -1,6 +1,6 @@
 # Ascension, part II
 
-Work after the release of 24 December 2026. Branch `feat/ascension-2`. **Nothing here is live**; each release needs the owner's approval.
+Work after the release of 24 December 2026. The table is the release of 25 December 2026, approved by the owner. Later work needs a new approval.
 
 | Area | What | State |
 | --- | --- | --- |
@@ -14,14 +14,12 @@ Work after the release of 24 December 2026. Branch `feat/ascension-2`. **Nothing
 | Personal | Collections and private notes over saved messages, arranged Home, channels kept on Home, unfinished messages on other devices (off until chosen). One box locked with the vault key: `src/shelf.ts`, `public/assets/shelf.js`, `test/shelf.test.ts`, `e2e/shelf.e2e.ts` | Built and tested |
 | Community | Forums: list with author, beginning, replies and activity; posts kept at the top; similar posts while typing; drawer bug on phones. `src/forum.ts`, `public/assets/forum.js`, `test/forum.test.ts`, `e2e/forum.e2e.ts` | Built and tested |
 | Encryption | Search through a whole encrypted rune or chat on the device, and a library of files, links and pins: `src/library.ts`, `public/assets/library.js`, `test/library.test.ts`, `e2e/library.e2e.ts`. 20,000 messages: 57 ms for the first list, under 1 ms after (`scripts/bench-library.ts`) | Built and tested |
-| Public site | Real pictures instead of drawn examples (`scripts/shots-tour.ts`), wrong claim about cameras removed, guide for people and rune owners in the docs | Built, not live |
+| Public site | Real pictures instead of drawn examples (`scripts/shots-tour.ts`), wrong claim about cameras removed, guide for people and rune owners in the docs | Built and tested |
 
 Known limit: a rune can have 500 threads and posts in all, archived ones included. Raising it needs the channel list to stop loading every post.
 
 ## Next
 Encrypted guides (design in `docs/adr/0005-encrypted-guides.md`), project spaces, recurring and richer events, finer roles, mobile and desktop builds, splitting the largest files.
 
-## Checkpoint, 25 December 2026
-Branch `feat/ascension-2`, from the released `8954f93`. Nothing here is live. Last full run: types clean, 199 of 199 server tests, 59 of 59 browser tests, then the export, privacy text and comparison page changed and the server tests and five affected browser tests passed again. Upgrade from `8954f93`, going back and a full restore were rehearsed with made-up data. Not tested: real headsets and mobile networks, real phones, a deployment.
-
-Next action: ask the owner before going live. After that, start with the first item under Next.
+## Release of 25 December 2026
+Merged with four releases made on `main` meanwhile. Types clean, 210 of 210 server tests, 62 of 62 browser tests. The upgrade, the way back and forward again were rehearsed on a private copy of the real data: no row lost, no broken reference. Not tested: real headsets, real phones, mobile networks.

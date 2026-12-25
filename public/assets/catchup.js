@@ -17,9 +17,9 @@ export function createHome(k) {
       if (!(await S.e2ee.hasGroup(p.gid))) continue; if (!p.dm && !synced.has(p.gid)) { synced.add(p.gid); await S.e2ee.syncCommunity(p.gid); } // a rune that is not open is behind on its keys
       const { messages } = await api('GET', `/channels/${p.id}/messages`); await k.recall(messages);
       const list = await S.e2ee.view(p.gid, messages, { community: !p.dm }), mine = new Set(list.filter((m) => m.authorId === S.me.id).map((m) => m.id)); let left = p.unread;
-      for (const s of saved) { const m = s.encrypted && list.find((x) => x.id === s.messageId); if (m && !m.lost) s.text = m.deleted ? '' : m.content.slice(0, 200); }
+      for (const s of saved) { const m = s.encrypted && list.find((x) => x.id === s.messageId); if (m && !m.lost) s.text = m.deleted ? '' : m.content.replace(/<s?(:\w{2,32}:)[0-9a-f-]{36}>/g, '$1').slice(0, 200); }
       for (const m of [...list].sort((a, b) => b.seq - a.seq)) { if (left <= 0) break; if (m.authorId === S.me.id || m.deleted || m.lost || m.quiet || S.blocked.has(m.authorId)) continue; left--;
-        const why = mine.has(m.replyTo?.id) ? 'reply' : me.test(m.content) || p.roles?.some((r) => m.content.includes(`<@&${r}>`)) ? 'mention' : null; if (why && !p.dm) out.push({ messageId: m.id, channelId: p.id, author: m.author, at: m.createdAt, text: m.content.slice(0, 200), why, isNew: true, encrypted: true }); }
+        const why = mine.has(m.replyTo?.id) ? 'reply' : me.test(m.content) || p.roles?.some((r) => m.content.includes(`<@&${r}>`)) ? 'mention' : null; if (why && !p.dm) out.push({ messageId: m.id, channelId: p.id, author: m.author, at: m.createdAt, text: m.content.replace(/<s?(:\w{2,32}:)[0-9a-f-]{36}>/g, '$1').slice(0, 200), why, isNew: true, encrypted: true }); }
     } catch (e) { console.warn('home: could not read an encrypted chat', e); }
     return out;
   }

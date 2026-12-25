@@ -6,7 +6,8 @@ export function similar(title, posts, most = 3) {
   const want = words(title); if (!want.length) return [];
   return posts.map((p) => { const has = new Set(words([p.title, ...(p.tags ?? [])].join(' '))), n = want.filter((w) => has.has(w)).length; return { p, score: n / Math.min(want.length, 4) + (p.answered ? 0.1 : 0), n }; }).filter((x) => x.n && x.score >= 0.5).sort((a, b) => b.score - a.score).slice(0, most).map((x) => x.p);
 }
-export const plain = (s) => s.replace(/```[\s\S]*?(```|$)/g, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[#>\-*\s]+/gm, '').replace(/[*_~`|]{1,3}/g, '').replace(/\s+/g, ' ').trim();
+// an emoji from another rune is written <:name:id>, and the server may have cut it short
+export const plain = (s) => s.replace(/<s?(:\w{2,32}:)[0-9a-f-]{36}>/g, '$1').replace(/<s?:\w{0,32}(:[0-9a-f-]{0,36})?$/, '').replace(/```[\s\S]*?(```|$)/g, ' ').replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^[#>\-*\s]+/gm, '').replace(/[*_~`|]{1,3}/g, '').replace(/\s+/g, ' ').trim();
 const STATUS = { Active: (c) => !c.archived, Unanswered: (c) => !c.archived && !c.answerId, Answered: (c) => !!c.answerId, Archived: (c) => c.archived, 'All posts': () => true };
 const SORT = ['Recent activity', 'Newest', 'Oldest', 'Most replies', 'Title', 'Unread'];
 export function createForum(k) {

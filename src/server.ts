@@ -4,7 +4,7 @@ import { offsiteCopy, outdated } from './backup-tools.ts';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse, Server } from 'node:http';
 import { access, readFile, writeFile, rm, stat, statfs } from 'node:fs/promises';
-import { constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { constants, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, statfsSync, unlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, randomInt, randomUUID, timingSafeEqual } from 'node:crypto';
@@ -32,8 +32,9 @@ const VERIFY_AGE = 3 * 86400_000, VERIFY_AGAIN = 14 * 86400_000;
 const RESERVED = new Set(['admin', 'administrator', 'root', 'system', 'support', 'moderator', 'mod', 'converune', 'concord', 'staff', 'official', 'security', 'abuse', 'everyone', 'here', 'null', 'undefined']);
 const ID = '([\\w-]+)';
 const VOICE_CAP = 8;
-const MAX_UPLOAD = 25 * 1024 * 1024;
-const USER_QUOTA = 500 * 1024 * 1024;
+const MAX_UPLOAD = 25 * 1024 * 1024, BIG_UPLOAD = 90 * 1024 * 1024; // the front door refuses anything over 100 MB
+const USER_QUOTA = 500 * 1024 * 1024, BIG_QUOTA = 1024 * 1024 * 1024;
+const DISK_SPARE = 10 * 1024 * 1024 * 1024;
 const KEEP_FREE = 15 * 1024 ** 3; // uploads stop before the server's disk is full
 const DAY = 24 * 3600_000, SESSION_TTL = 30 * DAY, GUEST_TTL = 365 * DAY; // since the last visit. A guest has no other way back in, so theirs lasts much longer
 
@@ -45,6 +46,7 @@ import { createFront } from './front.ts';
 import { createForum } from './forum.ts';
 import { createLibrary } from './library.ts';
 import { createShelf } from './shelf.ts';
+import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS } from './relics.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   /** Only for tests: the app version to announce. */ build?: string;
@@ -149,6 +151,26 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return r;
   }
   // ---- custom roles, permissions and per-channel overrides ----
+  /** A still picture stays small; a moving one (GIF or WebP) gets the room it needs. */
+  async function profilePicture(req: IncomingMessage, kind: string) {
+    const still = kind === 'avatar' ? 512 * 1024 : 1024 * 1024, moving = kind === 'avatar' ? 4 * 1024 * 1024 : 8 * 1024 * 1024;
+    const buf = await readBody(req, moving), mime = sniffImage(buf);
+    if (!mime) throw new HttpError(415, 'image must be PNG, JPEG, GIF or WebP');
+    if (buf.length > still && mime !== 'image/gif' && mime !== 'image/webp') throw new HttpError(413, 'That picture is too big');
+    return { buf, mime };
+  }
+  /** An emoji or sound may be taken to another rune by somebody who is in the rune it belongs to. */
+  const borrow = (itemId: string, to: string, uid: string) => {
+    const x = one<{ community_id: string }>('SELECT community_id FROM emojis WHERE id = ? UNION SELECT community_id FROM sounds WHERE id = ?', itemId, itemId);
+    if (x && x.community_id !== to && role(x.community_id, uid)) run('INSERT OR IGNORE INTO borrowed (item_id, community_id) VALUES (?,?)', itemId, to);
+  };
+  /** You are in its rune, or somebody brought it to a place you are in. */
+  const maySee = (itemId: string, home: string, uid: string) => !!role(home, uid) || !!one('SELECT 1 FROM borrowed b JOIN members m ON m.community_id = b.community_id AND m.user_id = ? WHERE b.item_id = ?', uid, itemId);
+  const roleIcon = (v: unknown) => {
+    if (v === undefined || v === null || v === '') return '';
+    if (typeof v !== 'string' || v.length > 16 || [...new Intl.Segmenter().segment(v)].length !== 1 || !/\p{Extended_Pictographic}|\p{Regional_Indicator}/u.test(v)) throw new HttpError(400, 'A role icon is one emoji');
+    return v;
+  };
   const roleColor = (v: unknown) => { if (v === undefined || v === null || v === '') return ''; if (typeof v !== 'string' || !/^#[0-9a-fA-F]{6}$/.test(v)) throw new HttpError(400, 'colour must look like #5B86FF'); return v; };
   const rolePerms = (v: unknown) => { const l = Array.isArray(v) ? v.map(String) : []; if (l.some((x) => !PERMS.includes(x))) throw new HttpError(400, 'unknown permission'); return [...new Set(l)].join(','); };
   const PERMS = ['manage_threads', 'pin', 'delete_messages', 'timeout', 'kick', 'manage_channels', 'manage_events', 'view_audit', 'manage_sounds', 'post_announcements', 'manage_guides'];
@@ -311,19 +333,19 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   // ---------- data shaping ----------
   const badgeList = (b?: string | null) => (b ? b.split(',').filter(Boolean) : []);
   function msgOut(m: any) {
-    const reactions: { emoji: string; users: string[] }[] = [];
-    for (const r of all<{ emoji: string; user_id: string }>('SELECT emoji, user_id FROM reactions WHERE message_id = ? ORDER BY rowid', m.id)) {
-      const g = reactions.find((x) => x.emoji === r.emoji); if (g) g.users.push(r.user_id); else reactions.push({ emoji: r.emoji, users: [r.user_id] });
+    const reactions: { emoji: string; users: string[]; super?: boolean }[] = [];
+    for (const r of all<{ emoji: string; user_id: string; super: number }>('SELECT emoji, user_id, super FROM reactions WHERE message_id = ? ORDER BY rowid', m.id)) {
+      const g = reactions.find((x) => x.emoji === r.emoji); if (g) { g.users.push(r.user_id); if (r.super) g.super = true; } else reactions.push({ emoji: r.emoji, users: [r.user_id], ...(r.super ? { super: true } : {}) });
     }
     const rp = m.reply_to ? one<any>("SELECT m.id, m.content, m.deleted, COALESCE(json_extract(m.via, '$.name'), u.username) AS username FROM messages m JOIN users u ON u.id = m.author_id WHERE m.id = ?", m.reply_to) : null;
-    const au = one<{ username: string; is_bot: number; badges: string }>('SELECT username, is_bot, badges FROM users WHERE id = ?', m.author_id);
+    const au = one<{ username: string; is_bot: number; badges: string; relic_worn: string | null }>('SELECT username, is_bot, badges, relic_worn FROM users WHERE id = ?', m.author_id);
     return {
       poll: m.poll && !m.deleted ? JSON.parse(m.poll) : undefined,
       components: m.components ? JSON.parse(m.components) : undefined, thread: (() => { const t = one<any>("SELECT id FROM channels WHERE parent_message_id = ?", m.id); return t ? { id: t.id, count: one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND deleted = 0', t.id).n } : undefined; })(),
-      id: m.id, via: m.via ? JSON.parse(m.via) : undefined, quiet: m.quiet || undefined, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
+      id: m.id, via: m.via ? JSON.parse(m.via) : undefined, quiet: m.quiet || undefined, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), relic: au?.relic_worn || null, pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined, forward: m.forward && !m.deleted ? JSON.parse(m.forward) : undefined,
-      replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
+      replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).replace(/<s?(:\w{2,32}:)[0-9a-f-]{36}>/g, '$1').slice(0, 120) } : null,
       reactions: m.deleted ? [] : reactions,
       attachments: m.deleted ? [] : all<any>('SELECT id, name, mime, size, w, h FROM attachments WHERE message_id = ?', m.id).map(({ w, h, ...a }) => (w && h ? { ...a, w, h } : a)),
     };
@@ -352,7 +374,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return { id: c.id, kind: c.kind, name: c.kind === 'group' && row?.name !== 'group' ? row?.name ?? null : null, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), waiting: waitingFor(c.id, uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, expireHours: cs?.expireHours ?? 0, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
-  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, needsAge: safety && !u.is_bot && u.minor_until === null, teen: (u.minor_until ?? 0) > now(), friendsOnly: u.screen_dms === 2, ...signin.mine(u), username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
+  const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, uploadLimit: isGuest(u.id) ? MAX_UPLOAD : BIG_UPLOAD, needsAge: safety && !u.is_bot && u.minor_until === null, teen: (u.minor_until ?? 0) > now(), friendsOnly: u.screen_dms === 2, ...signin.mine(u), username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), relic: u.relic_worn || null, relics: relicsOf(u.id), colors: u.colors ? u.colors.split(',') : null, joinSound: u.join_sound ?? null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
 
   function newSession(uid: string, ua?: string, ttl: number | null = SESSION_TTL) {
     const token = randomBytes(32).toString('base64url');
@@ -398,6 +420,20 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const newcomerBadges = (uid: string) => { const p = phase(); if (!p) return; setBadge(uid, p); if (ogOpen() && setBadge(uid, 'og')) numberOgs(); };
   const numberOgs = () => { for (const x of all<any>("SELECT id FROM users WHERE og_no IS NULL AND is_bot = 0 AND deleted_at IS NULL AND ',' || badges || ',' LIKE '%,og,%' ORDER BY created_at, rowid")) run('UPDATE users SET og_no = (SELECT COALESCE(MAX(og_no), 0) + 1 FROM users) WHERE id = ?', x.id); };
   numberOgs();
+  const relicsOf = (uid: string) => all<{ id: string; no: number }>('SELECT relic AS id, no FROM relics WHERE user_id = ? ORDER BY earned_at, rowid', uid).map((x) => ({ id: x.id, no: x.no }));
+  const giveRelic = (uid: string, relic: (typeof RELICS)[number]) => tx(() => {
+    if (one('SELECT 1 FROM relics WHERE user_id = ? AND relic = ?', uid, relic)) return;
+    const no = Number(one<{ v: string }>('SELECT v FROM kv WHERE k = ?', 'relic_no:' + relic)?.v ?? 0) + 1; // counted apart from the rows, so a number is never handed out twice
+    run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'relic_no:' + relic, String(no));
+    run('INSERT INTO relics (user_id, relic, no, earned_at) VALUES (?,?,?,?)', uid, relic, no, now());
+    run('UPDATE users SET relic_worn = ? WHERE id = ? AND relic_worn IS NULL', relic, uid);
+  });
+  /** Looked at when somebody opens the app. Like the badges, only on a server that has said which phase it is in. */
+  const earnRelics = (uid: string) => {
+    if (!phase() || one('SELECT 1 FROM users WHERE id = ? AND ephemeral = 1', uid)) return;
+    if (now() < Number(one<{ v: string }>("SELECT v FROM kv WHERE k = 'relic_until:frostfall'")?.v ?? FROSTFALL_ENDS)) giveRelic(uid, 'frostfall');
+    if (one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(*) FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = c.id AND m.user_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, officialId() ?? '', EMBER_FRIENDS)) giveRelic(uid, 'founders-ember');
+  };
   for (const a of all<any>("SELECT id, is_admin FROM users WHERE is_bot = 0 AND (is_admin = 1) != (',' || badges || ',' LIKE '%,staff,%')")) setBadge(a.id, 'staff', !!a.is_admin);
   function joinOfficial(uid: string) {
     newcomerBadges(uid);
@@ -489,6 +525,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid); run('DELETE FROM identities WHERE user_id = ?', uid); run('DELETE FROM mail_codes WHERE user_id = ?', uid);
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
+    run('DELETE FROM relics WHERE user_id = ?', uid); run('DELETE FROM member_images WHERE user_id = ?', uid);
     run('DELETE FROM community_requests WHERE user_id = ?', uid); run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid); shelf.drop(uid);
     for (const t of ['saved_messages', 'thread_follows', 'event_rsvps', 'guide_keepers', 'reminders', 'front_done']) run(`DELETE FROM ${t} WHERE user_id = ?`, uid);
@@ -987,7 +1024,49 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'POST' && path === '/logout') { run('DELETE FROM sessions WHERE token_hash = ?', user.token_hash); dropSessionSockets(user.token_hash); return [200, { ok: true }]; }
     if (method === 'GET' && path === '/me' && !user.is_bot) keepSession(user.token_hash, user.id);
     if (method === 'GET' && path === '/me') { const p = phase(); if (p && !user.is_bot) setBadge(user.id, p); } // being here is what earns it
+    if (method === 'GET' && path === '/me' && !user.is_bot) earnRelics(user.id);
     if (method === 'GET' && path === '/me') return [200, { user: me(fullUser()) }];
+    if (method === 'PUT' && path === '/me/colors') {
+      const c = (await jbody(req)).colors;
+      if (c !== null && !(Array.isArray(c) && c.length === 2 && c.every((x) => typeof x === 'string' && /^#[0-9a-fA-F]{6}$/.test(x)))) throw new HttpError(400, 'two colours like #5B86FF, or none');
+      run('UPDATE users SET colors = ? WHERE id = ?', c ? c.join(',') : null, user.id);
+      return [200, { colors: c }];
+    }
+    // ---- emoji, stickers and sounds from any of your runes, anywhere ----
+    if (method === 'GET' && path === '/me/emojis') return [200, { emojis: all<any>('SELECT e.id, e.name, e.sticker, e.community_id AS communityId FROM emojis e JOIN members m ON m.community_id = e.community_id AND m.user_id = ? ORDER BY e.community_id, e.name', user.id).map((e) => ({ ...e, sticker: !!e.sticker })) }];
+    if (method === 'GET' && path === '/me/sounds') return [200, { sounds: all('SELECT s.id, s.name, s.community_id AS communityId, c.name AS rune FROM sounds s JOIN communities c ON c.id = s.community_id JOIN members m ON m.community_id = s.community_id AND m.user_id = ? ORDER BY c.name, s.name', user.id) }];
+    if (method === 'PUT' && path === '/me/join-sound') {
+      const id = (await jbody(req)).soundId;
+      if (id !== null && !one('SELECT 1 FROM sounds s JOIN members m ON m.community_id = s.community_id AND m.user_id = ? WHERE s.id = ?', user.id, String(id))) throw new HttpError(404, 'no such sound');
+      run('UPDATE users SET join_sound = ? WHERE id = ?', id === null ? null : String(id), user.id);
+      return [200, { joinSound: id }];
+    }
+    // Somebody in a rune takes one of its emoji somewhere else. From then on the people there can see it; nobody else can.
+    if (method === 'POST' && m(`/channels/${ID}/borrow`)) {
+      const ch = channelFor(r![1], user.id), ids = (await jbody(req)).ids;
+      if (!chanAccess(ch, user.id, 'send')) throw new HttpError(403, 'you cannot post here');
+      if (!Array.isArray(ids) || ids.length > 30) throw new HttpError(400, 'bad list');
+      lim(`borrow:${user.id}`, 120, 60_000);
+      for (const id of ids) borrow(String(id), ch.community_id, user.id);
+      return [200, { ok: true }];
+    }
+    if (method === 'PUT' && m(`/communities/${ID}/me/image`)) {
+      requireRole(r![1], user.id, 'member'); assertCommunity(r![1]); lim(`img:${user.id}`, 10, 60_000);
+      const { buf, mime } = await profilePicture(req, 'avatar');
+      run('INSERT OR REPLACE INTO member_images (community_id, user_id, mime, data, updated_at) VALUES (?,?,?,?,?)', r![1], user.id, mime, buf, now());
+      broadcast(r![1], { type: 'avatar', userId: user.id });
+      return [200, { updatedAt: now() }];
+    }
+    if (method === 'DELETE' && m(`/communities/${ID}/me/image`)) {
+      requireRole(r![1], user.id, 'member'); run('DELETE FROM member_images WHERE community_id = ? AND user_id = ?', r![1], user.id);
+      broadcast(r![1], { type: 'avatar', userId: user.id }); return [200, { ok: true }];
+    }
+    if (method === 'PUT' && path === '/me/relic') {
+      const want = (await jbody(req)).relic;
+      if (want !== null && !one('SELECT 1 FROM relics WHERE user_id = ? AND relic = ?', user.id, String(want))) throw new HttpError(400, 'you do not have that relic');
+      run('UPDATE users SET relic_worn = ? WHERE id = ?', want === null ? '' : String(want), user.id);
+      return [200, { relic: want === null ? null : String(want) }];
+    }
     if (method === 'PUT' && path === '/me/status') {
       const s = (await jbody(req)).status;
       const status = s == null || s === '' ? null : str(s, 1, 80, 'status');
@@ -1069,16 +1148,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- custom roles ----
     if (method === 'GET' && m(`/communities/${ID}/roles`)) {
       requireRole(r![1], user.id, 'member');
-      return [200, { roles: all<any>('SELECT id, name, color, perms, position, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map(({ self_assign, ...x }) => ({ ...x, selfAssign: !!self_assign, perms: x.perms ? x.perms.split(',') : [] })), mine: roleIdsOf(r![1], user.id), perms: PERMS }];
+      return [200, { roles: all<any>('SELECT id, name, color, icon, perms, position, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map(({ self_assign, ...x }) => ({ ...x, selfAssign: !!self_assign, perms: x.perms ? x.perms.split(',') : [] })), mine: roleIdsOf(r![1], user.id), perms: PERMS }];
     }
     if (method === 'POST' && m(`/communities/${ID}/roles`)) {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM roles WHERE community_id = ?', r![1])!.n >= 25) throw new HttpError(400, 'role limit reached');
-      const b = await jbody(req), name = str(b.name, 1, 32, 'name'), color = roleColor(b.color), perms = rolePerms(b.perms), id = randomUUID(), selfAssign = b.selfAssign === true;
+      const b = await jbody(req), name = str(b.name, 1, 32, 'name'), color = roleColor(b.color), icon = roleIcon(b.icon), perms = rolePerms(b.perms), id = randomUUID(), selfAssign = b.selfAssign === true;
       if (selfAssign && perms) throw new HttpError(400, SELF_ASSIGN_PERMS);
-      run('INSERT INTO roles (id, community_id, name, color, perms, position, self_assign) VALUES (?,?,?,?,?,?,?)', id, r![1], name, color, perms, 1e6, selfAssign ? 1 : 0);
+      run('INSERT INTO roles (id, community_id, name, color, icon, perms, position, self_assign) VALUES (?,?,?,?,?,?,?,?)', id, r![1], name, color, icon, perms, 1e6, selfAssign ? 1 : 0);
       audit(r![1], user.id, 'role.create', id, name); broadcast(r![1], { type: 'layout', communityId: r![1] });
-      return [201, { id, name, color, perms: perms ? perms.split(',') : [] }];
+      return [201, { id, name, color, icon, perms: perms ? perms.split(',') : [] }];
     }
     if ((method === 'PATCH' || method === 'DELETE') && m(`/roles/${ID}`)) {
       const ro = one<any>('SELECT * FROM roles WHERE id = ?', r![1]);
@@ -1089,7 +1168,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         const b = await jbody(req);
         const perms = b.perms === undefined ? ro.perms : rolePerms(b.perms), selfAssign = b.selfAssign === undefined ? !!ro.self_assign : b.selfAssign === true;
         if (selfAssign && perms) throw new HttpError(400, SELF_ASSIGN_PERMS);
-        run('UPDATE roles SET name = ?, color = ?, perms = ?, self_assign = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), perms, selfAssign ? 1 : 0, ro.id);
+        run('UPDATE roles SET name = ?, color = ?, icon = ?, perms = ?, self_assign = ? WHERE id = ?', b.name === undefined ? ro.name : str(b.name, 1, 32, 'name'), b.color === undefined ? ro.color : roleColor(b.color), b.icon === undefined ? ro.icon : roleIcon(b.icon), perms, selfAssign ? 1 : 0, ro.id);
         audit(ro.community_id, user.id, 'role.update', ro.id, ro.name);
       }
       clearCalls(ro.community_id);
@@ -1138,7 +1217,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       requireRole(r![1], user.id, 'member'); assertCommunity(r![1]);
       const c = one<any>('SELECT rules, welcome, rules_required_at, questions, verification FROM communities WHERE id = ?', r![1])!;
       const mm = one<any>('SELECT joined_at, rules_accepted_at FROM members WHERE community_id = ? AND user_id = ?', r![1], user.id)!;
-      const picks = all<any>("SELECT id, name, color FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = '' ORDER BY position, rowid", r![1]);
+      const picks = all<any>("SELECT id, name, color, icon FROM roles WHERE community_id = ? AND self_assign = 1 AND perms = '' ORDER BY position, rowid", r![1]);
       const have = new Set(roleIdsOf(r![1], user.id));
       return [200, { newMember: role(r![1], user.id) === 'member' && mm.joined_at > now() - 3600_000, front: front.hasSteps(r![1], user.id), pickRoles: picks.map((x) => ({ ...x, mine: have.has(x.id) })), questions: (JSON.parse(c.questions) as any[]).map((q) => ({ ...q, options: q.options.filter((o: any) => picks.some((x) => x.id === o.roleId)) })).filter((q) => q.options.length), verification: c.verification, rules: c.rules, welcome: c.welcome, required: !!c.rules_required_at, mustAccept: !!c.rules_required_at && mm.joined_at >= c.rules_required_at && !mm.rules_accepted_at && role(r![1], user.id) === 'member' }];
     }
@@ -1202,7 +1281,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!/^[A-Za-z0-9_]{2,32}$/.test(name)) throw new HttpError(400, 'sound names are 2 to 32 letters, numbers or underscores');
       const buf = await readBody(req, 200 * 1024), mime = sniffAudio(buf);
       if (!mime) throw new HttpError(415, 'sounds must be MP3, OGG, WAV or WebM audio up to 200 KB');
-      if (one<any>('SELECT COUNT(*) AS n FROM sounds WHERE community_id = ?', r![1]).n >= 20) throw new HttpError(400, 'a rune can have at most 20 sounds');
+      if (one<any>('SELECT COUNT(*) AS n FROM sounds WHERE community_id = ?', r![1]).n >= 48) throw new HttpError(400, 'a rune can have at most 48 sounds');
       if (one('SELECT 1 FROM sounds WHERE community_id = ? AND name = ?', r![1], name)) throw new HttpError(409, 'a sound with that name already exists');
       const id = randomUUID();
       run('INSERT INTO sounds (id, community_id, name, mime, data, created_by, created_at) VALUES (?,?,?,?,?,?,?)', id, r![1], name, mime, buf, user.id, now());
@@ -1216,7 +1295,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/sounds/${ID}`)) {
       const x = one<any>('SELECT community_id, mime, data FROM sounds WHERE id = ?', r![1]);
-      if (!x || !role(x.community_id, user.id)) throw new HttpError(404, 'not found');
+      if (!x || !maySee(r![1], x.community_id, user.id)) throw new HttpError(404, 'not found');
       return { raw: true, status: 200, headers: { 'content-type': x.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' }, body: Buffer.from(x.data) };
     }
     if (m(`/channels/${ID}/apps`) && ['GET','POST','DELETE'].includes(method)) {
@@ -1570,9 +1649,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (kind !== 'avatar' && kind !== 'banner') throw new HttpError(400, 'kind must be avatar or banner');
       if (method === 'DELETE') { run('DELETE FROM user_images WHERE user_id = ? AND kind = ?', user.id, kind); for (const c of all<{ community_id: string }>('SELECT community_id FROM members WHERE user_id = ?', user.id)) broadcast(c.community_id, { type: 'avatar', userId: user.id }); return [200, { ok: true }]; }
       lim(`img:${user.id}`, 10, 60_000);
-      const buf = await readBody(req, kind === 'avatar' ? 512 * 1024 : 1024 * 1024);
-      const mime = sniffImage(buf);
-      if (!mime) throw new HttpError(415, 'image must be PNG, JPEG, GIF or WebP');
+      const { buf, mime } = await profilePicture(req, kind);
       run('INSERT INTO user_images (user_id, kind, mime, data, updated_at) VALUES (?,?,?,?,?) ON CONFLICT(user_id, kind) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at', user.id, kind, mime, buf, now());
       for (const c of all<{ community_id: string }>('SELECT community_id FROM members WHERE user_id = ?', user.id)) broadcast(c.community_id, { type: 'avatar', userId: user.id });
       return [200, { updatedAt: now() }];
@@ -1581,7 +1658,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const kind = url.searchParams.get('kind') === 'banner' ? 'banner' : 'avatar';
       // visible to yourself and to anyone you share a community or friendship with
       if (r![1] !== user.id && !shares(user.id, r![1]) && !one('SELECT 1 FROM friendships WHERE user_a = ? AND user_b = ?', ...pair(user.id, r![1]))) throw new HttpError(404, 'not found');
-      const img = one<any>('SELECT mime, data FROM user_images WHERE user_id = ? AND kind = ?', r![1], kind);
+      const at = url.searchParams.get('community'); // their picture in one rune, for the people in it
+      const img = (kind === 'avatar' && at && role(at, user.id) ? one<any>('SELECT mime, data FROM member_images WHERE community_id = ? AND user_id = ?', at, r![1]) : undefined)
+        ?? one<any>('SELECT mime, data FROM user_images WHERE user_id = ? AND kind = ?', r![1], kind);
       if (!img) throw new HttpError(404, 'not found');
       return { raw: true, status: 200, headers: { 'content-type': img.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=300', 'x-content-type-options': 'nosniff' }, body: Buffer.from(img.data) };
     }
@@ -1652,7 +1731,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && path === '/me/files') { // how much room somebody's files take, and which take the most
       const files = all<any>('SELECT a.id, a.name, a.mime, a.size, a.created_at AS createdAt, a.message_id AS messageId, a.channel_id AS channelId FROM attachments a JOIN messages m ON m.id = a.message_id WHERE a.uploader_id = ? AND m.author_id = ? AND m.deleted = 0 ORDER BY a.size DESC LIMIT 100', user.id, user.id).filter((f) => { try { channelFor(f.channelId, user.id); return true; } catch { return false; } }).slice(0, 40);
-      return [200, { used: one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n, limit: USER_QUOTA, files }];
+      return [200, { used: one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n, limit: isGuest(user.id) ? USER_QUOTA : BIG_QUOTA, files }];
     }
     if (method === 'POST' && path === '/me/device-links') {
       if (user.is_bot) throw new HttpError(403, 'not for bots');
@@ -1689,6 +1768,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         connectedApps: all('SELECT a.name, t.scopes, t.created_at, t.expires_at FROM oauth_tokens t JOIN oauth_apps a ON a.id = t.app_id WHERE t.user_id = ?', user.id),
         communityBadgeRequests: all('SELECT community_id, kind, about, links, status, note, created_at, decided_at FROM community_requests WHERE user_id = ?', user.id),
         verificationRequests: all('SELECT kind, about, links, status, note, created_at, decided_at FROM verify_requests WHERE user_id = ?', user.id),
+        relics: relicsOf(user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         savedMessages: all('SELECT message_id, saved_at FROM saved_messages WHERE user_id = ?', user.id),
         lockedShelf: !!one('SELECT 1 FROM shelves WHERE user_id = ?', user.id), // collections and notes; the browser adds what it can read
@@ -1715,15 +1795,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { ok: true }];
     }
     if (method === 'GET' && m('/users/([A-Za-z0-9_]{3,32})')) {
-      const u = one<any>('SELECT id, username, is_bot, bio, badges, display_name, pronouns, created_at, og_no, status, presence FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
+      const u = one<any>('SELECT id, username, is_bot, bio, badges, display_name, pronouns, created_at, og_no, relic_worn, colors, status, presence FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
       if (!u) throw new HttpError(404, 'not found');
       // When they joined a community is only told to its members; anyone else gets nothing, not even that it exists.
       const at = url.searchParams.get('community'), shared = at ? one<any>("SELECT c.name, t.joined_at FROM communities c JOIN members t ON t.community_id = c.id AND t.user_id = ? JOIN members mine ON mine.community_id = c.id AND mine.user_id = ? WHERE c.id = ? AND c.kind = 'community'", u.id, user.id, at) : null;
       const f = u.id === user.id ? null : one<any>('SELECT requester, status, hidden FROM friendships WHERE user_a = ? AND user_b = ?', ...pair(user.id, u.id));
       const friend = !f ? null : f.status === 'accepted' ? 'yes' : f.requester === user.id ? 'asked' : f.hidden ? null : 'asks'; // a request that is kept from them stays kept from them here too
       const both = u.id === user.id ? [] : all<any>("SELECT c.name FROM communities c JOIN members x ON x.community_id = c.id AND x.user_id = ? JOIN members y ON y.community_id = c.id AND y.user_id = ? WHERE c.kind = 'community' AND c.id != ? ORDER BY c.name LIMIT 6", user.id, u.id, officialId() ?? '').map((c) => c.name), near = u.id === user.id || shares(user.id, u.id);
-      const roles = shared ? all<any>('SELECT r.name, r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? ORDER BY r.position, r.rowid LIMIT 12', at, u.id) : [];
-      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, og: badgeList(u.badges).includes('og') ? u.og_no : null, friend, both, roles, online: near && u.presence !== 'invisible' && online.has(u.id), mode: near && u.presence !== 'invisible' ? u.presence : 'online', status: near ? u.status : null, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
+      const roles = shared ? all<any>('SELECT r.name, r.color, r.icon FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? ORDER BY r.position, r.rowid LIMIT 12', at, u.id) : [];
+      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, og: badgeList(u.badges).includes('og') ? u.og_no : null, friend, both, roles, online: near && u.presence !== 'invisible' && online.has(u.id), mode: near && u.presence !== 'invisible' ? u.presence : 'online', status: near ? u.status : null, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), relic: u.relic_worn || null, relics: relicsOf(u.id), colors: u.colors ? u.colors.split(',') : null, avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
     }
     // ---- badges and verification ----
     if (method === 'GET' && path === '/badges') return [200, { phase: phase(), og: ogOpen() }];
@@ -1835,7 +1915,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const name = str(b.name, 1, 64, 'name');
       const cid = randomUUID(), chid = randomUUID(), t = now();
       const enc = b.encrypted === false ? 0 : 1; // new communities are end-to-end encrypted unless the creator opts out
-      let tpl: { sections: { category: string | null; channels: Layout['sections'][0]['channels'] }[]; roles?: { name: string; color: string; perms: string; selfAssign: boolean }[] } | undefined =
+      let tpl: { sections: { category: string | null; channels: Layout['sections'][0]['channels'] }[]; roles?: { name: string; color: string; icon?: string; perms: string; selfAssign: boolean }[] } | undefined =
         typeof b.template === 'string' ? COMMUNITY_TEMPLATES.find((x) => x.id === b.template) : undefined;
       if (typeof b.templateCode === 'string' && b.templateCode) { const saved = one<any>('SELECT data FROM saved_templates WHERE code = ?', b.templateCode); if (!saved) throw new HttpError(400, 'unknown template'); tpl = JSON.parse(saved.data); }
       else if (typeof b.discordTemplate === 'string' && b.discordTemplate) tpl = (await discordLayout(b.discordTemplate)).layout;
@@ -1856,7 +1936,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
             for (const [who, view, send] of extra?.overrides ?? []) run('INSERT INTO channel_overrides (channel_id, role_id, view, send) VALUES (?,?,?,?)', id, who === 'everyone' ? who : roleIds[who], view, send);
           });
         });
-        (tpl?.roles ?? []).forEach((ro, i) => run('INSERT INTO roles (id, community_id, name, color, perms, position, self_assign) VALUES (?,?,?,?,?,?,?)', roleIds[i], cid, ro.name, ro.color, ro.selfAssign ? '' : ro.perms, i, ro.selfAssign ? 1 : 0));
+        (tpl?.roles ?? []).forEach((ro, i) => run('INSERT INTO roles (id, community_id, name, color, icon, perms, position, self_assign) VALUES (?,?,?,?,?,?,?,?)', roleIds[i], cid, ro.name, ro.color, ro.icon ?? '', ro.selfAssign ? '' : ro.perms, i, ro.selfAssign ? 1 : 0));
       });
       return [201, { id: cid, name, role: 'owner', e2ee: !!enc, ready: false, channels: channelsOf(cid, user.id) }];
     }
@@ -1879,7 +1959,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         ...cats.map((k) => ({ category: k.name, channels: chans.filter((c) => c.category_id === k.id).map((c) => [c.name, c.kind]) }))].filter((x) => x.channels.length || x.category).slice(0, 30);
       if (!sections.some((x) => x.channels.length)) throw new HttpError(400, 'nothing to save');
       if (!sections[0].channels.length) { const firstWith = sections.findIndex((x) => x.channels.length); sections.unshift(...sections.splice(firstWith, 1)); }
-      const roles = all<any>('SELECT name, color, perms, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map((x) => ({ name: x.name, color: x.color, perms: x.perms, selfAssign: !!x.self_assign }));
+      const roles = all<any>('SELECT name, color, icon, perms, self_assign FROM roles WHERE community_id = ? ORDER BY position, rowid', r![1]).map((x) => ({ name: x.name, color: x.color, icon: x.icon, perms: x.perms, selfAssign: !!x.self_assign }));
       const name = one<any>('SELECT name FROM communities WHERE id = ?', r![1])!.name;
       const code = one<any>('SELECT code FROM saved_templates WHERE community_id = ?', r![1])?.code ?? randomBytes(9).toString('base64url');
       run('INSERT INTO saved_templates (code, community_id, name, data, created_by, created_at) VALUES (?,?,?,?,?,?) ON CONFLICT(community_id) DO UPDATE SET name = excluded.name, data = excluded.data, created_by = excluded.created_by, created_at = excluded.created_at',
@@ -1933,8 +2013,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       assertCommunity(r![1]); requireRole(r![1], user.id, 'admin');
       const b = await jbody(req);
       if (b.name !== undefined) { const name = str(b.name, 1, 64, 'name'), had = one<any>('SELECT name, badge FROM communities WHERE id = ?', r![1])!;
-        if (had.badge && name !== had.name) throw new HttpError(409, 'The name was checked when this rune got its badge. Give up the badge first, then rename it and apply again');
-        if (name !== had.name) decent(name); run('UPDATE communities SET name = ? WHERE id = ?', name, r![1]); }
+        const drops = !!had.badge && name !== had.name;
+        if (drops && b.dropBadge !== true) throw new HttpError(409, 'The name was checked when this rune got its badge. Give up the badge first, then rename it and apply again', { badge: true });
+        if (drops) { requireRole(r![1], user.id, 'owner'); if (r![1] === officialId()) throw new HttpError(403, 'This rune keeps its name'); }
+        if (name !== had.name) decent(name); run('UPDATE communities SET name = ? WHERE id = ?', name, r![1]);
+        if (drops) { run('UPDATE communities SET badge = NULL WHERE id = ?', r![1]); audit(r![1], user.id, 'community.badge.dropped', undefined, had.badge); broadcast(r![1], { type: 'layout', communityId: r![1] }); } }
       if (b.description !== undefined) run('UPDATE communities SET description = ? WHERE id = ?', b.description === null || b.description === '' ? null : str(b.description, 1, 300, 'description'), r![1]);
       if (b.public && isE2eeCommunity(r![1])) throw new HttpError(400, 'encrypted runes cannot be public: nobody outside can be let in without a member adding them');
       if (b.public !== undefined) { requireRole(r![1], user.id, 'owner'); run('UPDATE communities SET public = ? WHERE id = ?', b.public ? 1 : 0, r![1]); audit(r![1], user.id, 'community.public', undefined, String(!!b.public)); }
@@ -2108,8 +2191,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/communities/${ID}/members`)) {
       requireRole(r![1], user.id, 'member');
-      return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, u.bio, u.display_name, u.presence, u.created_at, m.nickname, m.role, m.joined_at, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
-        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, roleIds: roleIdsOf(r![1], x.id), color: one<any>("SELECT r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.color != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.color ?? null, bio: x.bio ?? null, displayName: x.display_name ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, joinedAt: x.joined_at, createdAt: x.created_at, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
+      return [200, { members: all<any>('SELECT u.id, u.username, u.status, u.is_bot, u.badges, u.relic_worn, u.bio, u.display_name, u.presence, u.created_at, m.nickname, m.role, m.joined_at, m.timeout_until FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', r![1])
+        .map((x) => ({ id: x.id, username: x.username, status: x.status, bot: !!x.is_bot, badges: badgeList(x.badges), relic: x.relic_worn || null, runeAvatar: one<any>('SELECT updated_at FROM member_images WHERE community_id = ? AND user_id = ?', r![1], x.id)?.updated_at ?? null, avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", x.id)?.updated_at ?? null, roleIds: roleIdsOf(r![1], x.id), color: one<any>("SELECT r.color FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.color != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.color ?? null, roleIcon: one<any>("SELECT r.icon FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? AND r.icon != '' ORDER BY r.position, r.rowid LIMIT 1", r![1], x.id)?.icon ?? null, bio: x.bio ?? null, displayName: x.display_name ?? null, nickname: x.nickname ?? null, mode: x.presence === 'invisible' ? 'online' : x.presence, role: x.role, joinedAt: x.joined_at, createdAt: x.created_at, online: online.has(x.id) && x.presence !== 'invisible', timeoutUntil: x.timeout_until })) }];
     }
     if ((method === 'DELETE' || method === 'POST') && m(`/communities/${ID}/members/${ID}(/ban)?`)) {
       const [, cid, target, ban] = r!;
@@ -2724,7 +2807,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const encrypted = commKind(ch.community_id) !== 'community' || isE2eeCommunity(ch.community_id);
       lim(`up:${user.id}`, 20, 60_000);
       // Encrypted conversations: the client encrypts the image before upload, so the server stores an opaque blob and cannot inspect it.
-      const buf = await readBody(req, encrypted ? MAX_UPLOAD + 1024 : MAX_UPLOAD);
+      const most = isGuest(user.id) ? MAX_UPLOAD : BIG_UPLOAD, quota = isGuest(user.id) ? USER_QUOTA : BIG_QUOTA;
+      const buf = await readBody(req, encrypted ? most + 1024 : most);
+      if (buf.length > MAX_UPLOAD && opts.dataDir) { const d = statfsSync(opts.dataDir); if (d.bavail * d.bsize < DISK_SPARE) throw new HttpError(507, 'The server is low on space, so only files up to 25 MB are accepted for now'); }
       const audio = encrypted ? null : sniffAudio(buf);
       const mp4 = !encrypted && isMp4(buf);
       const mime = encrypted ? 'application/octet-stream' : sniffImage(buf) ?? (mp4 ? (String(req.headers['content-type']).startsWith('audio/') || isM4a(buf) ? 'audio/mp4' : 'video/mp4') :
@@ -2732,7 +2817,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!mime) throw new HttpError(415, 'You can send photos, videos, audio, PDFs, text and Office documents');
       if (encrypted && buf.length < 29) throw new HttpError(400, 'invalid encrypted upload');
       const used = one<{ n: number }>('SELECT COALESCE(SUM(size), 0) AS n FROM attachments WHERE uploader_id = ?', user.id)!.n;
-      if (used + buf.length > USER_QUOTA) throw new HttpError(413, 'Your 500 MB for files are full. Delete some of your files to make room', { full: true });
+      if (used + buf.length > quota) throw new HttpError(413, 'Your space for files is full. Delete some of your files to make room', { full: true });
       if (!blobs) { const d = await statfs(uploadDir).catch(() => null); if (d && d.bavail * d.bsize < Math.min(KEEP_FREE, d.blocks * d.bsize * .05)) throw new HttpError(507, 'the server is running out of space for files'); }
       const id = randomUUID();
       const asked = (url.searchParams.get('name') ?? 'image').replace(/[^\p{L}\p{M}\p{N}_. ()-]+/gu, '_'), end = isMedia(mime) ? '' : asked.slice(asked.lastIndexOf('.'));
@@ -2740,7 +2825,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const commit = () => tx(() => {
         if (authUser(auth)?.id !== user.id) throw new HttpError(401,'Session expired');
         channelFor(ch.id,user.id);
-        if (one('SELECT COALESCE(SUM(size),0) AS n FROM attachments WHERE uploader_id=?',user.id).n+buf.length > USER_QUOTA)
+        if (one('SELECT COALESCE(SUM(size),0) AS n FROM attachments WHERE uploader_id=?',user.id).n+buf.length > quota)
           throw new HttpError(413,'Your 500 MB for files are full. Delete some of your files to make room',{full:true});
         const side = (k: string) => { const n = Number(url.searchParams.get(k)); return !encrypted && Number.isInteger(n) && n > 0 && n <= 30_000 ? n : null; }, w = side('w'), h = side('h');
         run('INSERT INTO attachments (id,uploader_id,channel_id,name,mime,size,created_at,backend,w,h) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -2817,15 +2902,16 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (poll.endsAt <= now()) throw new HttpError(409,'voting has ended');
         if (!chanAccess(ch,user.id,'send') || one('SELECT 1 FROM members WHERE community_id=? AND user_id=? AND timeout_until>?',ch.community_id,user.id,now())) throw new HttpError(403,'cannot vote here');
       }
-      const custom = /^:([A-Za-z0-9_]{2,32}):$/.exec(emoji);
-      if (custom) { if (!one('SELECT 1 FROM emojis WHERE community_id = ? AND name = ?', ch.community_id, custom[1])) throw new HttpError(400, 'unknown custom emoji'); }
+      const custom = /^:([A-Za-z0-9_]{2,32}):$/.exec(emoji), far = /^<:([A-Za-z0-9_]{2,32}):([0-9a-f-]{36})>$/.exec(emoji);
+      if (far) { if (method === 'PUT' && !one('SELECT 1 FROM emojis e JOIN borrowed b ON b.item_id = e.id AND b.community_id = ? WHERE e.id = ? AND e.name = ?', ch.community_id, far[2], far[1])) throw new HttpError(400, 'unknown custom emoji'); }
+      else if (custom) { if (!one('SELECT 1 FROM emojis WHERE community_id = ? AND name = ?', ch.community_id, custom[1])) throw new HttpError(400, 'unknown custom emoji'); }
       else if (!/^[^\s\p{C}]{1,16}$/u.test(emoji) || !/\p{Extended_Pictographic}|\p{Regional_Indicator}|^[0-9#*]\uFE0F?\u20E3$/u.test(emoji)) throw new HttpError(400, 'invalid emoji'); // keycaps (1️⃣) are valid; polls use them
       if (method === 'PUT') {
         if (one<{ n: number }>('SELECT COUNT(DISTINCT emoji) AS n FROM reactions WHERE message_id = ?', msg.id)!.n >= 20 && !one('SELECT 1 FROM reactions WHERE message_id = ? AND emoji = ?', msg.id, emoji)) throw new HttpError(400, 'too many reactions');
         if (poll?.choices.includes(emoji) && !poll.multiple) {
           for (const choice of poll.choices) run('DELETE FROM reactions WHERE message_id=? AND user_id=? AND emoji=?',msg.id,user.id,choice);
         }
-        run('INSERT OR IGNORE INTO reactions (message_id, user_id, emoji) VALUES (?,?,?)', msg.id, user.id, emoji);
+        run('INSERT OR IGNORE INTO reactions (message_id, user_id, emoji, super) VALUES (?,?,?,?)', msg.id, user.id, emoji, url.searchParams.get('super') === '1' ? 1 : 0);
       } else run('DELETE FROM reactions WHERE message_id = ? AND user_id = ? AND emoji = ?', msg.id, user.id, emoji);
       run('UPDATE messages SET rev = ? WHERE id = ?', nextRev(), msg.id);
       const out = msgById(msg.id);
@@ -2867,7 +2953,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const buf = await readBody(req, sticker ? 512 * 1024 : 256 * 1024);
       const mime = sniffImage(buf);
       if (!mime || mime === 'image/jpeg') throw new HttpError(415, sticker ? 'stickers must be PNG, GIF or WebP, up to 512 KB' : 'emoji must be PNG, GIF or WebP, up to 256 KB');
-      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM emojis WHERE community_id = ? AND sticker = ?', r![1], sticker ? 1 : 0)!.n >= (sticker ? 30 : 50)) throw new HttpError(400, sticker ? 'a rune can have at most 30 stickers' : 'a rune can have at most 50 custom emoji');
+      if (one<{ n: number }>('SELECT COUNT(*) AS n FROM emojis WHERE community_id = ? AND sticker = ?', r![1], sticker ? 1 : 0)!.n >= (sticker ? 60 : 200)) throw new HttpError(400, sticker ? 'a rune can have at most 60 stickers' : 'a rune can have at most 200 custom emoji');
       if (one('SELECT 1 FROM emojis WHERE community_id = ? AND name = ?', r![1], name)) throw new HttpError(409, 'an emoji with that name already exists');
       const id = randomUUID();
       run('INSERT INTO emojis (id, community_id, name, mime, data, created_by, created_at, sticker) VALUES (?,?,?,?,?,?,?,?)', id, r![1], name, mime, buf, user.id, now(), sticker ? 1 : 0);
@@ -2885,7 +2971,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     }
     if (method === 'GET' && m(`/emojis/${ID}`)) {
       const e = one<any>('SELECT community_id, mime, data FROM emojis WHERE id = ?', r![1]);
-      if (!e || !role(e.community_id, user.id)) throw new HttpError(404, 'not found'); // membership checked on every download
+      if (!e || !maySee(r![1], e.community_id, user.id)) throw new HttpError(404, 'not found'); // checked on every download
       return { raw: true, status: 200, headers: { 'content-type': e.mime, 'content-security-policy': "default-src 'none'; sandbox", 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff' }, body: Buffer.from(e.data) };
     }
     if (method === 'POST' && m(`/messages/${ID}/report`)) {
@@ -3248,6 +3334,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
             for (const e of room.values()) send(e.ws, { type: 'stage.state', channelId: ch.id, speakers: [...st.speakers], hands: [...st.hands] });
           }
           broadcast(ch.community_id, { type: 'voice.state', channelId: ch.id, users: voiceUsers(ch.id), media: voiceMedia(ch.id) });
+          const hello = m.resume !== true && ch.kind !== 'stage' ? one<{ id: string; community_id: string }>('SELECT s.id, s.community_id FROM users u JOIN sounds s ON s.id = u.join_sound WHERE u.id = ?', c.userId) : undefined;
+          if (hello && role(hello.community_id, c.userId)) { borrow(hello.id, ch.community_id, c.userId); for (const e of room.values()) send(e.ws, { type: 'voice.sound', channelId: ch.id, soundId: hello.id, userId: c.userId }); }
         } else if (m.type === 'voice.leave') voiceLeave(c);
         else if (m.type === 'stage.hand' || m.type === 'stage.speaker') {
           const chId = c.voiceChannel, st = chId ? stage.get(chId) : undefined, room = chId ? voice.get(chId) : undefined;
@@ -3264,8 +3352,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           if (!c.voiceChannel || !c.voiceCommunity) throw new HttpError(400, 'join a voice channel first');
           if (sfu && stage.has(c.voiceChannel) && !stage.get(c.voiceChannel)!.speakers.has(c.userId)) throw new HttpError(403,'only speakers can use the soundboard');
           lim(`sb:${c.userId}`, 1, 2000);
-          const snd = one<any>('SELECT id FROM sounds WHERE id = ? AND community_id = ?', String(m.soundId), c.voiceCommunity);
-          if (!snd) throw new HttpError(404, 'no such sound');
+          const snd = one<any>('SELECT id, community_id FROM sounds WHERE id = ?', String(m.soundId));
+          if (!snd || (snd.community_id !== c.voiceCommunity && !role(snd.community_id, c.userId))) throw new HttpError(404, 'no such sound');
+          borrow(snd.id, c.voiceCommunity, c.userId);
           for (const e of voice.get(c.voiceChannel)?.values() ?? []) send(e.ws, { type: 'voice.sound', channelId: c.voiceChannel, soundId: snd.id, userId: c.userId });
         }
         else if (m.type === 'typing') {
@@ -3374,6 +3463,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function sweepUnsent() { for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE message_id IS NULL AND created_at < ?', now() - 30 * DAY)) { rmFile(a.id); run('DELETE FROM attachments WHERE id = ? AND message_id IS NULL', a.id); } }
   sweepUnsent(); sweepDemo(); const sweepTimer = setInterval(() => { sweepUnsent(); sweepDemo(); try { archiveQuietThreads(); } catch (e) { console.error('thread archive sweep failed', e); } }, 5 * 60_000);
 
+  server.requestTimeout = 20 * 60_000; // 90 MB at under 1 Mbps; Node's five minutes would cut a phone's upload off
   await new Promise<void>((done) => server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', done));
   const port = (server.address() as { port: number }).port; let stopped: Promise<void> | undefined;
   return {

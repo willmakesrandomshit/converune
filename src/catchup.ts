@@ -12,7 +12,7 @@ CREATE INDEX IF NOT EXISTS thread_follows_channel ON thread_follows(channel_id);
 `;
 const SAVED = 500, WINDOW = 14 * 86_400_000, SCAN = 20_000;
 export function createCatchup(d: Deps, upcoming: (uid: string) => unknown[], rolesOf: (cid: string, uid: string) => string[]) {
-  const line = (m: any) => (m.deleted ? '' : String(m.content)).replace(/\s+/g, ' ').trim().slice(0, 200), escape = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
+  const line = (m: any) => (m.deleted ? '' : String(m.content)).replace(/<s?(:\w{2,32}:)[0-9a-f-]{36}>/g, '$1').replace(/\s+/g, ' ').trim().slice(0, 200), escape = (s: string) => s.replace(/[\\%_]/g, (c) => '\\' + c);
   const brief = (m: any) => ({ messageId: m.id, channelId: m.channel_id, author: m.via ? JSON.parse(m.via).name : m.username, authorId: m.author_id, at: m.created_at, encrypted: m.ciphertext != null, text: line(m), files: d.one('SELECT COUNT(*) AS n FROM attachments WHERE message_id = ?', m.id).n });
 
   function mentions(uid: string) {

@@ -3,6 +3,7 @@
 const KINDS = [['pictures', 'Pictures and video'], ['files', 'Files'], ['links', 'Links'], ['pinned', 'Pinned']], isPicture = (a) => /^(image|video)\//.test(a.mime), IDLE = 5 * 60_000;
 /** Addresses in a message, each once, without the punctuation that ends a sentence. */
 export const linksIn = (text) => [...new Set((text.match(/https?:\/\/[^\s<>"']+/gi) ?? []).map((u) => { u = u.replace(/[.,;:!?*_~|]+$/, ''); while (u.endsWith(')') && u.split(')').length > u.split('(').length) u = u.slice(0, -1); return u; }).filter((u) => URL.canParse(u) && new URL(u).hostname))];
+const read = (s) => s.replace('\u200b', '').replace(/<s?(:\w{2,32}:)[0-9a-f-]{36}>/g, '$1'); // an emoji from another rune in plain words
 export const keeps = (kind, m) => (kind === 'pictures' ? m.attachments.some(isPicture) : kind === 'files' ? m.attachments.some((a) => !isPicture(a)) : kind === 'links' ? !!linksIn(m.content).length : !!m.pinned);
 const day = (v) => (/^\d{4}-\d\d-\d\d$/.test(v) ? Date.parse(v) : NaN);
 /** The same words the server understands in open runes. */
@@ -11,7 +12,7 @@ export function matcher(q, channelName) {
     if (val && key === 'from') return (m) => m.author?.toLowerCase() === val.replace(/^@/, ''); if (val && key === 'in') return (m) => channelName(m.channelId)?.toLowerCase() === val.replace(/^#/, ''); if (val && key === 'mentions') return (m) => m.content.toLowerCase().includes('@' + val.replace(/^@/, ''));
     if (key === 'has' && ['image', 'audio', 'video', 'file'].includes(val)) return (m) => m.attachments.some((a) => val === 'file' || a.mime.startsWith(val + '/')); if (term === 'has:link') return (m) => /https?:\/\//i.test(m.content);
     if (key === 'pinned' && /^(true|false)$/.test(val)) return (m) => String(!!m.pinned) === val; if (key === 'before' && !Number.isNaN(day(val))) return (m) => m.createdAt < day(val); if (key === 'after' && !Number.isNaN(day(val))) return (m) => m.createdAt >= day(val);
-    return (m) => m.content.toLowerCase().includes(term); });
+    return (m) => read(m.content).toLowerCase().includes(term); });
   return (m) => tests.every((t) => t(m));
 }
 export function createLibrary(k) {
@@ -32,7 +33,7 @@ export function createLibrary(k) {
   const honest = (h) => el('p', { className: 'fine', textContent: 'Searched on this device only. The server does not see what you look for.' + (h.unread ? ` ${h.unread === 1 ? 'One message' : h.unread + ' messages'} here cannot be read on this device.` : '') + (h.more ? ' Only the newest 20,000 messages are covered.' : '') });
   async function search(gid, q) {
     const h = await gather(gid), fits = matcher(q, where), hits = h.list.filter((m) => shown(m) && fits(m)), box = el('div', {}, honest(h)), list = el('div'); let at = 0;
-    const more = btn('Older results', () => page()), page = () => { list.append(...hits.slice(at, at += 50).map((m) => k.item(el('span', {}, el('b', { textContent: m.author + (where(m.channelId) ? ' in #' + where(m.channelId) : '') + ': ' }), m.content.replace('\u200b', '').slice(0, 160) || m.attachments.map((a) => a.name).join(', ')), btn('Jump', jump(m))))); more.hidden = at >= hits.length; };
+    const more = btn('Older results', () => page()), page = () => { list.append(...hits.slice(at, at += 50).map((m) => k.item(el('span', {}, el('b', { textContent: m.author + (where(m.channelId) ? ' in #' + where(m.channelId) : '') + ': ' }), read(m.content).slice(0, 160) || m.attachments.map((a) => a.name).join(', ')), btn('Jump', jump(m))))); more.hidden = at >= hits.length; };
     box.append(list, more); if (hits.length) page(); else { more.hidden = true; list.textContent = 'Nothing found.'; } return box;
   }
   /** `place`: { id, name, locked }. */
@@ -43,7 +44,7 @@ export function createLibrary(k) {
     const cards = (m) => (kind === 'pictures' ? m.attachments.filter(isPicture).map((a) => { const still = a.mime.startsWith('image/'), b = el('button', { type: 'button', className: 'libpic', title: a.name, 'aria-label': `${still ? 'Picture' : 'Video'} ${a.name} from ${m.author}, ${when(m.createdAt)}. Go to the message`, onclick: jump(m) }, el('span', { textContent: still ? '' : a.name })); if (still) seen.observe(Object.assign(b, { load: () => k.imageUrl(a.id, a.key, a.mime).then((src) => b.replaceChildren(el('img', { src, alt: '' })), () => { b.textContent = 'Not available'; }) })); return b; })
       : kind === 'files' ? m.attachments.filter((a) => !isPicture(a)).map((a) => line(m, k.fileCard(a)))
       : kind === 'links' ? linksIn(m.content).map((u) => line(m, el('a', { href: u, target: '_blank', rel: 'noopener noreferrer nofollow', textContent: u.length > 90 ? u.slice(0, 90) + '…' : u, title: u }), new URL(u).hostname.replace(/^www\./, '')))
-      : [line(m, el('p', { textContent: m.content.replace('\u200b', '').slice(0, 300) || m.attachments.map((a) => a.name).join(', ') }))]);
+      : [line(m, el('p', { textContent: read(m.content).slice(0, 300) || m.attachments.map((a) => a.name).join(', ') }))]);
     const seen = new IntersectionObserver((l) => { for (const x of l) if (x.isIntersecting) { seen.unobserve(x.target); x.target.load(); } }, { rootMargin: '200px' }); // pictures are fetched when they come into view
     let limit = 60;
     function draw() {
