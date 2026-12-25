@@ -37,3 +37,8 @@ Signed desktop and mobile releases (needs paid developer accounts, so not while 
 
 ## Release of 25 December 2026
 Merged with four releases made on `main` meanwhile. Types clean, 210 of 210 server tests, 62 of 62 browser tests. The upgrade, the way back and forward again were rehearsed on a private copy of the real data: no row lost, no broken reference. Not tested: real headsets, real phones, mobile networks.
+
+## Checkpoint, 25 December 2026, evening
+`feat/ascension-3` is merged with `main` at `d62a258`. Types clean, 231 of 231 server tests, 67 of 67 browser tests, desktop unit tests pass. The upgrade, the way back and forward again were rehearsed on made-up data and on a private copy of the real data: no existing row changed, no broken reference. Way back: `d62a258`.
+Not tested: real phones and headsets, push to real devices, mobile networks, the desktop hotkey on a keyboard, Windows and Linux.
+Next step: the owner's approval, then the steps under "How to go live and back" in `docs/NEXT_RELEASE.md`.
