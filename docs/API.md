@@ -165,3 +165,6 @@ For people who may manage channels. `GET /api/communities/:id/access?member=` or
 - `PUT /communities/:id/front/done {step, done}`
 - `GET /invites/:code` and `GET /discover` include `intro`, `topics` and `language`. `GET /discover?q=&topic=&language=` narrows the list.
 - `POST /communities` takes `layout: {sections: [{category, channels: [{name, kind?, from?}]}]}` with a template. `from` is the place in the template, like `"0.1"`.
+
+## Shelf
+`GET /me/shelf` gives `{version, data}`; `PUT /me/shelf {id, version, data}` replaces it. `id` is the vault's, `data` is opaque base64 up to 700,000 characters. 409 with `version` when another device was faster. Other devices get `shelf.changed {version}`.

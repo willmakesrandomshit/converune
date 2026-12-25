@@ -133,7 +133,7 @@ try {
   console.log('channel settings: topic updated live for the other member');
   // quick switcher
   await B.keyboard.press('Control+K'); await B.waitForSelector('dialog[open] .qsi'); await B.keyboard.type('general'); await B.keyboard.press('Enter');
-  await B.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }); assert.ok((await B.textContent('#chtitle'))?.includes('general'));
+  await B.waitForSelector('dialog[open]', { state: 'detached', timeout: 4000 }); await B.waitForSelector('#chtitle:has-text("general")', { timeout: 4000 });
   await B.keyboard.press('Control+/'); await B.waitForSelector('dialog[open] kbd'); await B.keyboard.press('Escape');
   console.log('quick switcher and shortcut list verified');
   // categories, announcement channel, drag-to-reorder

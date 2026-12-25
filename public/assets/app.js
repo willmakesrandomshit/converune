@@ -6,6 +6,7 @@ import { GROUPS, flags, groupOf } from './emoji-groups.js';
 import { prepareFile, sizeOf } from './photo.js';
 import { runeSvg } from './rune.js';
 import { Vault, splitPassword } from './vault.js';
+import { Shelf } from './shelf.js';
 import { aurora } from './aurora.js';
 import { BADGES, besideName, known, pin, COMMUNITY_BADGES, communityPin } from './badges.js';
 import { carry, forgetOld } from './carry.js';
@@ -610,7 +611,7 @@ async function openVault() {
   }
   if (!ok && S.me.passwordSet === false) ok = await v.open({});
   if (ok && keys) await v.relock({ password: keys.password, recovery: keys.newRecovery }).catch(() => {});
-  drawUnlock();
+  drawUnlock(); S.shelf?.load().catch((e) => console.warn('shelf', e?.message));
   if (ok) v.store.history().then((rows) => v.fill(rows)).catch(() => {});
 }
 const drawUnlock = () => { $('#unlockbar span').textContent = S.oldVault ? 'Your saved messages are still locked with your old password.' : 'See your messages on every device.'; $('#unlocknow').textContent = S.oldVault ? 'Unlock' : 'Turn on'; $('#unlockbar').hidden = !S.vault || !!S.vault.key || S.me?.passwordSet === false || Date.now() < Number(localStorage.getItem('cc_unlock_later') || 0); };
@@ -619,7 +620,7 @@ async function unlockOld() {
   const now = S.oldVault, again = async () => {
     closeDlg(); if (!await ask('Start again?', [], { needsOk: true, ok: 'Delete and start again', content: el('p', { textContent: 'This deletes the locked copy of your older encrypted messages. It cannot be undone. Devices that can already read them keep their own copy.' }) })) return;
     try { const { vault } = await api('GET', '/me/vault'); await S.vault._create({ password: now.password }, vault?.id); await opened(); } catch (e) { toast(e.message); }
-  }, opened = async () => { await S.vault.relock({ password: now.password, recovery: now.recovery }); S.oldVault = null; drawUnlock(); vaultTried.clear(); S.vault.store.history().then((rows) => S.vault.fill(rows)).catch(() => {}); if (S.chan?.e2ee) await rebuild(); toast('Done. Your messages follow you now'); };
+  }, opened = async () => { await S.vault.relock({ password: now.password, recovery: now.recovery }); S.oldVault = null; drawUnlock(); S.shelf?.load().catch(() => {}); vaultTried.clear(); S.vault.store.history().then((rows) => S.vault.fill(rows)).catch(() => {}); if (S.chan?.e2ee) await rebuild(); toast('Done. Your messages follow you now'); };
   const v = await ask('Unlock your saved messages', [{ name: 'old', label: 'Your old password, or your recovery code', type: 'password' }], { ok: 'Unlock', content: el('div', {}, el('p', { className: 'fine', textContent: 'They were locked with your old password, which this server does not have, so it cannot open them for you. Signing in on a device you used before also unlocks them.' }), btn('I have neither', again)) });
   if (!v) return;
   try {
@@ -647,6 +648,7 @@ async function initE2ee() {
     const store = idbStore('concord-e2ee-' + S.me.id) /* legacy name kept so existing keys survive the rename */, put = store.set;
     S.vault = new Vault({ api: (m, p, b) => api(m, p, b), store, userId: S.me.id });
     store.set = (k, v, saved) => { if (!saved && k.startsWith('pt:')) S.vault.keep(k.slice(3), v); return put(k, v); };
+    S.shelf = new Shelf({ api: (m, p, b) => api(m, p, b), vault: S.vault, onChange: takeDrafts });
     S.e2ee = new E2EE({ api: (m, p, b) => api(m, p, b), store, userId: S.me.id });
     await S.e2ee.init(); await openVault().catch((e) => console.warn('saved messages', e));
     localIndex = createIndex(idbStore('converune-index:'+BASE+':'+S.me.id));
@@ -2137,6 +2139,7 @@ function channelMenu(ch) {
   menu('# '+ch.name, el('div', {}, el('label', {}, 'Alert me for', level), el('div',{className:'row'},
     btn('Open chat', () => { closeDlg(); open(ch); }),
     btn('Copy channel link', () => { closeDlg(); copyLink(ch.id); }),
+    S.shelf ? btn(S.shelf.get('pin:' + ch.id) ? 'Remove from Home' : 'Keep on Home', async () => { closeDlg(); (await part('shelf')).pin(ch.id); }) : null,
     btn(prefs.muted.includes(ch.id) ? 'Unmute' : 'Mute', toggle),
     isSnoozed(ch.id) ? btn('End snooze', () => { closeDlg(); delete prefs.snoozed[ch.id]; savePrefs(); drawSidebar(); drawNav(); updateTitle(); }) : btn('Snooze…', () => { closeDlg(); snooze(ch); }),
     btn('Mark as read', async () => { closeDlg(); try { await api('POST',`/channels/${ch.id}/read`,{}); await refresh(); } catch(e) { toast(e.message); } })),
@@ -2217,7 +2220,7 @@ async function loadSaved() { try { const { ids } = await api('GET', '/me/saved')
 async function toggleSaved(m) {
   try {
     if (recalled('saved', m.id)) remember('saved', m.id, null); else if (!savedIds.has(m.id)) { await api('POST', '/me/saved', { messageIds: [m.id] }); savedIds.add(m.id); return toast('Saved. Find it again in Home'); }
-    if (savedIds.has(m.id)) { await api('DELETE', '/me/saved/' + m.id); savedIds.delete(m.id); } toast('Removed');
+    if (savedIds.has(m.id)) { await api('DELETE', '/me/saved/' + m.id); savedIds.delete(m.id); if (S.shelf) (await part('shelf')).forget(m.id); } toast('Removed');
   } catch (e) { toast(e.message); }
 }
 const sure = (title, text, ok) => ask(title, [], { needsOk: true, ok, cancel: 'Keep it', content: el('p', { textContent: text }) });
@@ -2228,10 +2231,10 @@ function sections(text) {
 }
 const kit = { S, api, el, btn, section, ask, menu, toast, closeDlg, navigate, isMuted: (id) => isMuted(id), recall, remember, savedIds, loadSaved, localSaved, placeName: (id) => placeName(id), get outbox() { return outbox; }, requests: () => messageRequests(), friends: () => openFriends(), pick, events: () => events(), copyText: (...a) => copyText(...a), refresh: () => refresh(), importTranscript, saveFile, hasPerm, enter: (ch) => (isVoice(ch.kind) ? joinVoice(ch) : open(ch)), sure, members: (id) => fetchMembers(id), md, sections,
   prefs, savePrefs, themes: THEMES, keys: keysNow, comboOf, visited: () => visited ?? [], openDm: (d) => openDm(d), dmName: (d) => dmName(d), newRune: () => createCommunity(), invite: () => invitePeople(), drawMembers: () => drawMembers(),
-  pickRoles: (id) => pickRoles(id), guide: (id) => guides('view', id), nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
+  known: (id) => placeName(id) !== 'a chat', keepDrafts: () => keepDrafts(), shelf: () => part('shelf'), pickRoles: (id) => pickRoles(id), guide: (id) => guides('view', id), nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const events = async (again) => { if (again && !$('#eventsbox')) return; (await part('events')).show(again); };
@@ -2261,6 +2264,7 @@ async function messageActions(m) {
 !m.deleted && !m.poll && S.mode === 'community' && !S.cur?.e2ee ? btn('Add to a guide', () => { closeDlg(); guides('promote', m); }) : null,
       !m.deleted && answerable() ? btn(live()?.answerId === m.id ? 'Not the answer' : 'Mark as the answer', () => { closeDlg(); setAnswer(live().answerId === m.id ? null : m.id); }) : null,
       btn(recalled('saved', m.id) || savedIds.has(m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); toggleSaved(m); }),
+      S.shelf && !recalled('saved', m.id) ? btn('Collection and note…', async () => { closeDlg(); (await part('shelf')).collect(m); }) : null,
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
       mine && !m.bot && !m.poll && !parseStart(m.content) && !parseJoin(m.content) ? btn('Edit', () => editMessage(m)) : null,
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
@@ -2415,7 +2419,25 @@ function keepDrafts() {
     const all = Object.fromEntries([...drafts].filter(([, d]) => d.text).map(([k, d]) => [k, { text: d.text, reply: d.reply }]));
     if (draftChannel && field.value) all[draftChannel] = { text: field.value, reply: S.replyTo };
     else if (draftChannel) delete all[draftChannel];
+    shareDrafts(all);
     try { if (Object.keys(all).length) sessionStorage.setItem(DRAFT_KEY(), JSON.stringify(all)); else sessionStorage.removeItem(DRAFT_KEY()); } catch {}
+}
+// Unfinished messages on your other devices, if you asked for it. `shared` is what they already know, so only real changes travel and
+// text somebody is typing here is never replaced from there.
+const shared = new Map();
+function shareDrafts(all) {
+  if (!S.shelf?.get('set:drafts') || !S.vault?.key) return;
+  for (const [ch, d] of Object.entries(all)) if (shared.get(ch) !== d.text) { shared.set(ch, d.text); S.shelf.set('draft:' + ch, { text: d.text.slice(0, 4000), reply: d.reply ?? null }); }
+  for (const ch of [...shared.keys()]) if (!all[ch]) { shared.delete(ch); S.shelf.set('draft:' + ch); }
+}
+function takeDrafts() {
+  if (!S.shelf.get('set:drafts')) return void shared.clear(); const there = new Map(S.shelf.list('draft:').map(([ch, v]) => [ch, v]));
+  for (const ch of new Set([...there.keys(), ...shared.keys()])) {
+    const here = (ch === draftChannel ? field.value : drafts.get(ch)?.text) ?? '', next = there.get(ch), text = typeof next?.text === 'string' ? next.text : ''; if (text === here) { text ? shared.set(ch, text) : shared.delete(ch); continue; }
+    if (here !== (shared.get(ch) ?? '')) continue; // changed here since
+    if (text) shared.set(ch, text); else shared.delete(ch);
+    if (ch === draftChannel) { field.value = text; sizeField(); if (text && next.reply) setReply({ ...next.reply, content: next.reply.snippet }); else if (!text) clearReply(); } else if (text) drafts.set(ch, { text, files: drafts.get(ch)?.files ?? [], reply: next.reply ?? null, pos: text.length }); else drafts.delete(ch);
+  }
 }
 addEventListener('pagehide', keepDrafts); document.addEventListener('visibilitychange', () => { if (document.hidden) keepDrafts(); });
 function sizeField() {
@@ -2436,6 +2458,7 @@ function switchDraft(id) {
   requestAnimationFrame(sizeField);
 }
 field.addEventListener('input', () => { sizeField(); saveDrafts(); });
+$('#composer').addEventListener('submit', () => saveDrafts()); // what was sent is not unfinished any more
 field.addEventListener('keydown', e => {
   if (e.isComposing || e.defaultPrevented || e.keyCode === 229) return;
   if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); $('#composer').requestSubmit(); }
@@ -3557,6 +3580,7 @@ function connect() {
       case 'voice.signal': handleSignal(e.from, e.data); break;
       case 'error': toast(e.error); if (S.voice && !S.voice.joined) leaveVoice(true); break;
       case 'pong': break;
+      case 'shelf.changed': S.shelf?.changed(e.version).catch(() => {}); break;
       case 'community.badge': toast(e.approved ? `${e.name} is ${e.kind === 'partner' ? 'a Converune partner' : 'verified'} now!` : `The application for ${e.name} was not approved this time. Look under Manage.`, 9000); await refresh(); break;
       case 'verification': case 'badges': try { S.me = (await api('GET', '/me')).user; newBadges(); if (e.type === 'verification' && !e.approved) toast('Your verification application was not approved this time. Look under Badges in Settings.', 9000); for (const [id, m] of S.msgs) if (m.authorId === S.me.id) S.msgs.set(id, { ...m, badges: S.me.badges }); render(); await refresh(); } catch { /* next time */ } break;
     }

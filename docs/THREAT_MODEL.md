@@ -51,3 +51,6 @@
 
 ## Front pages
 The introduction, topics and language of a rune are readable by anyone with an invite and by the server, also when the rune is encrypted. The editor says so. First steps go to members only; a step that leads to a channel or guide somebody cannot open is left out for them, without saying so. Which steps a member ticked is stored on the server, shown to nobody else, deleted when they leave, and counted for admins only as totals once at least five people joined within 30 days.
+
+## The shelf
+Collections, notes, the layout of Home and (only if chosen) unfinished messages are one JSON document, encrypted in the browser with the vault key and bound to the account. The server sees when it changes and its size in steps of 4 kB. It already knew which messages somebody saved; it does not learn how they are sorted. Unfinished messages are never written to the local disk by this feature and are dropped after 14 days. A server that returned an older box could not undo newer entries on a device that still has them, but could show a new device an old state. When two devices edit the same unfinished message at the same moment, the later one wins.

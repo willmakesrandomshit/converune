@@ -48,6 +48,9 @@ export class Vault {
   /** For a code shown on this screen and scanned by your other device: it travels in the part of a link that is never sent to a server. */
   share() { return this.raw ? this.id + '.' + url64(this.raw) : ''; }
   async accept(shared) { const [id, raw] = shared.split('.'); await this._use(id, un64(raw.replace(/-/g, '+').replace(/_/g, '/'))); const { vault } = await this.api('GET', '/me/vault'); if (vault?.id !== id) { this.key = this.raw = null; await this.store.del('vault'); } }
+  /** A box of its own under the same key, bound to this account and to its name. */
+  seal(name, bytes) { return lock(this.key, bytes, this.about(name)); }
+  unseal(name, text) { return unlock(this.key, text, this.about(name)); }
   // ---------- messages ----------
   keep(id, payload) { if (!KEEP.has(payload?.t)) return; const { _mine, ...clean } = payload; this.queue.set(id, clean); clearTimeout(this.timer); this.timer = setTimeout(() => this.flush().catch(() => {}), this.queue.size > 100 ? 0 : 700); }
   async flush() {

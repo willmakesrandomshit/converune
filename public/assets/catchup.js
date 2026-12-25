@@ -6,7 +6,7 @@ export function createHome(k) {
   const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return m < 1 ? 'now' : m < 60 ? m + ' min ago' : m < 1440 ? Math.round(m / 60) + ' h ago' : new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
   const go = (channelId, messageId) => () => { closeDlg(); navigate(channelId, messageId); };
   const row = (title, text, meta, ...acts) => el('div', { className: 'hrow' }, el('div', { className: 'htext' }, el('b', { textContent: title }), text ? el('p', { textContent: text }) : null, meta ? el('small', { className: 'fine', textContent: meta }) : null), el('span', { className: 'acts' }, ...acts));
-  const part = (title, rows, empty, note) => (rows.length || empty ? el('section', { className: 'hpart' }, section(title + (rows.length > 1 ? ` (${rows.length})` : '')), note ? el('p', { className: 'fine', textContent: note }) : null, ...(rows.length ? rows : [el('p', { className: 'fine', textContent: empty })])) : null);
+  const part = (title, rows, empty, extra) => (rows.length || empty ? el('section', { className: 'hpart' }, section(title + (rows.length > 1 ? ` (${rows.length})` : '')), extra ?? null, ...(rows.length ? rows : [el('p', { className: 'fine', textContent: empty })])) : null);
 
   /** Mentions and replies in encrypted conversations with something new. Read here, told to nobody. */
   async function sealed(saved) {
@@ -28,27 +28,33 @@ export function createHome(k) {
   }
   async function fill(box) {
     let d; try { d = await api('GET', '/home'); } catch (e) { return void box.replaceChildren(el('p', { role: 'alert', textContent: 'Could not load: ' + e.message }), btn('Try again', () => fill(box))); }
-    if (!box.isConnected) return; draw(box, d); const more = await sealed(d.saved); if (box.isConnected && (more.length || d.saved.some((s) => s.encrypted && s.text))) { d.mentions = [...more, ...d.mentions].sort((a, b) => b.at - a.at); draw(box, d); }
+    d.shelf = S.shelf ? await k.shelf() : null; if (!box.isConnected) return; draw(box, d); const more = await sealed(d.saved); if (box.isConnected && (more.length || d.saved.some((s) => s.encrypted && s.text))) { d.mentions = [...more, ...d.mentions].sort((a, b) => b.at - a.at); draw(box, d); }
   }
+  let only = null;
+  const chooser = (cols, chosen, box, d) => el('div', { className: 'row' }, el('select', { 'aria-label': 'Collection', onchange: (e) => { only = e.target.value || null; draw(box, d); box.querySelector('select')?.focus(); } }, el('option', { value: '', textContent: 'Everything saved' }), ...cols.map((c) => el('option', { value: c.id, selected: c === chosen, textContent: `${c.name} (${d.saved.filter((s) => c.has.has(s.messageId)).length})` }))),
+    chosen ? btn('Rename', async () => { closeDlg(); await d.shelf.rename(chosen); show(); }) : null, chosen ? btn('Delete collection', async () => { if (await d.shelf.remove(chosen)) only = null; show(); }) : null);
   function draw(box, d) {
+    const shelf = d.shelf, cols = shelf?.collections() ?? [], chosen = cols.find((c) => c.id === only), pins = shelf ? shelf.pins().filter((id) => k.known(id)) : [];
     const place = k.placeName, chats = [...S.dms.map((x) => ({ id: x.channelId, unread: x.unread, mentions: x.mentions, dm: true })), ...S.communities.flatMap((c) => c.channels)].filter((c) => c.unread && !k.isMuted(c.id) && !d.threads.some((t) => t.channelId === c.id)).sort((a, b) => (b.dm ? 1 : 0) - (a.dm ? 1 : 0) || b.mentions - a.mentions || b.unread - a.unread);
     const fresh = d.mentions.filter((m) => m.isNew && !k.isMuted(m.channelId)), older = d.mentions.filter((m) => !m.isNew).slice(0, 10), asks = S.requests.filter((x) => x.requestState === 'pending'), unsent = k.outbox.unsent();
     const local = k.localSaved(), mention = (m) => row(`${m.author} ${WHY[m.why]}`, m.text || (m.files ? 'Sent a file' : ''), `${place(m.channelId)}, ${ago(m.at)}`, btn('Jump', go(m.channelId, m.messageId)));
     const coming = (e) => { const c = S.communities.find((x) => x.id === e.communityId); return row(e.title + (e.cancelled ? ': called off' : ''), e.cancelled ? e.cancelNote : '', `${new Date(e.startsAt).toLocaleString([], { weekday: 'long', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })}, ${c?.name ?? 'a rune'}${e.mine === 'going' ? ', you are going' : e.mine === 'maybe' ? ', maybe' : ''}`, btn('Show', async () => { closeDlg(); await k.pick(e.communityId); k.events(); })); };
-    const parts = [
+    const top = [
       part('Not sent', unsent.map((p) => row(p.content || '(file)', p.error, place(p.chan), btn('Try again', () => { k.outbox.send(p); draw(box, d); }), btn('Copy', () => k.copyText(p.content)), btn('Discard', () => { k.outbox.discard(p); draw(box, d); }, 'danger')))),
       asks.length || S.asks ? part('Waiting for you', [asks.length ? row(`${asks.length} message request${asks.length > 1 ? 's' : ''}`, '', 'They cannot see whether you looked', btn('Look', () => { closeDlg(); k.requests(); })) : null, S.asks ? row(`${S.asks} friend request${S.asks > 1 ? 's' : ''}`, '', '', btn('Look', () => { closeDlg(); k.friends(); })) : null].filter(Boolean)) : null,
-      part('For you', fresh.map(mention)),
-      part('Unread', chats.slice(0, 20).map((c) => row(place(c.id), '', `${c.unread} new${c.mentions ? `, ${c.mentions} for you` : ''}`, btn('Open', go(c.id)), btn('Mark as read', async () => { try { await api('POST', `/channels/${c.id}/read`, {}); await k.refresh(); draw(box, d); } catch (e) { toast(e.message); } }))), 'All caught up.'),
-      part('Threads you follow', d.threads.filter((t) => t.unread || Date.now() - (t.lastAt ?? 0) < 7 * 86400000).slice(0, 15).map((t) => row(t.name, '', [t.unread ? t.unread + ' new' : 'nothing new', t.lastBy && `last from ${t.lastBy}, ${ago(t.lastAt)}`].filter(Boolean).join(', '), btn('Open', go(t.channelId)), btn('Unfollow', async () => { try { await api('DELETE', `/threads/${t.channelId}/follow`); d.threads = d.threads.filter((x) => x !== t); draw(box, d); } catch (e) { toast(e.message); } })))),
-      part('Coming up', d.events.map(coming)),
-      part('Saved', [...d.saved.map((s) => (s.available ? row(s.author, s.text || (s.encrypted ? 'Encrypted message' : s.files ? 'A file' : ''), `${place(s.channelId)}, saved ${ago(s.savedAt)}`, btn('Jump', go(s.channelId, s.messageId)), btn('Remove', () => drop(s))) : row('Not available any more', '', 'It was deleted, or you can no longer open its channel', btn('Remove', () => drop(s))))),
-        ...local.map((x) => row('Saved on this device', '', x.channelId ? place(x.channelId) : 'Unavailable', x.channelId ? btn('Jump', go(x.channelId, x.id)) : null, btn('Remove', () => { k.remember('saved', x.id, null); draw(box, d); })))], 'Save a message from its actions menu to find it again here.'),
-      local.length ? el('div', { className: 'row' }, btn(`Keep ${local.length === 1 ? 'it' : 'them'} on all my devices`, () => moveSaved(local)), el('span', { className: 'fine', textContent: 'The server then knows which messages you saved.' })) : null,
-      older.length ? el('details', {}, el('summary', { textContent: 'Earlier mentions' }), ...older.map(mention)) : null,
-      el('div', { className: 'row' }, btn('Import a transcript', k.importTranscript))];
-    const drop = async (s) => { try { await api('DELETE', `/me/saved/${s.messageId}`); d.saved = d.saved.filter((x) => x !== s); k.savedIds.delete(s.messageId); draw(box, d); } catch (e) { toast(e.message); } };
-    box.replaceChildren(...parts.filter(Boolean));
+    ], parts = {
+      foryou: part('For you', fresh.map(mention)),
+      pins: part('Kept on Home', pins.map((id) => { const c = chats.find((x) => x.id === id); return row(place(id), '', c ? `${c.unread} new${c.mentions ? `, ${c.mentions} for you` : ''}` : 'nothing new', btn('Open', go(id)), btn('Remove', () => { shelf.pin(id); draw(box, d); })); })),
+      unread: part('Unread', chats.slice(0, 20).map((c) => row(place(c.id), '', `${c.unread} new${c.mentions ? `, ${c.mentions} for you` : ''}`, btn('Open', go(c.id)), btn('Mark as read', async () => { try { await api('POST', `/channels/${c.id}/read`, {}); await k.refresh(); draw(box, d); } catch (e) { toast(e.message); } }))), 'All caught up.'),
+      threads: part('Threads you follow', d.threads.filter((t) => t.unread || Date.now() - (t.lastAt ?? 0) < 7 * 86400000).slice(0, 15).map((t) => row(t.name, '', [t.unread ? t.unread + ' new' : 'nothing new', t.lastBy && `last from ${t.lastBy}, ${ago(t.lastAt)}`].filter(Boolean).join(', '), btn('Open', go(t.channelId)), btn('Unfollow', async () => { try { await api('DELETE', `/threads/${t.channelId}/follow`); d.threads = d.threads.filter((x) => x !== t); draw(box, d); } catch (e) { toast(e.message); } })))),
+      events: part('Coming up', d.events.map(coming)),
+      saved: el('div', {}, part('Saved', [...d.saved.filter((s) => !chosen || chosen.has.has(s.messageId)).map((s) => (s.available ? row(s.author, s.text || (s.encrypted ? 'Encrypted message' : s.files ? 'A file' : ''), [shelf?.note(s.messageId) && `Your note: ${shelf.note(s.messageId)}`, `${place(s.channelId)}, saved ${ago(s.savedAt)}`].filter(Boolean).join('\n'), btn('Jump', go(s.channelId, s.messageId)), shelf ? btn('Collection…', async () => { closeDlg(); await shelf.organise(s.messageId); show(); }) : null, btn('Remove', () => drop(s))) : row('Not available any more', '', 'It was deleted, or you can no longer open its channel', btn('Remove', () => drop(s))))),
+        ...(chosen ? [] : local).map((x) => row('Saved on this device', '', x.channelId ? place(x.channelId) : 'Unavailable', x.channelId ? btn('Jump', go(x.channelId, x.id)) : null, btn('Remove', () => { k.remember('saved', x.id, null); draw(box, d); })))], chosen ? 'Nothing in this collection yet.' : 'Save a message from its actions menu to find it again here.', cols.length ? chooser(cols, chosen, box, d) : null),
+      local.length ? el('div', { className: 'row' }, btn(`Keep ${local.length === 1 ? 'it' : 'them'} on all my devices`, () => moveSaved(local)), el('span', { className: 'fine', textContent: 'The server then knows which messages you saved.' })) : null),
+      earlier: older.length ? el('details', {}, el('summary', { textContent: 'Earlier mentions' }), ...older.map(mention)) : null };
+    const drop = async (s) => { try { await api('DELETE', `/me/saved/${s.messageId}`); d.saved = d.saved.filter((x) => x !== s); shelf?.forget(s.messageId); k.savedIds.delete(s.messageId); draw(box, d); } catch (e) { toast(e.message); } };
+    const order = shelf?.order() ?? Object.keys(parts).map((id) => ({ id, shown: true }));
+    box.replaceChildren(...[...top, ...order.map((x) => (x.shown ? parts[x.id] : null)), el('div', { className: 'row' }, shelf ? btn('Arrange Home', async () => { closeDlg(); await shelf.layout(); show(); }) : null, btn('Import a transcript', k.importTranscript))].filter(Boolean));
   }
   function show() { const box = el('div', { className: 'home', 'aria-busy': 'false' }, el('p', { className: 'fine', textContent: 'Looking…' })); return ask('Home', [], { content: box, onOpen: () => fill(box) }); }
   return { show };

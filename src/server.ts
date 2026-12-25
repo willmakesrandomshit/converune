@@ -42,6 +42,7 @@ import { createBridge } from './bridge.ts';
 import { createSignin, type Mail } from './signin.ts';
 import { GRANTABLE, OG_PEOPLE, PHASES, withBadge, COMMUNITY_BADGES, PARTNER } from './badges.ts';
 import { createFront } from './front.ts';
+import { createShelf } from './shelf.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   /** Only for tests: the app version to announce. */ build?: string;
@@ -487,7 +488,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM passkeys WHERE user_id=?',uid); run('DELETE FROM identities WHERE user_id = ?', uid); run('DELETE FROM mail_codes WHERE user_id = ?', uid);
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
     run('DELETE FROM community_requests WHERE user_id = ?', uid); run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
-    run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid);
+    run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid); shelf.drop(uid);
     for (const t of ['saved_messages', 'thread_follows', 'event_rsvps', 'guide_keepers', 'reminders', 'front_done']) run(`DELETE FROM ${t} WHERE user_id = ?`, uid);
     run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
@@ -785,6 +786,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const roles = new Map<string, Set<string>>(); for (const x of all<any>('SELECT user_id, role_id FROM member_roles WHERE community_id = ?', ch.community_id)) (roles.get(x.user_id) ?? roles.set(x.user_id, new Set()).get(x.user_id)!).add(x.role_id);
     const none = new Set<string>(), door = doorOf(ch.id, planned); return new Set(all<any>('SELECT m.user_id AS id, m.role FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? AND u.is_bot = 0 AND u.deleted_at IS NULL', ch.community_id).filter((x) => through(door, { uid: x.id, rank: x.role, roles: () => roles.get(x.id) ?? none, young: () => young(x.id) }, 'view').ok).map((x) => x.id as string));
   };
+  const shelf = createShelf({ ...deps, notify: notifyUser, big: (req) => bigBody(req) });
   const rooms = createRooms({ ...deps, viewers, restricted, big: (req) => bigBody(req), notify: notifyUser });
   /** People in a call they may no longer hear leave it. */
   const clearCalls = (cid: string) => { for (const peer of sockets) if (peer.voiceCommunity === cid && peer.userId && peer.voiceChannel && !chanAccess({ id: peer.voiceChannel, community_id: cid }, peer.userId, 'view')) voiceLeave(peer); };
@@ -948,7 +950,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!user) throw new HttpError(401, 'authentication required');
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
-    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
+    { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
 
     // ---- account ----
     if (path === '/me/email' || path.startsWith('/me/linked/')) { if (user.is_bot) throw new HttpError(403, 'not for bots'); const out = await signin.account(req, method, path, fullUser(), ip); if (out) return out; }
@@ -1633,7 +1635,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       if (!/^[\w-]{8,64}$/.test(String(b.id))) throw new HttpError(400, 'invalid vault');
       if (have && have.id !== b.id && b.replace !== have.id) throw new HttpError(409, 'there already is a vault');
       tx(() => {
-        if (have && have.id !== b.id) run('DELETE FROM vault_items WHERE user_id = ?', user.id); // locked with a key that is gone
+        if (have && have.id !== b.id) { run('DELETE FROM vault_items WHERE user_id = ?', user.id); shelf.drop(user.id); } // locked with a key that is gone
         run('INSERT INTO vaults (user_id, id, wraps) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET id = excluded.id, wraps = excluded.wraps', user.id, b.id, JSON.stringify(have && have.id === b.id ? { ...JSON.parse(have.wraps), ...wraps } : wraps));
       });
       return [200, { ok: true }];
