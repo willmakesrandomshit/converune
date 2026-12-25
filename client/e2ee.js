@@ -621,7 +621,7 @@ export class E2EE {
       else if (p.t === 'react') {
         const t = out.get(p.target); if (!t || t.deleted) continue;
         let g = t.reactions.find((r) => r.emoji === p.emoji);
-        if (p.on) { if (!g) t.reactions.push(g = { emoji: p.emoji, users: [] }); if (!g.users.includes(m.authorId)) g.users.push(m.authorId); }
+        if (p.on) { if (!g) t.reactions.push(g = { emoji: p.emoji, users: [] }); if (p.super) g.super = true; if (!g.users.includes(m.authorId)) g.users.push(m.authorId); }
         else if (g) { g.users = g.users.filter((u) => u !== m.authorId); if (!g.users.length) t.reactions = t.reactions.filter((r) => r !== g); }
       }
     }
@@ -657,6 +657,6 @@ export function sanitizePayload(p) {
   if (p.t === 'edit') { const text = str(p.text, MAX_TEXT), target = str(p.target, 64); return text && target ? { t: 'edit', target, text, ...(ch ? { ch } : {}) } : null; }
   if (p.t === 'need') { const device = str(p.device, 64); return device ? { t: 'need', device, ...(ch ? { ch } : {}) } : null; }
   if (p.t === 'hist') { const device = str(p.device, 64), file = str(p.file, 64), key = str(p.key, 64); return device && file && key ? { t: 'hist', device, file, key, ...(ch ? { ch } : {}) } : null; }
-  if (p.t === 'react') { const target = str(p.target, 64), emoji = str(p.emoji, 16); return target && emoji && typeof p.on === 'boolean' ? { t: 'react', target, emoji, on: p.on, ...(ch ? { ch } : {}) } : null; }
+  if (p.t === 'react') { const target = str(p.target, 64), emoji = str(p.emoji, 80); return target && emoji && typeof p.on === 'boolean' ? { t: 'react', target, emoji, on: p.on, ...(p.super === true ? { super: true } : {}), ...(ch ? { ch } : {}) } : null; }
   return null;
 }

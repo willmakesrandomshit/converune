@@ -995,3 +995,12 @@ dialog .guide a:not(.btn),dialog .gquote a{color:var(--ember)}
 [data-icon]::after{content:" " attr(data-icon)}
 /* tick boxes in a dialog sit beside their words instead of stretching */
 #dlg label.chk{display:flex;flex-direction:row;gap:10px;align-items:flex-start;text-align:start}#dlg label.chk>input[type=checkbox]{width:18px;height:18px;min-height:0;flex:none;margin:2px 0 0}
+/* profile colours */
+.pcard.themed{background:linear-gradient(180deg,color-mix(in srgb,var(--vc) 22%,transparent),color-mix(in srgb,var(--pb) 22%,transparent))}
+.pcard.themed .pbanner{background:linear-gradient(120deg,var(--vc),var(--pb))}
+/* super reactions */
+#msgs .reacts button.super{position:relative;box-shadow:0 0 0 2px #ffd36b,0 0 12px #ffd36b88}
+.reacts button.burst{animation:superpop .7s ease-out}.reacts button.burst::after{content:'✨';position:absolute;left:50%;top:0;pointer-events:none;animation:superfly 1.2s ease-out forwards}
+@keyframes superpop{30%{transform:scale(1.6)}60%{transform:scale(.9)}}@keyframes superfly{from{transform:translate(-50%,0) scale(1);opacity:1}to{transform:translate(-50%,-44px) scale(2.4);opacity:0}}
+.superpick[aria-pressed=true]{box-shadow:inset 0 0 0 2px #ffd36b}
+@media(prefers-reduced-motion:reduce){.reacts button.burst,.reacts button.burst::after{animation:none;content:none}}
