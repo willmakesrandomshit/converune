@@ -20,3 +20,8 @@ Known limit: a rune can have 500 threads and posts in all, archived ones include
 
 ## Next
 Encrypted guides (design in `docs/adr/0005-encrypted-guides.md`), project spaces, recurring and richer events, finer roles, mobile and desktop builds, splitting the largest files.
+
+## Checkpoint, 25 December 2026
+Branch `feat/ascension-2`, from the released `8954f93`. Nothing here is live. Last full run: types clean, 199 of 199 server tests, 59 of 59 browser tests, then the export, privacy text and comparison page changed and the server tests and five affected browser tests passed again. Upgrade from `8954f93`, going back and a full restore were rehearsed with made-up data. Not tested: real headsets and mobile networks, real phones, a deployment.
+
+Next action: ask the owner before going live. After that, start with the first item under Next.

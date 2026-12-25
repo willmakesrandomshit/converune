@@ -1,5 +1,6 @@
 // Collections, private notes, an arranged Home and unfinished messages follow somebody to their other device, locked before they leave.
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { chromium, devices } from 'playwright';
 import { createApp } from '../src/server.ts';
 import { call, PW, reg } from '../test/helpers.ts';
@@ -24,6 +25,8 @@ try {
   await A.locator('#text').fill('mine'); await P.locator('#text').fill('theirs'); await P.waitForTimeout(2500); assert.equal(await P.inputValue('#text'), 'theirs'); assert.ok(['mine', 'theirs'].includes(await A.inputValue('#text')));
   // a channel kept on Home
   await A.fill('#text', ''); await A.locator('#clist button:has-text("plans")').click({ button: 'right' }); await A.locator('dialog[open] button:has-text("Keep on Home")').click(); await A.click('#inbox'); await A.locator('.home .hpart', { hasText: 'Kept on Home' }).getByText('#plans in Kitchen').waitFor(); await A.keyboard.press('Escape');
+  // the download has them in words, which only the browser can add
+  await A.click('#settings'); const [file] = await Promise.all([A.waitForEvent('download'), A.locator('dialog[open] button:has-text("Download my data")').click()]); const mine = JSON.parse(readFileSync(await file.path(), 'utf8')); assert.ok(Object.values(mine.collectionsAndNotes).some((x: any) => x === 'try with rye flour')); assert.equal(mine.lockedShelf, undefined); await A.keyboard.press('Escape');
   await A.waitForTimeout(2000); assert.ok(sent.length > 2); assert.ok(!/"Bread"|rye flour|the olives|draft:|note:|col:/.test(sent.join() + sent.map((x) => Buffer.from(JSON.parse(x).data, 'base64').toString('latin1')).join()), 'nothing readable left the browser');
   console.log('shelf: collections, notes, arranged Home, shared drafts, kept channels OK');
 } finally { await b.close(); await app.close(); }

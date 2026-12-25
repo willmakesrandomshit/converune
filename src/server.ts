@@ -1691,6 +1691,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         verificationRequests: all('SELECT kind, about, links, status, note, created_at, decided_at FROM verify_requests WHERE user_id = ?', user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         savedMessages: all('SELECT message_id, saved_at FROM saved_messages WHERE user_id = ?', user.id),
+        lockedShelf: !!one('SELECT 1 FROM shelves WHERE user_id = ?', user.id), // collections and notes; the browser adds what it can read
         firstSteps: all('SELECT c.name, COUNT(*) AS done FROM front_done f JOIN communities c ON c.id = f.community_id WHERE f.user_id = ? GROUP BY c.id', user.id),
         followedThreads: all('SELECT c.name, f.following FROM thread_follows f JOIN channels c ON c.id = f.channel_id WHERE f.user_id = ?', user.id),
         eventAnswers: all('SELECT e.title, e.starts_at, v.state FROM event_rsvps v JOIN events e ON e.id = v.event_id WHERE v.user_id = ?', user.id),
