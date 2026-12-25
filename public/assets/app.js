@@ -3,7 +3,7 @@ import { createIndex } from './search-index.js';
 import { codeBlock } from './highlight.js';
 import { EMOJI_DATA } from './emoji-data.js';
 import { GROUPS, flags, groupOf } from './emoji-groups.js';
-import { prepareFile, sizeOf } from './photo.js';
+import { prepareFile, preparePicture, sizeOf } from './photo.js';
 import { runeSvg } from './rune.js';
 import { Vault, splitPassword } from './vault.js';
 import { aurora } from './aurora.js';
@@ -3060,7 +3060,7 @@ function pickImage(kind) {
   const f = el('input', { type: 'file', accept: 'image/png,image/jpeg,image/gif,image/webp' });
   f.onchange = async () => {
     const file = f.files[0]; if (!file) return;
-    try { const small = await prepareFile(file, kind === 'banner' ? 1_000_000 : 500_000, kind === 'banner' ? 1600 : 640); const r = await api('PUT', kind === 'rune' ? `/communities/${S.cur.id}/me/image` : `/me/image?kind=${kind}`, small); if (kind === 'rune') { toast('That is your picture in this rune'); refreshMembersSoon(true); return; } if (kind === 'avatar') { avatars.set(S.me.username, { id: S.me.id, ver: r.updatedAt }); drawMe(); drawMembers(); render(); } toast(kind === 'avatar' ? 'Avatar updated' : 'Banner updated'); } catch (e) { toast(e.message); }
+    try { const small = await preparePicture(file, kind === 'banner' ? 1_000_000 : 500_000, kind === 'banner' ? 1600 : 640); const r = await api('PUT', kind === 'rune' ? `/communities/${S.cur.id}/me/image` : `/me/image?kind=${kind}`, small); if (kind === 'rune') { toast('That is your picture in this rune'); refreshMembersSoon(true); return; } if (kind === 'avatar') { avatars.set(S.me.username, { id: S.me.id, ver: r.updatedAt }); drawMe(); drawMembers(); render(); } toast(kind === 'avatar' ? 'Avatar updated' : 'Banner updated'); } catch (e) { toast(e.message); }
   };
   f.click();
 }

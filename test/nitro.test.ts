@@ -54,3 +54,8 @@ test('profile colours, a picture for one rune, a join sound and moving pictures'
     assert.equal((await call(base, 'PUT', '/me/join-sound', b.token, { soundId: snd })).status, 200); assert.equal((await call(base, 'GET', '/me', b.token)).data.user.joinSound, snd);
   } finally { await t.close(); }
 });
+
+test('a big file has time to arrive from a slow phone: Node would cut it off after five minutes', async () => {
+  const app = await createApp({ rateLimit: false });
+  try { assert.equal(app.server.requestTimeout, 20 * 60_000); } finally { await app.close(); }
+});

@@ -156,3 +156,9 @@ export async function sizeOf(file) {
     try { return await new Promise((ok) => { v.onloadedmetadata = () => ok(v.videoWidth ? [v.videoWidth, v.videoHeight] : null); v.onerror = () => ok(null); setTimeout(() => ok(null), 2500); v.src = url; }); } finally { v.removeAttribute('src'); URL.revokeObjectURL(url); }
   } catch { return null; }
 }
+
+/** A profile picture. A moving one (GIF or WebP) goes as it is, because redrawing keeps only its first frame; the server limits its size. */
+export async function preparePicture(file, limit, longest) {
+  if (file.type === 'image/webp') { const head = new Uint8Array(await file.slice(0, 21).arrayBuffer()); if (String.fromCharCode(...head.subarray(12, 16)) === 'VP8X' && head[20] & 2) return file; }
+  return prepareFile(file, limit, longest);
+}

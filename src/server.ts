@@ -3424,6 +3424,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   function sweepUnsent() { for (const a of all<{ id: string }>('SELECT id FROM attachments WHERE message_id IS NULL AND created_at < ?', now() - 30 * DAY)) { rmFile(a.id); run('DELETE FROM attachments WHERE id = ? AND message_id IS NULL', a.id); } }
   sweepUnsent(); sweepDemo(); const sweepTimer = setInterval(() => { sweepUnsent(); sweepDemo(); try { archiveQuietThreads(); } catch (e) { console.error('thread archive sweep failed', e); } }, 5 * 60_000);
 
+  server.requestTimeout = 20 * 60_000; // 90 MB at under 1 Mbps; Node's five minutes would cut a phone's upload off
   await new Promise<void>((done) => server.listen(opts.port ?? 0, opts.host ?? '127.0.0.1', done));
   const port = (server.address() as { port: number }).port; let stopped: Promise<void> | undefined;
   return {
