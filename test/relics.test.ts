@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { createApp } from '../src/server.ts';
 import { call, reg } from './helpers.ts';
 // @ts-ignore: browser code
-import { RELICS as DRAWN } from '../public/assets/relics.js';
-import { RELICS } from '../src/relics.ts';
+import { RELICS as DRAWN, BORDERS as DRAWN_BORDERS, DECORATIONS as DRAWN_DECORATIONS, looks, swap, wearable } from '../public/assets/relics.js';
+import { RELICS, BORDERS, DECORATIONS, look } from '../src/relics.ts';
 
 async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'cv-relics-')), dbPath = join(dir, 'c.db'), app = await createApp({ rateLimit: false, dbPath, dataDir: dir }), base = `http://localhost:${app.port}`;
@@ -67,5 +67,27 @@ test("founder's ember: five other people in a rune you own", async () => {
     assert.equal((await t.me(owner)).relics.length, 1);
     await join5(5);
     const u = await t.me(owner); assert.deepEqual(u.relics.map((r: any) => r.id).sort(), ['founders-ember', 'frostfall']); assert.equal(u.relic, 'frostfall', 'what you wear is not swapped for you');
+  } finally { await t.close(); }
+});
+
+test('borders and decorations: the server and the browser know the same ones, and one of each can be worn', () => {
+  assert.deepEqual(Object.keys(DRAWN_BORDERS), [...BORDERS]); assert.deepEqual(Object.keys(DRAWN_DECORATIONS), [...DECORATIONS]);
+  const every = [...RELICS, ...BORDERS, ...DECORATIONS]; assert.equal(new Set(every).size, every.length, 'no name is used twice');
+  assert.equal(look('gold', []), 'gold'); assert.equal(look('crown+gold', []), 'gold+crown', 'always the same order'); assert.equal(look('frostfall+crown', ['frostfall']), 'frostfall+crown');
+  for (const bad of ['gold+neon', 'crown+stars', 'gold+gold', 'frostfall', 'frostfall+crown', 'gold+', '', 'constructor', '<svg>', 'gold+crown+stars', 7, {}, ['gold'], undefined]) assert.equal(look(bad, []), null, String(bad));
+  assert.equal(swap(null, 'gold'), 'gold'); assert.equal(swap('gold', 'crown'), 'gold+crown'); assert.equal(swap('gold+crown', 'neon'), 'neon+crown'); assert.equal(swap('neon+crown', 'crown'), 'neon'); assert.equal(swap('neon', 'neon'), null);
+  assert.equal(wearable('from-a-newer-version'), null); assert.equal(wearable('from-a-newer-version+crown'), 'crown'); assert.equal(wearable('constructor'), null); assert.deepEqual(looks(null), { round: null, on: null });
+});
+
+test('anybody can wear a border and a decoration, others see them, and an earned relic still has to be earned', async () => {
+  const t = await setup();
+  try {
+    const a = await reg(t.base, 'alder'), b = await reg(t.base, 'birch'), put = (relic: unknown) => call(t.base, 'PUT', '/me/relic', a.token, { relic });
+    const r = await put('crown+sunset'); assert.equal(r.status, 200); assert.equal(r.data.relic, 'sunset+crown');
+    assert.equal((await t.me(a)).relic, 'sunset+crown'); assert.equal((await call(t.base, 'GET', '/users/alder', b.token)).data.relic, 'sunset+crown');
+    for (const bad of ['frostfall', 'frostfall+crown', 'gold+neon', 'nothing', '']) assert.equal((await put(bad)).status, 400, bad);
+    assert.equal((await t.me(a)).relic, 'sunset+crown', 'a refusal changes nothing'); assert.equal((await put(null)).status, 200); assert.equal((await t.me(a)).relic, null);
+    t.open(); await put('gold'); const u = await t.me(a); assert.deepEqual([u.relic, u.relics], ['gold', [{ id: 'frostfall', no: 1 }]], 'a relic that arrives does not swap what you wear');
+    assert.equal((await put('frostfall+stars')).status, 200);
   } finally { await t.close(); }
 });
