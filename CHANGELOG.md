@@ -1,5 +1,8 @@
 # Changelog
 
+## 26 December 2026
+- Rune settings tell the owner why an encrypted rune cannot be listed in Discover, and that a listed rune shows there from 3 members.
+
 ## 25 December 2026, night
 - Guests are asked once, after they have said something, to set a password, so they do not lose the account with their browser.
 - Somebody who types a name that is in use is told so, instead of quietly getting a second account.
