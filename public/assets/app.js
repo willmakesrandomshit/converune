@@ -80,13 +80,13 @@ function badgeEls(list) { return besideName(list).map((b) => el('span', { classN
 // ---------- state ----------
 const S = {
   token: localStorage.getItem('cc_token'), me: null, config: { iceServers: [] },
-  communities: [], dms: [], requests: [], mode: 'community', cur: null, chan: null,
+  rules: new Map(), /* runes whose rules you have not agreed to yet */ communities: [], dms: [], requests: [], mode: 'community', cur: null, chan: null,
   msgs: new Map(), maxRev: 0, minSeq: Infinity, hasOlder: false, pending: new Map(), staged: [], replyTo: null,
   names: new Map(), presence: new Map(), ws: null, retry: 0, raw: new Map(), e2ee: null, e2eeError: null, settingUp: new Set(),
 };
 const isAdminRole = (r) => r === 'owner' || r === 'admin';
 
-async function api(method, path, body, raw) {
+async function api(method, path, body, raw, asked = false) {
   const isBlob = typeof Blob !== 'undefined' && body instanceof Blob;
   const r = await fetch(BASE + '/api' + path, {
     method,
@@ -97,6 +97,7 @@ async function api(method, path, body, raw) {
   const d = await r.json().catch(() => ({}));
   if (!r.ok) {
     if (r.status === 401 && d.error === 'authentication required' && S.token) { sessionStorage.setItem('cc_out', '1'); signedOut(); }
+    if (r.status === 403 && (d.needsAge || d.needsRules) && !asked && S.me) { if (d.needsAge) S.me.needsAge = true; if (await settle(d.needsRules)) return api(method, path, body, raw, true); }
     throw Object.assign(new Error(d.error || r.statusText), { status: r.status, data: d });
   }
   return d;
@@ -755,16 +756,31 @@ const withTimeout = (p, ms, what) => Promise.race([p, new Promise((_, rej) => se
 // ---------- keeping people safe ----------
 const SAFETY = BASE + '/safety', safetyLink = (text) => el('a', { href: SAFETY, target: '_blank', rel: 'noopener', textContent: text });
 /** Month and year of birth, asked once. The question does not say which answer is needed, so nobody is nudged to a false one. */
-async function askAge() {
-  window.__converuneReady = true; const year = new Date().getFullYear(), months = Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, '0'), new Date(2020, i, 1).toLocaleDateString(undefined, { month: 'long' })]);
-  for (let wrong = '', why = false, v = {};;) {
-    const got = await ask('When were you born?', [{ name: 'month', label: 'Month', type: 'select', value: v.month, options: [['', 'Choose a month'], ...months] }, { name: 'year', label: 'Year', type: 'select', value: v.year, options: [['', 'Choose a year'], ...Array.from({ length: 100 }, (_, i) => [String(year - i), String(year - i)])] }],
-      { ok: 'Continue', cancel: 'Why are you asking?', content: el('div', {}, wrong ? el('p', { role: 'alert', textContent: wrong }) : null, why ? el('p', { textContent: 'It decides who can contact you and which channels you see. Nobody else is told. For adults only "adult" is saved, and for others only the month they turn 18.' }) : null, el('p', { className: 'fine' }, 'Please answer truthfully. It is only asked once. ', safetyLink('How Converune keeps people safe'))) });
-    if (!got) { why = true; continue; } v = got; if (!v.month || !v.year) { wrong = 'Choose a month and a year.'; continue; }
-    try { S.me = (await api('PUT', '/me/birth', { birth: `${v.year}-${v.month}` })).user; return true; }
-    catch (e) { if (e.data?.tooYoung) { localStorage.setItem('cc_closed', '1'); signedOut(); return false; } if (e.status === 401) return false; wrong = e.message; }
+/** Nothing stands between somebody new and the chat. What has to be asked, their age and the rules of this rune, is one box when they first write, call or react. True when it is settled. */
+let settling = null;
+const settle = (id) => settling ??= askFirst(id).finally(() => { settling = null; });
+async function askFirst(id) {
+  const o = id ? S.rules.get(id) ?? await api('GET', `/communities/${id}/onboarding`).catch(() => null) : null, year = new Date().getFullYear(), months = Array.from({ length: 12 }, (_, i) => [String(i + 1).padStart(2, '0'), new Date(2020, i, 1).toLocaleDateString(undefined, { month: 'long' })]);
+  for (let wrong = '', v = {}, rules = o?.mustAccept ? o : null;;) {
+    const age = S.me.needsAge; if (!age && !rules) return true;
+    const got = await ask(age ? 'Quick, before you start' : 'The rules here', age ? [{ name: 'month', label: 'Month you were born', type: 'select', value: v.month, options: [['', 'Choose a month'], ...months] }, { name: 'year', label: 'Year you were born', type: 'select', value: v.year, options: [['', 'Choose a year'], ...Array.from({ length: 100 }, (_, i) => [String(year - i), String(year - i)])] }] : [],
+      { ok: rules ? 'Agree and continue' : 'Continue', needsOk: true, cancel: 'Not now', content: el('div', { className: 'firstask' }, wrong ? el('p', { role: 'alert', textContent: wrong }) : null,
+        age ? el('p', { className: 'fine' }, 'Please answer truthfully. It is only asked once. ', safetyLink('How Converune keeps people safe')) : null, age ? el('details', { ontoggle: (e) => { e.target.lastChild.textContent = 'It decides who can contact you and which channels you see. Nobody else is told. For adults only "adult" is saved, and for others only the month they turn 18.'; } }, el('summary', { textContent: 'Why are you asking?' }), el('p')) /* filled in when opened, so the question itself never hints at an answer */ : null,
+        rules ? el('div', {}, age ? el('h3', { textContent: 'The rules here' }) : null, el('p', { className: 'rules', textContent: rules.rules })) : null) });
+    if (!got) return false; v = got; wrong = '';
+    if (age) {
+      if (!v.month || !v.year) { wrong = 'Choose a month and a year.'; continue; }
+      try { S.me = (await api('PUT', '/me/birth', { birth: `${v.year}-${v.month}` })).user; if (!S.me.teen) setTimeout(() => refresh().catch(() => {}), 1500); /* requests that were kept back */ }
+      catch (e) { if (e.data?.tooYoung) { localStorage.setItem('cc_closed', '1'); signedOut(); return false; } if (e.status === 401) return false; wrong = e.message; continue; }
+    }
+    if (rules) try { await api('POST', `/communities/${id}/accept-rules`); S.rules.delete(id); rules = null; } catch (e) { wrong = e.message; continue; }
+    return true;
   }
 }
+const unsettled = () => S.me?.needsAge || (S.mode === 'community' && S.rules.has(S.cur?.id));
+/** For somebody who just came in and has not written yet: a first line to send or change. */
+function drawHi() { $('#hibar').hidden = !(S.mode === 'community' && S.newHere && S.newHere === S.cur?.id && S.chan?.kind === 'text' && S.chan.canSend !== false && !S.spoke && !$('#composer').hidden && !$('#text').value && ![...S.msgs.values()].some((m) => m.authorId === S.me.id)); }
+$('#hibar button').onclick = () => { const t = $('#text'); t.value = 'hi, just joined 👋'; t.dispatchEvent(new Event('input', { bubbles: true })); t.focus(); drawHi(); };
 const closedNote = () => { if (!localStorage.getItem('cc_closed')) return false; $('#auth').replaceChildren(el('h1', { textContent: 'You need to be at least 13' }), el('p', { textContent: 'Your account has been closed. You are welcome back when you are old enough.' }), el('p', {}, safetyLink('Help and advice for young people'))); return true; };
 /** Reporting somebody or something. Danger to a child comes first and does not ask for details. */
 async function report(what, name, send) {
@@ -796,7 +812,6 @@ async function boot() {
   }
   try { [S.me, S.config] = await Promise.all([api('GET', '/me').then((r) => r.user), api('GET', '/config')]); }
   catch (e) { if (S.token) { window.__converuneFail?.('Could not reach the server: ' + (e.message || e)); } return; }
-  if (S.me.needsAge && !await askAge()) return;
   S.names.set(S.me.id, S.me.username); rememberAccount();
   const blocks = loadBlocks(); S.early = lists(); S.early.catch(() => {}); // asked for while encryption gets ready, instead of after it
   await withTimeout(initE2ee(), 12000, 'Encryption set-up').catch((e) => { S.e2ee = null; S.e2eeError = e.message; console.warn(e); });
@@ -1524,6 +1539,7 @@ function hushEl(m, run) {
   return li;
 }
 function render() {
+  drawHi();
   const stick = atPresent(), all = ordered(); linkGames(all);
   const held = document.activeElement?.closest?.('.c4col'), hold = held && [held.closest('li')?.dataset.id, held.dataset.col]; // a keyboard player keeps their place
   const start = timelineStart === null ? Math.max(0, all.length - windowSize) : timelineStart;
@@ -2003,12 +2019,8 @@ function showForum(ch) {
 }
 const drawForum = () => part('forum').then((f) => f.draw()).catch((e) => toast(e.message));
 async function checkOnboarding(id) {
-  if (location.hash.startsWith('#/invite/')) return; // on their way to a friend's rune: this one's rules can wait until they open it
-  try {
-    const o = await api('GET', `/communities/${id}/onboarding`); if (!o.mustAccept || S.cur?.id !== id) return;
-    const v = await ask('Welcome to ' + S.cur.name, [], { ok: 'I agree', needsOk: true, cancel: 'Read only for now', content: el('div', {}, o.welcome ? el('p', { textContent: o.welcome }) : null, el('h3', { textContent: 'Rune rules' }), el('p', { className: 'rules', textContent: o.rules }), el('p', { className: 'fine', textContent: 'You need to agree before you can post.' })) });
-    if (v) { await api('POST', `/communities/${id}/accept-rules`); toast('Thanks. You can post now.'); } else toast('You can read, but you cannot post until you agree to the rules.');
-  } catch { /* not a member yet or no rules */ }
+  try { const o = await api('GET', `/communities/${id}/onboarding`); if (o.mustAccept) S.rules.set(id, o); else S.rules.delete(id); if (o.newMember) S.newHere = id; drawHi(); }
+  catch { /* not a member yet */ }
 }
 async function checkRolePicks(id) {
   if (recalled('rolesAsked', id)) return;
@@ -2499,6 +2511,7 @@ field.addEventListener('keydown', e => {
 async function stageFiles(files) {
   const channel = S.chan;
   if (!channel || field.disabled || uploadCount) return;
+  if (S.me.needsAge && (!await settle() || channel !== S.chan)) return;
   uploadCount++; drawStaged();
   try {
     for (const file of files) {
@@ -2551,7 +2564,13 @@ async function stageFile(f, channel) {
   finally { if (sending === job) sending = null; }
 }
 let pollText = null;
-$('#composer').addEventListener('submit', async (ev) => { S.spoke = true;
+$('#composer').addEventListener('submit', async (ev) => {
+  if (unsettled() && ($('#text').value.trim() || S.staged.length)) { // asked first, with what they wrote still in the box
+    ev.preventDefault(); ev.stopImmediatePropagation(); const ch = S.chan?.id;
+    if (await settle(S.mode === 'community' ? S.cur?.id : null) && S.chan?.id === ch) $('#composer').requestSubmit(); else if (S.token) $('#text').focus();
+    return;
+  }
+  S.spoke = true; drawHi();
   if (historical) { // reading an old part of the chat: go to the newest messages, taking the draft along, and send it there
     ev.preventDefault(); ev.stopImmediatePropagation(); const ch = S.chan;
     await open(ch, headTitle, ch.dmId); if (S.chan?.id === ch.id && !historical) $('#composer').requestSubmit();
@@ -2921,9 +2940,9 @@ async function getVerified(kept = {}) {
 async function ogWelcome() {
   if (!S.me.badges.includes('og')) return; let u; try { u = await api('GET', '/users/' + encodeURIComponent(S.me.username)); } catch { return; }
   if (!u.og || Date.now() - u.createdAt > 15 * 60_000) return;
-  // Rules come first and take as long as they take. Whoever starts writing or calling meanwhile is left alone.
-  const busy = () => $('#app').hidden || !S.chan || $('#dlg').open; let calm = 0; for (let i = 0; i < 1200 && calm < 4; i++) { calm = busy() ? 0 : calm + 1; await new Promise((r) => setTimeout(r, 250)); if ($('#text').value || S.voice || S.spoke) return toast(`You're OG #${u.og} of the first 1,000`, 6000); } if (calm < 4) return;
-  await ask(`You're OG #${u.og}`, [], { cancel: 'Start chatting', content: el('div', { className: 'bigpin' }, pin('og'), el('p', { textContent: 'One of the first 1,000 people here. The badge is yours, and nobody can get one once they are gone.' }), btn('Share my OG card', () => { closeDlg(); ogCard(u); }, 'ghost')) });
+  // A note, never a box: it waits for the age and rules, and for a quiet second, and gets in nobody's way.
+  const busy = () => $('#app').hidden || !S.chan || $('#dlg').open || unsettled(); let calm = 0; for (let i = 0; i < 1200 && calm < 4; i++) { calm = busy() ? 0 : calm + 1; await new Promise((r) => setTimeout(r, 250)); }
+  if (calm >= 4) toast(`You're OG #${u.og} of the first 1,000. Your card is on your profile`, 6000);
 }
 /** The relics on a profile. On your own, tapping one puts it on or takes it off, and the ones you have not got say how. */
 function relicRow(u, mine, again) {
@@ -3371,6 +3390,7 @@ async function justListen(ch, e) {
 }
 async function joinVoice(ch) {
   if (S.voice?.ch === ch.id) return;
+  if (S.me.needsAge && !await settle()) return;
   if (S.config.sfu && !recalled('media','consent')) {
     const accepted = await ask('Server-forwarded call',[],{needsOk:true,ok:'Join',cancel:'Cancel',content:el('p',{textContent:'This server forwards audio and video. The operator can access call media. Text chat encryption is unchanged. Remember this choice on this browser?'})});
     if (!accepted) return;

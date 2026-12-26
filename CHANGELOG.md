@@ -1,5 +1,12 @@
 # Changelog
 
+## 26 December 2026, evening
+- New people walk straight in. Your age and the rules of a rune are asked together, in one box, when you first write, call, react or start something, and what you typed goes out right after.
+- Until somebody has answered, they can read but nothing of theirs reaches anybody else. The server checks this now, not only the app. Blocking and reporting always work.
+- *Say hi* puts a first line in the message box for whoever just joined a rune.
+- The OG number is a short note instead of a box.
+- Fixed: two people joining an event's queue at the same moment could end up in the wrong order.
+
 ## 26 December 2026
 - Borders and decorations for your picture: 8 of each, free for everybody, from cat ears to neon. Wear one border and one decoration together. Open your profile and press *Borders and decorations*.
 - Rune settings tell the owner why an encrypted rune cannot be listed in Discover, and that a listed rune shows there from 3 members.

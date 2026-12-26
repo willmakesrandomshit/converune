@@ -53,6 +53,7 @@ import { createShelf } from './shelf.ts';
 import { createSounds } from './sounds.ts';
 import { createApps } from './apps.ts';
 import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS, look } from './relics.ts';
+import { openToAll } from './first.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   /** Only for tests: the app version to announce. */ build?: string;
@@ -207,6 +208,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   // ---------- keeping people safe ----------
   const safety = !!opts.safety, pair = (a: string, b: string) => (a < b ? [a, b] : [b, a]);
   /** Under 18, or not asked yet. Never told to anyone else, not even through an error message. */
+  /** Has not said when they were born yet. Treated as under 18, and heard by nobody until they have. */
+  const ageless = (uid: string) => safety && !!one('SELECT 1 FROM users WHERE id = ? AND minor_until IS NULL AND is_bot = 0', uid);
   const young = (uid: string) => { const u = one<any>('SELECT minor_until AS t, is_bot FROM users WHERE id = ?', uid); return !!u && !u.is_bot && (u.t === null ? safety : u.t > now()); };
   const friends = (a: string, b: string) => !!one("SELECT 1 FROM friendships WHERE user_a = ? AND user_b = ? AND status = 'accepted'", ...pair(a, b));
   const restricted = (chId: string) => !!one('SELECT 1 FROM channels c LEFT JOIN channels p ON p.id = c.parent_channel_id WHERE c.id = ? AND (c.nsfw = 1 OR p.nsfw = 1)', chId);
@@ -677,7 +680,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const cm = one<any>('SELECT kind, rules_required_at FROM communities WHERE id = ?', cid);
     if (cm?.kind === 'community' && cm.rules_required_at) {
       const mm = one<any>('SELECT joined_at, rules_accepted_at, role FROM members WHERE community_id = ? AND user_id = ?', cid, uid);
-      if (mm && mm.role === 'member' && !one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', uid) && mm.joined_at >= cm.rules_required_at && !mm.rules_accepted_at) throw new HttpError(403, 'accept the rune rules to post');
+      if (mm && mm.role === 'member' && !one('SELECT 1 FROM users WHERE id = ? AND is_bot = 1', uid) && mm.joined_at >= cm.rules_required_at && !mm.rules_accepted_at) throw new HttpError(403, 'accept the rune rules to post', { needsRules: cid });
     }
     checkVerified(cid, uid);
   }
@@ -985,6 +988,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     { const out = await oauth.open(req, method, path, auth, ip); if (out) return out; }
     const user = authUser(auth);
     if (!user) throw new HttpError(401, 'authentication required');
+    if (!openToAll(method, path) && ageless(user.id)) throw new HttpError(403, 'Say when you were born first', { needsAge: true });
     if (path.startsWith('/oauth/')) return oauth.account(req, method, path, url, user);
     const fullUser = () => one<any>('SELECT * FROM users WHERE id = ?', user.id)!;
     { const out = await events.handle(req, method, path, user) ?? await catchup.handle(req, method, path, user) ?? await guides.handle(req, method, path, url, user) ?? await front.handle(req, method, path, user) ?? await shelf.handle(req, method, path, user) ?? await forum.handle(req, method, path, url, user) ?? await roles.handle(req, method, path, user) ?? await papers.handle(req, method, path, url, user) ?? await library.handle(req, method, path, url, user) ?? await rooms.handle(req, method, path, url, user) ?? await bulk.handle(req, method, path, url, user) ?? await inspector.handle(req, method, path, url, user); if (out) return out; }
@@ -3100,7 +3104,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           sfu.request(c,m);
           return;
         }
+        if (m.type === 'typing' && ageless(c.userId)) return;
         if (m.type === 'voice.join') {
+          if (ageless(c.userId)) throw new HttpError(403, 'Say when you were born first');
           const ch = channelFor(String(m.channelId), c.userId);
           if (!isVoice(ch.kind)) throw new HttpError(400, 'not a voice channel');
           const mem = one<{ timeout_until: number | null }>('SELECT timeout_until FROM members WHERE community_id = ? AND user_id = ?', ch.community_id, c.userId);

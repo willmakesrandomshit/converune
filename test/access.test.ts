@@ -8,6 +8,7 @@ import { call, reg } from './helpers.ts';
 async function setup(opts: any = {}) {
   const app = await createApp({ rateLimit: false, ...opts }), base = `http://localhost:${app.port}`;
   const owner = await reg(base, 'olivia'), mod = await reg(base, 'maya'), pete = await reg(base, 'pete'), sam = await reg(base, 'sam');
+  if (opts.safety) assert.equal((await call(base, 'PUT', '/me/birth', owner.token, { birth: `${new Date().getFullYear() - 30}-01` })).status, 200); // before that nobody can make a rune
   const comm = (await call(base, 'POST', '/communities', owner.token, { name: 'Hall', encrypted: false })).data, code = (await call(base, 'POST', `/communities/${comm.id}/invites`, owner.token, {})).data.code;
   for (const u of [mod, pete, sam]) assert.equal((await call(base, 'POST', `/invites/${code}/join`, u.token)).status, 200);
   const role = async (name: string, perms: string[] = []) => (await call(base, 'POST', `/communities/${comm.id}/roles`, owner.token, { name, perms })).data.id as string;
@@ -63,7 +64,7 @@ test('a planned change is previewed without happening', async () => {
 test('nobody learns from the inspector that a member is under 18', async () => {
   const t = await setup({ safety: true });
   try {
-    const y = new Date().getFullYear(); await call(t.base, 'PUT', '/me/birth', t.owner.token, { birth: `${y - 30}-01` }); await call(t.base, 'PUT', '/me/birth', t.sam.token, { birth: `${y - 30}-01` }); await call(t.base, 'PUT', '/me/birth', t.pete.token, { birth: `${y - 15}-01` });
+    const y = new Date().getFullYear(); await call(t.base, 'PUT', '/me/birth', t.sam.token, { birth: `${y - 30}-01` }); await call(t.base, 'PUT', '/me/birth', t.pete.token, { birth: `${y - 15}-01` });
     const ch = await t.channel('late'); assert.equal((await call(t.base, 'PATCH', `/channels/${ch}`, t.owner.token, { nsfw: true })).status, 200);
     const of = async (u: any) => (await call(t.base, 'GET', `/communities/${t.comm.id}/access?member=${u.id}`, t.owner.token)).data.channels.find((c: any) => c.id === ch), a = await of(t.pete), b = await of(t.sam);
     assert.deepEqual(a, b, 'a teenager and an adult look the same'); assert.equal(a.ageRestricted, true);

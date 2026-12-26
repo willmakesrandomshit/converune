@@ -14,12 +14,11 @@ async function userPage(name: string) {
   await p.click('button[value=register]');
   await p.waitForSelector('dialog[open] #rc'); await p.click('dialog[open] button:has-text("I have saved it")');
   if ((await (await fetch(base + '/api/config')).json()).signin.email) { await p.waitForSelector('dialog[open] input[name=email]'); await p.click('#dlgCancel'); } // the optional email step
-  await p.waitForSelector('dialog[open] select[name=year]'); await p.selectOption('select[name=month]', '01'); await p.selectOption('select[name=year]', '1990'); await p.click('#dlgOk');
   await p.waitForSelector('#conn.on', { timeout: 15000 }); // WebSocket authenticated through the public edge
-  if (await p.waitForSelector('dialog[open] h2:has-text("Welcome to")', { timeout: 4000 }).then(() => true, () => false)) await p.click('#dlgOk'); // the official rune's rules
-  if (await p.waitForSelector('dialog[open] h2:has-text("OG #")', { timeout: 8000 }).then(() => true, () => false)) await p.click('#dlgCancel'); // the greeting for the first 1,000
   return p;
 }
+/** Asked once, at the first thing that others would see. */
+async function age(p: import('playwright').Page) { await p.waitForSelector('dialog[open] select[name=year]'); await p.selectOption('select[name=month]', '01'); await p.selectOption('select[name=year]', '1990'); await p.click('#dlgOk'); }
 async function del(p: import('playwright').Page) {
   const tok = await p.evaluate(() => localStorage.getItem('cc_token'));
   const r = await fetch(base + '/api/me', { method: 'DELETE', headers: { authorization: 'Bearer ' + tok, 'content-type': 'application/json' }, body: JSON.stringify({ password: PW }) });
@@ -30,7 +29,7 @@ try {
   const land = await (await fetch(base + '/')).text(); assert.match(land, /Converune/); out.push('landing OK');
   for (const l of ['terms', 'privacy', 'guidelines']) assert.equal((await fetch(`${base}/legal/${l}`)).status, 200); out.push('legal pages OK');
   A = await userPage('sa_' + tag); B = await userPage('sb_' + tag); out.push('signup + live websocket via Cloudflare OK');
-  await A.click('button[title="Create rune"]'); await A.fill('dialog[open] input[name=name]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Create")');
+  await A.click('button[title="Create rune"]'); await A.fill('dialog[open] input[name=name]', 'Smoke ' + tag); await A.click('dialog[open] button:has-text("Create")'); await age(A);
   await A.waitForSelector('#cname:has-text("Smoke")');
   await A.click('#manage'); await A.click('dialog[open] button:has-text("Create invite")'); await A.waitForSelector('dialog[open] code.blk');
   const code = (await A.textContent('dialog[open] code.blk'))!.trim().replace(/^.*\//, ''); await A.keyboard.press('Escape');
@@ -39,6 +38,7 @@ try {
   await B.waitForSelector('#text:not([disabled])', { timeout: 25000 }); // the encrypted group adds B once A's browser is online
   await A.fill('#text', 'live smoke ' + tag); await A.press('#text', 'Enter');
   await B.locator('#msgs li', { hasText: 'live smoke ' + tag }).waitFor({ timeout: 15000 }); out.push('encrypted rune: join + realtime message delivery A→B OK');
+  await B.fill('#text', 'live reply ' + tag); await B.press('#text', 'Enter'); await age(B); await A.locator('#msgs li', { hasText: 'live reply ' + tag }).waitFor({ timeout: 15000 }); out.push('age asked at the first message, which then goes out OK');
   const rawC = await B.evaluate(async () => {
     const h = { authorization: 'Bearer ' + localStorage.getItem('cc_token') };
     const cs = (await (await fetch('api/communities', { headers: h })).json()).communities;
