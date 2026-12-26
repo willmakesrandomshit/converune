@@ -1,6 +1,7 @@
 # Changelog
 
 ## 26 December 2026
+- Borders and decorations for your picture: 8 of each, free for everybody, from cat ears to neon. Wear one border and one decoration together. Open your profile and press *Borders and decorations*.
 - Rune settings tell the owner why an encrypted rune cannot be listed in Discover, and that a listed rune shows there from 3 members.
 
 ## 25 December 2026, night

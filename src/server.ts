@@ -52,7 +52,7 @@ import { createLibrary } from './library.ts';
 import { createShelf } from './shelf.ts';
 import { createSounds } from './sounds.ts';
 import { createApps } from './apps.ts';
-import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS } from './relics.ts';
+import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS, look } from './relics.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
   /** Only for tests: the app version to announce. */ build?: string;
@@ -1060,10 +1060,10 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       broadcast(r![1], { type: 'avatar', userId: user.id }); return [200, { ok: true }];
     }
     if (method === 'PUT' && path === '/me/relic') {
-      const want = (await jbody(req)).relic;
-      if (want !== null && !one('SELECT 1 FROM relics WHERE user_id = ? AND relic = ?', user.id, String(want))) throw new HttpError(400, 'you do not have that relic');
-      run('UPDATE users SET relic_worn = ? WHERE id = ?', want === null ? '' : String(want), user.id);
-      return [200, { relic: want === null ? null : String(want) }];
+      const want = (await jbody(req)).relic, worn = want === null ? '' : look(want, relicsOf(user.id).map((r) => r.id));
+      if (worn === null) throw new HttpError(400, 'you do not have that one');
+      run('UPDATE users SET relic_worn = ? WHERE id = ?', worn, user.id);
+      return [200, { relic: worn || null }];
     }
     if (method === 'PUT' && path === '/me/status') {
       const s = (await jbody(req)).status;
