@@ -3,20 +3,43 @@ const NS = 'http://www.w3.org/2000/svg';
 const node = (tag, a, ...kids) => { const n = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(a)) n.setAttribute(k, v); n.append(...kids); return n; };
 const flake = (x, y, r) => node('path', { d: `M${x} ${y - r}v${2 * r}M${x - r * .87} ${y - r / 2}l${r * 1.74} ${r}M${x - r * .87} ${y + r / 2}l${r * 1.74} ${-r}`, stroke: '#fff', 'stroke-width': '3.2', 'stroke-linecap': 'round', fill: 'none' });
 const flame = (x, y, s) => node('path', { d: 'M0 -12C5 -6 8 -2 8 3a8 8 0 0 1-16 0C-8 -1 -5 -3 -4 -6C-2 -3 -1 -2 0 -2C1 -5 1 -8 0 -12z', fill: '#FFD36B', stroke: '#E0492F', 'stroke-width': '2', 'stroke-linejoin': 'round', transform: `translate(${x} ${y}) scale(${s})` });
-// name, what it means, how people get it, two colours, and what sits on the ring
-export const RELICS = {
-  frostfall: ['Frostfall', 'Here for the first Christmas.', 'Open Converune before 1 January 2027. Then never again.', '#FFFFFF', '#38A9E8', () => [flake(27, 25, 13), flake(116, 110, 9), flake(114, 30, 5)]],
-  'founders-ember': ["Founder's Ember", 'Built a rune that people came to.', 'Own a rune with 5 other people in it.', '#FFE28A', '#E0492F', () => [flame(70, 14, 1.25), flame(48, 20, .75), flame(92, 20, .75)]],
-};
 const shape = (d, fill, stroke, width = 3, more = {}) => node('path', { d, fill, stroke, 'stroke-width': width, 'stroke-linejoin': 'round', 'stroke-linecap': 'round', ...more });
 const dot = (x, y, r, fill, more = {}) => node('circle', { cx: x, cy: y, r, fill, ...more });
 /** The line round the picture. Its length is close to 100 of its own units, so patterns meet where they began. */
 const line = (stroke, width, more = {}) => node('rect', { x: '16', y: '16', width: '108', height: '108', rx: '38', fill: 'none', stroke, 'stroke-width': width, ...more });
 const pattern = (stroke, width, dash, more = {}) => line(stroke, width, { pathLength: '96', 'stroke-dasharray': dash, ...more });
 const both = (make) => [make(), node('g', { transform: 'translate(140 0) scale(-1 1)' }, make())];
+const sparkle = (x, y, r) => shape(`M${x} ${y - r}Q${x + r * .18} ${y - r * .18} ${x + r} ${y}Q${x + r * .18} ${y + r * .18} ${x} ${y + r}Q${x - r * .18} ${y + r * .18} ${x - r} ${y}Q${x - r * .18} ${y - r * .18} ${x} ${y - r}z`, '#FFE27A', '#C98A12', 2);
+/** A group that moves. The movement is in app.css and stops for whoever asks for less of it. */
+const moving = (name, ...kids) => node('g', { class: 'mv ' + name }, ...kids);
+const fade = (id, colours, more = {}) => node('linearGradient', { id, x1: '0', y1: '0', x2: '0', y2: '1', ...more }, ...colours.map((c, i) => node('stop', { offset: i / (colours.length - 1), 'stop-color': c })));
+/** Dark metal with light running round it. */
+const reactor = (g) => {
+  const clamp = (turn) => node('g', { transform: `rotate(${turn} 70 70)` }, shape('M52 5L57 0H83L88 5L82 22H58z', `url(#${g}m)`, '#0C1013', 2.5), shape('M61 8H79', 'none', '#19F0E4', 3.4), shape('M64 15H76', 'none', '#7D8790', 2));
+  return [node('defs', {}, fade(g + 'm', ['#6C757E', '#2A3036'])), line('#0C1013', 15), line(`url(#${g})`, 11.5), line('#8C98A3', 1.4, { x: '11.5', y: '11.5', width: '117', height: '117', rx: '42', 'stroke-opacity': '.75' }),
+    pattern('#0C1013', 11.5, '.7 11.3', { 'stroke-dashoffset': '-6' }), line('#0B2E31', 4.4), moving('run', pattern('#19F0E4', 9, '9 23', { 'stroke-opacity': '.28', 'stroke-linecap': 'round' }), pattern('#19F0E4', 4.2, '9 23', { 'stroke-linecap': 'round' }), pattern('#E9FFFD', 1.5, '6 26', { 'stroke-linecap': 'round', 'stroke-dashoffset': '-1.5' })),
+    clamp(0), clamp(120), clamp(240), moving('throb', ...[60, 180, 300].map((t) => node('g', { transform: `rotate(${t} 70 70)` }, dot(70, 12, 7.5, '#19F0E4', { 'fill-opacity': '.3' }), dot(70, 12, 3.8, '#D6FFFC', { stroke: '#19F0E4', 'stroke-width': '1.6' }))))];
+};
+/** Gold with wings of glass and a stone below. */
+const seraph = (g) => {
+  const feather = (x, y, turn, long, wide, fill) => node('g', { transform: `translate(${x} ${y}) rotate(${turn})` }, shape(`M0 0C${-wide} ${-long * .3} ${-wide * .9} ${-long * .72} 0 ${-long}C${wide * .75} ${-long * .66} ${wide * .7} ${-long * .25} 0 0z`, fill, '#3A3F86', 1.6), shape(`M0 ${-long * .12}L0 ${-long * .8}`, 'none', '#FFF', 1.1, { 'stroke-opacity': '.55' }));
+  const ice = `url(#${g}w)`, deep = `url(#${g}d)`, gold = `url(#${g}g)`;
+  const wing = () => node('g', {}, moving('beat', feather(23, 104, -44, 49, 8.5, ice), feather(24, 111, -64, 44, 8, ice), feather(31, 117, -86, 36, 7, deep), feather(36, 121, -106, 26, 6, deep), feather(18, 96, -26, 34, 6.5, deep), feather(22, 108, -55, 24, 6, '#8FA2F2'), feather(28, 115, -78, 20, 5, '#B7C3FF')),
+    moving('lift', ...[[33, 28, -34, 31, 6], [27, 34, -50, 24, 5.5], [40, 23, -17, 23, 5]].map(([x, y, t, l, w]) => node('g', { transform: `translate(${x} ${y}) rotate(${t})` }, shape(`M0 0C${-w} ${-l * .3} ${-w} ${-l * .7} 0 ${-l}C${w * .7} ${-l * .6} ${w * .7} ${-l * .25} 0 0z`, gold, '#8A4A1C', 1.6)))));
+  return [node('defs', {}, fade(g + 'w', ['#FFFFFF', '#F3B6FF', '#7FA6FF']), fade(g + 'd', ['#C9A6FF', '#5B6BD8']), fade(g + 'g', ['#FFF3D6', '#F0A868'])), ...both(wing), line('#8A4A1C', 10), line(`url(#${g})`, 7.4), line('#FFF6E0', 1.4, { x: '14.6', y: '14.6', width: '110.8', height: '110.8', rx: '39.4', 'stroke-opacity': '.8' }),
+    shape('M57 20L70 5L83 20Q70 14 57 20z', gold, '#8A4A1C', 1.8), shape('M44 124Q58 122 70 138Q82 122 96 124Q82 130 70 147Q58 130 44 124z', gold, '#8A4A1C', 1.8),
+    moving('throb', shape('M70 109L81 122L70 137L59 122z', '#FF8AF0', '#FF8AF0', 7, { 'fill-opacity': '.25', 'stroke-opacity': '.25' })), shape('M70 109L81 122L70 137L59 122z', '#E356D8', '#8A2C8E', 2), shape('M70 109L76 122L70 137L64 122z', '#FFC4F8', 'none'),
+    moving('glint', sparkle(9, 22, 6), sparkle(131, 22, 6)), moving('glint late', sparkle(20, 5, 4), sparkle(120, 5, 4))];
+};
+// name, what it means, how people get it, two colours, and what sits on the ring
+export const RELICS = {
+  frostfall: ['Frostfall', 'Here for the first Christmas.', 'Open Converune before 1 January 2027. Then never again.', '#FFFFFF', '#38A9E8', () => [flake(27, 25, 13), flake(116, 110, 9), flake(114, 30, 5)]],
+  'founders-ember': ["Founder's Ember", 'Built a rune that people came to.', 'Own a rune with 5 other people in it.', '#FFE28A', '#E0492F', () => [flame(70, 14, 1.25), flame(48, 20, .75), flame(92, 20, .75)]],
+  reactor: ['Reactor', 'Dark metal and light, got with coins.', 'Costs 50 coins. It moves.', '#59636D', '#232A30', reactor],
+  seraph: ['Seraph', 'Gold and crystal wings, got with coins.', 'Costs 100 coins. It moves.', '#FFE3A8', '#D9824A', seraph],
+};
 const flower = (x, y, r, petal) => node('g', {}, ...[0, 1, 2, 3, 4].map((i) => dot(x + r * .72 * Math.sin(i * 1.2566), y - r * .72 * Math.cos(i * 1.2566), r * .55, petal, { stroke: '#08211C', 'stroke-opacity': '.25', 'stroke-width': '1' })), dot(x, y, r * .42, '#FFD166'));
 const leaf = (x, y, turn) => shape('M0 11C-9 4 -8 -7 0 -13C8 -7 9 4 0 11z', '#3FAE6A', '#1C6B41', 2, { transform: `translate(${x} ${y}) rotate(${turn})` });
-const sparkle = (x, y, r) => shape(`M${x} ${y - r}Q${x + r * .18} ${y - r * .18} ${x + r} ${y}Q${x + r * .18} ${y + r * .18} ${x} ${y + r}Q${x - r * .18} ${y + r * .18} ${x - r} ${y}Q${x - r * .18} ${y - r * .18} ${x} ${y - r}z`, '#FFE27A', '#C98A12', 2);
 // name, the colours that run across it, and how it is drawn with them
 export const BORDERS = {
   sunset: ['Sunset', ['#FFC24B', '#FF5F7E', '#8A4DFF'], (c) => [line(c, 8)]],
@@ -54,5 +77,5 @@ export function ring(id) {
   const { round, on } = looks(id), g = 'rlc' + ++count, relic = RELICS[round], border = BORDERS[round], colours = relic ? [relic[3], relic[4]] : border?.[1] ?? [];
   return node('svg', { viewBox: '0 0 140 140', class: 'relic', 'data-relic': id, 'aria-hidden': 'true' },
     ...(colours.length ? [node('defs', {}, node('linearGradient', { id: g, x1: '0', y1: '0', x2: '1', y2: '1' }, ...colours.map((c, i) => node('stop', { offset: i / (colours.length - 1), 'stop-color': c }))))] : []),
-    ...(relic ? [line(`url(#${g})`, 7), ...relic[5]()] : border ? border[2](`url(#${g})`) : []), ...(on ? DECORATIONS[on][1]() : []));
+    ...(relic ? [line(`url(#${g})`, 7), ...relic[5](g)] : border ? border[2](`url(#${g})`) : []), ...(on ? DECORATIONS[on][1]() : []));
 }

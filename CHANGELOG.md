@@ -1,5 +1,10 @@
 # Changelog
 
+## 26 December 2026, night
+- Coins. You get 10 for each day you write, 10 for adding a profile picture and 50 for owning a rune where 3 other people have written. Days you have already written on count. They cannot be bought with money or sent to anybody.
+- Two frames that move, for coins: *Reactor* (50) and *Seraph* (100), under *Borders and decorations*.
+- In a chat only the newest moving frame moves, and only for a few seconds, so phones stay cool. With less movement switched on, none of them do.
+
 ## 26 December 2026, evening
 - New people walk straight in. Your age and the rules of a rune are asked together, in one box, when you first write, call, react or start something, and what you typed goes out right after.
 - Until somebody has answered, they can read but nothing of theirs reaches anybody else. The server checks this now, not only the app. Blocking and reporting always work.

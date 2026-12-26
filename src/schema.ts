@@ -118,6 +118,8 @@ CREATE TABLE IF NOT EXISTS member_images (
   community_id TEXT NOT NULL REFERENCES communities(id) ON DELETE CASCADE, user_id TEXT NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL, PRIMARY KEY (community_id, user_id));
 CREATE TABLE IF NOT EXISTS relics (
   user_id TEXT NOT NULL, relic TEXT NOT NULL, no INTEGER NOT NULL, earned_at INTEGER NOT NULL, PRIMARY KEY (user_id, relic));
+CREATE TABLE IF NOT EXISTS coins (
+  user_id TEXT NOT NULL, why TEXT NOT NULL, amount INTEGER NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (user_id, why));
 `;
 
 // Columns added after the first release; applied to older databases.
