@@ -53,7 +53,7 @@ import { createShelf } from './shelf.ts';
 import { createSounds } from './sounds.ts';
 import { createApps } from './apps.ts';
 import { createCoins } from './coins.ts';
-import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS, look } from './relics.ts';
+import { RELICS, EXTRAS, FROSTFALL_ENDS, EMBER_FRIENDS, look } from './relics.ts';
 import { openToAll } from './first.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
@@ -425,7 +425,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const numberOgs = () => { for (const x of all<any>("SELECT id FROM users WHERE og_no IS NULL AND is_bot = 0 AND deleted_at IS NULL AND ',' || badges || ',' LIKE '%,og,%' ORDER BY created_at, rowid")) run('UPDATE users SET og_no = (SELECT COALESCE(MAX(og_no), 0) + 1 FROM users) WHERE id = ?', x.id); };
   numberOgs();
   const relicsOf = (uid: string) => all<{ id: string; no: number }>('SELECT relic AS id, no FROM relics WHERE user_id = ? ORDER BY earned_at, rowid', uid).map((x) => ({ id: x.id, no: x.no }));
-  const placeRelic = (uid: string, relic: (typeof RELICS)[number]) => {
+  const placeRelic = (uid: string, relic: (typeof RELICS)[number] | (typeof EXTRAS)[number]) => {
     if (one('SELECT 1 FROM relics WHERE user_id = ? AND relic = ?', uid, relic)) return;
     const no = Number(one<{ v: string }>('SELECT v FROM kv WHERE k = ?', 'relic_no:' + relic)?.v ?? 0) + 1; // counted apart from the rows, so a number is never handed out twice
     run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'relic_no:' + relic, String(no));

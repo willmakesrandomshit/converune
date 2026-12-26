@@ -1,5 +1,10 @@
 # Changelog
 
+## Next
+- Eleven more things that move, for coins. Frames: *Storm*, *Arcade*, *Tide*, *Blossom*, *Orbit* and *Dragon*. Decorations: *Halo*, *Propeller cap*, *Little ghost*, *Wizard hat* and *Butterflies*.
+- Tap anything in the shop to try it on your own picture before you get it. Only you see that.
+- More ways to get coins: a profile banner (10), reacting to messages by 3 different people (10) and writing in 3 different runes (20).
+
 ## 26 December 2026, night
 - Coins. You get 10 for each day you write, 10 for adding a profile picture and 50 for owning a rune where 3 other people have written. Days you have already written on count. They cannot be bought with money or sent to anybody.
 - Two frames that move, for coins: *Reactor* (50) and *Seraph* (100), under *Borders and decorations*.
