@@ -1,0 +1,50 @@
+name: Desktop
+# Builds and opens the desktop app on each system. The files are unsigned test builds kept with the run; nothing is released.
+on:
+  pull_request: { paths: ['desktop/**', '.github/workflows/desktop.yml'] }
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, name: linux-x64, program: converune-desktop }
+          - { os: windows-latest, name: windows-x64, program: converune-desktop.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults: { run: { working-directory: desktop, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@v4
+        with: { node-version: 24 }
+      - name: System libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev xvfb dbus-x11
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked
+      - run: cargo build --release --locked
+      - name: Open it (Linux)
+        if: runner.os == 'Linux'
+        run: dbus-run-session -- xvfb-run -a node check.mjs target/release/${{ matrix.program }}
+      - name: Open it (Windows)
+        if: runner.os == 'Windows'
+        run: node check.mjs target/release/${{ matrix.program }}
+      - name: Pack
+        run: |
+          mkdir -p pack/Converune
+          cp target/release/${{ matrix.program }} ../LICENSE README.md icons/icon.png pack/Converune/
+          if [ "$RUNNER_OS" = Linux ]; then tar -C pack -czf pack/Converune-${{ matrix.name }}.tar.gz Converune
+          else (cd pack && 7z a -bso0 Converune-${{ matrix.name }}.zip Converune); fi
+          cd pack && sha256sum Converune-${{ matrix.name }}.* | tee SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: converune-desktop-${{ matrix.name }}
+          path: |
+            desktop/pack/Converune-*
+            desktop/pack/SHA256SUMS
+          if-no-files-found: error
