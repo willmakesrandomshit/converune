@@ -1,5 +1,9 @@
 # Changelog
 
+## Next
+- Two frames that move, to earn: *Reactor* for writing on 5 different days, and *Seraph* for owning a rune where 3 other people have written. What is left to earn is shown under *Borders and decorations*.
+- In a chat only the newest moving frame moves, and only for a few seconds, so phones stay cool. With less movement switched on, none of them do.
+
 ## 26 December 2026, evening
 - New people walk straight in. Your age and the rules of a rune are asked together, in one box, when you first write, call, react or start something, and what you typed goes out right after.
 - Until somebody has answered, they can read but nothing of theirs reaches anybody else. The server checks this now, not only the app. Blocking and reporting always work.

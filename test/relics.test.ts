@@ -70,6 +70,20 @@ test("founder's ember: five other people in a rune you own", async () => {
   } finally { await t.close(); }
 });
 
+test('reactor: written on five different days. seraph: three other people have written in a rune you own', async () => {
+  const t = await setup();
+  try {
+    t.open(); const a = await reg(t.base, 'alder'), ids = async () => (await t.me(a)).relics.map((r: any) => r.id), c = (await call(t.base, 'POST', '/communities', a.token, { name: 'Den', encrypted: false })).data, ch = c.channels[0].id, say = (u: any) => call(t.base, 'POST', `/channels/${ch}/messages`, u.token, { content: 'hello' });
+    for (let i = 0; i < 6; i++) await say(a); assert.deepEqual(await ids(), ['frostfall'], 'many messages in one day are one day, and your own do not count for the rune');
+    const day = (n: number) => t.sql('UPDATE messages SET created_at = created_at - ? * 86400000 WHERE rowid = (SELECT rowid FROM messages WHERE author_id = ? ORDER BY created_at DESC LIMIT 1)', n, a.id);
+    for (const n of [1, 2, 3]) day(n); assert.deepEqual(await ids(), ['frostfall'], 'four days'); day(4); assert.deepEqual(await ids(), ['frostfall', 'reactor']);
+    const people = []; for (const n of ['birch', 'cedar', 'elder']) { const u = await reg(t.base, n); people.push(u); t.sql("INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?, ?, 'member', 1)", c.id, u.id); }
+    await say(people[0]); await say(people[0]); await say(people[1]); assert.ok(!(await ids()).includes('seraph'), 'two people'); await say(people[2]); assert.ok((await ids()).includes('seraph'));
+    assert.ok(!(await t.me(people[0])).relics.some((r: any) => r.id === 'seraph'), 'only the owner');
+    assert.equal((await call(t.base, 'PUT', '/me/relic', people[0].token, { relic: 'reactor' })).status, 400, 'not without earning it'); assert.equal((await call(t.base, 'PUT', '/me/relic', a.token, { relic: 'seraph+crown' })).data.relic, 'seraph+crown');
+  } finally { await t.close(); }
+});
+
 test('borders and decorations: the server and the browser know the same ones, and one of each can be worn', () => {
   assert.deepEqual(Object.keys(DRAWN_BORDERS), [...BORDERS]); assert.deepEqual(Object.keys(DRAWN_DECORATIONS), [...DECORATIONS]);
   const every = [...RELICS, ...BORDERS, ...DECORATIONS]; assert.equal(new Set(every).size, every.length, 'no name is used twice');

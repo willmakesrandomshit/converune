@@ -52,7 +52,7 @@ import { createLibrary } from './library.ts';
 import { createShelf } from './shelf.ts';
 import { createSounds } from './sounds.ts';
 import { createApps } from './apps.ts';
-import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS, look } from './relics.ts';
+import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS, REACTOR_DAYS, SERAPH_VOICES, look } from './relics.ts';
 import { openToAll } from './first.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
@@ -436,6 +436,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (!phase() || one('SELECT 1 FROM users WHERE id = ? AND ephemeral = 1', uid)) return;
     if (now() < Number(one<{ v: string }>("SELECT v FROM kv WHERE k = 'relic_until:frostfall'")?.v ?? FROSTFALL_ENDS)) giveRelic(uid, 'frostfall');
     if (one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(*) FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = c.id AND m.user_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, officialId() ?? '', EMBER_FRIENDS)) giveRelic(uid, 'founders-ember');
+    const has = new Set(relicsOf(uid).map((x) => x.id)); // both of these count messages, so nobody is counted twice
+    if (!has.has('reactor') && one<{ n: number }>('SELECT COUNT(DISTINCT created_at / 86400000) AS n FROM messages WHERE author_id = ?', uid)!.n >= REACTOR_DAYS) giveRelic(uid, 'reactor');
+    if (!has.has('seraph') && one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(DISTINCT m.author_id) FROM messages m JOIN channels ch ON ch.id = m.channel_id JOIN users u ON u.id = m.author_id WHERE ch.community_id = c.id AND m.author_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, officialId() ?? '', SERAPH_VOICES)) giveRelic(uid, 'seraph');
   };
   for (const a of all<any>("SELECT id, is_admin FROM users WHERE is_bot = 0 AND (is_admin = 1) != (',' || badges || ',' LIKE '%,staff,%')")) setBadge(a.id, 'staff', !!a.is_admin);
   function joinOfficial(uid: string) {
