@@ -52,7 +52,8 @@ import { createLibrary } from './library.ts';
 import { createShelf } from './shelf.ts';
 import { createSounds } from './sounds.ts';
 import { createApps } from './apps.ts';
-import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS, REACTOR_DAYS, SERAPH_VOICES, look } from './relics.ts';
+import { createCoins } from './coins.ts';
+import { RELICS, FROSTFALL_ENDS, EMBER_FRIENDS, look } from './relics.ts';
 import { openToAll } from './first.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
@@ -424,21 +425,20 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const numberOgs = () => { for (const x of all<any>("SELECT id FROM users WHERE og_no IS NULL AND is_bot = 0 AND deleted_at IS NULL AND ',' || badges || ',' LIKE '%,og,%' ORDER BY created_at, rowid")) run('UPDATE users SET og_no = (SELECT COALESCE(MAX(og_no), 0) + 1 FROM users) WHERE id = ?', x.id); };
   numberOgs();
   const relicsOf = (uid: string) => all<{ id: string; no: number }>('SELECT relic AS id, no FROM relics WHERE user_id = ? ORDER BY earned_at, rowid', uid).map((x) => ({ id: x.id, no: x.no }));
-  const giveRelic = (uid: string, relic: (typeof RELICS)[number]) => tx(() => {
+  const placeRelic = (uid: string, relic: (typeof RELICS)[number]) => {
     if (one('SELECT 1 FROM relics WHERE user_id = ? AND relic = ?', uid, relic)) return;
     const no = Number(one<{ v: string }>('SELECT v FROM kv WHERE k = ?', 'relic_no:' + relic)?.v ?? 0) + 1; // counted apart from the rows, so a number is never handed out twice
     run('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', 'relic_no:' + relic, String(no));
     run('INSERT INTO relics (user_id, relic, no, earned_at) VALUES (?,?,?,?)', uid, relic, no, now());
     run('UPDATE users SET relic_worn = ? WHERE id = ? AND relic_worn IS NULL', relic, uid);
-  });
+  };
+  const giveRelic = (uid: string, relic: (typeof RELICS)[number]) => tx(() => placeRelic(uid, relic));
+  const coins = createCoins({ all, one, run, now, tx, official: officialId, open: (uid) => !!phase() && !!one('SELECT 1 FROM users WHERE id = ? AND is_bot = 0 AND ephemeral = 0', uid), owned: (uid) => relicsOf(uid).map((x) => x.id), give: placeRelic });
   /** Looked at when somebody opens the app. Like the badges, only on a server that has said which phase it is in. */
   const earnRelics = (uid: string) => {
     if (!phase() || one('SELECT 1 FROM users WHERE id = ? AND ephemeral = 1', uid)) return;
     if (now() < Number(one<{ v: string }>("SELECT v FROM kv WHERE k = 'relic_until:frostfall'")?.v ?? FROSTFALL_ENDS)) giveRelic(uid, 'frostfall');
     if (one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(*) FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = c.id AND m.user_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, officialId() ?? '', EMBER_FRIENDS)) giveRelic(uid, 'founders-ember');
-    const has = new Set(relicsOf(uid).map((x) => x.id)); // both of these count messages, so nobody is counted twice
-    if (!has.has('reactor') && one<{ n: number }>('SELECT COUNT(DISTINCT created_at / 86400000) AS n FROM messages WHERE author_id = ?', uid)!.n >= REACTOR_DAYS) giveRelic(uid, 'reactor');
-    if (!has.has('seraph') && one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(DISTINCT m.author_id) FROM messages m JOIN channels ch ON ch.id = m.channel_id JOIN users u ON u.id = m.author_id WHERE ch.community_id = c.id AND m.author_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, officialId() ?? '', SERAPH_VOICES)) giveRelic(uid, 'seraph');
   };
   for (const a of all<any>("SELECT id, is_admin FROM users WHERE is_bot = 0 AND (is_admin = 1) != (',' || badges || ',' LIKE '%,staff,%')")) setBadge(a.id, 'staff', !!a.is_admin);
   function joinOfficial(uid: string) {
@@ -534,7 +534,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM command_grants WHERE bot_id=?',uid);
     run('DELETE FROM passkeys WHERE user_id=?',uid); run('DELETE FROM identities WHERE user_id = ?', uid); run('DELETE FROM mail_codes WHERE user_id = ?', uid);
     run('DELETE FROM scheduled_messages WHERE author_id = ?', uid); run('DELETE FROM appeals WHERE user_id = ?', uid); run('DELETE FROM user_notes WHERE owner_id = ? OR target_id = ?', uid, uid); run('DELETE FROM oauth_apps WHERE owner_id = ?', uid); run('DELETE FROM oauth_tokens WHERE user_id = ?', uid);
-    run('DELETE FROM relics WHERE user_id = ?', uid); run('DELETE FROM member_images WHERE user_id = ?', uid);
+    coins.drop(uid); run('DELETE FROM relics WHERE user_id = ?', uid); run('DELETE FROM member_images WHERE user_id = ?', uid);
     run('DELETE FROM community_requests WHERE user_id = ?', uid); run('DELETE FROM verify_requests WHERE user_id = ?', uid); run("UPDATE users SET badges = '', og_no = CASE WHEN created_at > ? THEN NULL ELSE og_no END WHERE id = ?", now() - 86400_000, uid); // somebody who only looked in for a moment does not use up a number
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid); shelf.drop(uid);
     events.forget(uid); papers.drop(uid);
@@ -1066,6 +1066,11 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       requireRole(r![1], user.id, 'member'); run('DELETE FROM member_images WHERE community_id = ? AND user_id = ?', r![1], user.id);
       broadcast(r![1], { type: 'avatar', userId: user.id }); return [200, { ok: true }];
     }
+    if (path === '/me/coins' && method === 'GET') { if (user.is_bot) throw new HttpError(403, 'not for bots'); lim(`coins:${user.id}`, 120, 60_000); return [200, coins.state(user.id)]; }
+    if (path === '/me/coins' && method === 'POST') {
+      if (user.is_bot) throw new HttpError(403, 'not for bots'); lim(`coins:${user.id}`, 120, 60_000); coins.buy(user.id, (await jbody(req)).item);
+      return [200, { ...coins.state(user.id), relics: relicsOf(user.id) }];
+    }
     if (method === 'PUT' && path === '/me/relic') {
       const want = (await jbody(req)).relic, worn = want === null ? '' : look(want, relicsOf(user.id).map((r) => r.id));
       if (worn === null) throw new HttpError(400, 'you do not have that one');
@@ -1545,7 +1550,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         connectedApps: all('SELECT a.name, t.scopes, t.created_at, t.expires_at FROM oauth_tokens t JOIN oauth_apps a ON a.id = t.app_id WHERE t.user_id = ?', user.id),
         communityBadgeRequests: all('SELECT community_id, kind, about, links, status, note, created_at, decided_at FROM community_requests WHERE user_id = ?', user.id),
         verificationRequests: all('SELECT kind, about, links, status, note, created_at, decided_at FROM verify_requests WHERE user_id = ?', user.id),
-        relics: relicsOf(user.id),
+        relics: relicsOf(user.id), coins: coins.log(user.id),
         banAppeals: all('SELECT community_id, message, status, note, created_at FROM appeals WHERE user_id = ?', user.id),
         savedMessages: all('SELECT message_id, saved_at FROM saved_messages WHERE user_id = ?', user.id),
         lockedShelf: !!one('SELECT 1 FROM shelves WHERE user_id = ?', user.id), // collections and notes; the browser adds what it can read

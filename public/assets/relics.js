@@ -35,8 +35,8 @@ const seraph = (g) => {
 export const RELICS = {
   frostfall: ['Frostfall', 'Here for the first Christmas.', 'Open Converune before 1 January 2027. Then never again.', '#FFFFFF', '#38A9E8', () => [flake(27, 25, 13), flake(116, 110, 9), flake(114, 30, 5)]],
   'founders-ember': ["Founder's Ember", 'Built a rune that people came to.', 'Own a rune with 5 other people in it.', '#FFE28A', '#E0492F', () => [flame(70, 14, 1.25), flame(48, 20, .75), flame(92, 20, .75)]],
-  reactor: ['Reactor', 'Keeps coming back.', 'Write on 5 different days. It moves.', '#59636D', '#232A30', reactor],
-  seraph: ['Seraph', 'Runs a rune where people talk.', 'Own a rune where 3 other people have written. It moves.', '#FFE3A8', '#D9824A', seraph],
+  reactor: ['Reactor', 'Dark metal and light, got with coins.', 'Costs 50 coins. It moves.', '#59636D', '#232A30', reactor],
+  seraph: ['Seraph', 'Gold and crystal wings, got with coins.', 'Costs 100 coins. It moves.', '#FFE3A8', '#D9824A', seraph],
 };
 const flower = (x, y, r, petal) => node('g', {}, ...[0, 1, 2, 3, 4].map((i) => dot(x + r * .72 * Math.sin(i * 1.2566), y - r * .72 * Math.cos(i * 1.2566), r * .55, petal, { stroke: '#08211C', 'stroke-opacity': '.25', 'stroke-width': '1' })), dot(x, y, r * .42, '#FFD166'));
 const leaf = (x, y, turn) => shape('M0 11C-9 4 -8 -7 0 -13C8 -7 9 4 0 11z', '#3FAE6A', '#1C6B41', 2, { transform: `translate(${x} ${y}) rotate(${turn})` });

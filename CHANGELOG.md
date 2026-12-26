@@ -1,7 +1,8 @@
 # Changelog
 
 ## Next
-- Two frames that move, to earn: *Reactor* for writing on 5 different days, and *Seraph* for owning a rune where 3 other people have written. What is left to earn is shown under *Borders and decorations*.
+- Coins. You get 10 for each day you write, 10 for adding a profile picture and 50 for owning a rune where 3 other people have written. Days you have already written on count. They cannot be bought with money or sent to anybody.
+- Two frames that move, for coins: *Reactor* (50) and *Seraph* (100), under *Borders and decorations*.
 - In a chat only the newest moving frame moves, and only for a few seconds, so phones stay cool. With less movement switched on, none of them do.
 
 ## 26 December 2026, evening

@@ -9,6 +9,7 @@ import { call, reg } from './helpers.ts';
 // @ts-ignore: browser code
 import { RELICS as DRAWN, BORDERS as DRAWN_BORDERS, DECORATIONS as DRAWN_DECORATIONS, looks, swap, wearable } from '../public/assets/relics.js';
 import { RELICS, BORDERS, DECORATIONS, look } from '../src/relics.ts';
+import { PRICES } from '../src/coins.ts';
 
 async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'cv-relics-')), dbPath = join(dir, 'c.db'), app = await createApp({ rateLimit: false, dbPath, dataDir: dir }), base = `http://localhost:${app.port}`;
@@ -70,19 +71,27 @@ test("founder's ember: five other people in a rune you own", async () => {
   } finally { await t.close(); }
 });
 
-test('reactor: written on five different days. seraph: three other people have written in a rune you own', async () => {
+test('coins: each reason pays once, only what you can afford, never twice, and they go with the account', async () => {
   const t = await setup();
   try {
-    t.open(); const a = await reg(t.base, 'alder'), ids = async () => (await t.me(a)).relics.map((r: any) => r.id), c = (await call(t.base, 'POST', '/communities', a.token, { name: 'Den', encrypted: false })).data, ch = c.channels[0].id, say = (u: any) => call(t.base, 'POST', `/channels/${ch}/messages`, u.token, { content: 'hello' });
-    for (let i = 0; i < 6; i++) await say(a); assert.deepEqual(await ids(), ['frostfall'], 'many messages in one day are one day, and your own do not count for the rune');
-    const day = (n: number) => t.sql('UPDATE messages SET created_at = created_at - ? * 86400000 WHERE rowid = (SELECT rowid FROM messages WHERE author_id = ? ORDER BY created_at DESC LIMIT 1)', n, a.id);
-    for (const n of [1, 2, 3]) day(n); assert.deepEqual(await ids(), ['frostfall'], 'four days'); day(4); assert.deepEqual(await ids(), ['frostfall', 'reactor']);
+    const a = await reg(t.base, 'alder'), bank = async (u: any = a) => (await call(t.base, 'GET', '/me/coins', u.token)).data, get = (u: any, item: any) => call(t.base, 'POST', '/me/coins', u.token, { item });
+    const c = (await call(t.base, 'POST', '/communities', a.token, { name: 'Den', encrypted: false })).data, say = (u: any) => call(t.base, 'POST', `/channels/${c.channels[0].id}/messages`, u.token, { content: 'hello' });
+    await say(a); assert.deepEqual([(await bank()).open, (await bank()).balance], [false, 0], "other people's servers have no coins"); assert.equal((await get(a, 'reactor')).status, 403);
+    t.open(); for (let i = 0; i < 5; i++) await say(a); assert.equal((await bank()).balance, 10, 'many messages in one day are one day'); assert.equal((await bank()).balance, 10, 'looking again pays nothing');
+    assert.deepEqual((await bank()).ways.map((w: any) => [w.id, w.done]), [['day', true], ['picture', false], ['rune', false]]);
+    const no = await get(a, 'reactor'); assert.equal(no.status, 400); assert.match(no.data.error, /40 more coins/); assert.ok(!(await t.me(a)).relics.some((r: any) => r.id === 'reactor'));
+    for (const n of [1, 2, 3, 4]) t.sql('UPDATE messages SET created_at = created_at - ? * 86400000 WHERE rowid = (SELECT rowid FROM messages WHERE author_id = ? ORDER BY created_at DESC LIMIT 1)', n, a.id);
+    assert.equal((await bank()).balance, 50); for (const bad of ['frostfall', 'gold', 'constructor', '', 7, null, undefined]) assert.equal((await get(a, bad)).status, 400, String(bad));
+    const two = await Promise.all([get(a, 'reactor'), get(a, 'reactor')]); assert.deepEqual(two.map((r) => r.status).sort(), [200, 409]); assert.equal((await bank()).balance, 0); assert.deepEqual((await t.me(a)).relics.map((r: any) => r.id), ['frostfall', 'reactor']);
+    assert.equal((await call(t.base, 'PUT', '/me/relic', a.token, { relic: 'reactor+crown' })).data.relic, 'reactor+crown'); assert.equal((await call(t.base, 'PUT', '/me/relic', a.token, { relic: 'seraph' })).status, 400, 'not without getting it');
     const people = []; for (const n of ['birch', 'cedar', 'elder']) { const u = await reg(t.base, n); people.push(u); t.sql("INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?, ?, 'member', 1)", c.id, u.id); }
-    await say(people[0]); await say(people[0]); await say(people[1]); assert.ok(!(await ids()).includes('seraph'), 'two people'); await say(people[2]); assert.ok((await ids()).includes('seraph'));
-    assert.ok(!(await t.me(people[0])).relics.some((r: any) => r.id === 'seraph'), 'only the owner');
-    assert.equal((await call(t.base, 'PUT', '/me/relic', people[0].token, { relic: 'reactor' })).status, 400, 'not without earning it'); assert.equal((await call(t.base, 'PUT', '/me/relic', a.token, { relic: 'seraph+crown' })).data.relic, 'seraph+crown');
+    await say(people[0]); await say(people[0]); await say(people[1]); assert.equal((await bank()).balance, 0, 'two people'); await say(people[2]); assert.equal((await bank()).balance, 50); assert.equal((await bank(people[0])).balance, 10, 'only the owner');
+    const mine = (await call(t.base, 'GET', '/me/export', a.token)).data; assert.ok(JSON.stringify(mine).includes('got:reactor'), 'in your copy of your data');
+    assert.equal((await call(t.base, 'DELETE', '/me', people[0].token, { password: 'correct-horse-battery' })).status, 200); assert.equal(t.sql('SELECT COUNT(*) AS n FROM coins WHERE user_id = ?', people[0].id)[0].n, 0);
   } finally { await t.close(); }
 });
+
+test('the price in the words is the price that is charged', () => { for (const [id, n] of Object.entries(PRICES)) assert.match(DRAWN[id][2], new RegExp(`\\b${n} coins`)); });
 
 test('borders and decorations: the server and the browser know the same ones, and one of each can be worn', () => {
   assert.deepEqual(Object.keys(DRAWN_BORDERS), [...BORDERS]); assert.deepEqual(Object.keys(DRAWN_DECORATIONS), [...DECORATIONS]);
