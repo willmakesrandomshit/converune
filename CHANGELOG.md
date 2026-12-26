@@ -1,5 +1,8 @@
 # Changelog
 
+## 26 December 2026, last thing
+- The front page now says *The chat that minds its own business*, and so does the picture shown when you share a link.
+
 ## 26 December 2026, late
 - Eleven more things that move, for coins. Frames: *Storm*, *Arcade*, *Tide*, *Blossom*, *Orbit* and *Dragon*. Decorations: *Halo*, *Propeller cap*, *Little ghost*, *Wizard hat* and *Butterflies*.
 - Tap anything in the shop to try it on your own picture before you get it. Only you see that.
