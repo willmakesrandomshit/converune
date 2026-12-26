@@ -8,7 +8,7 @@ import { Vault, splitPassword } from './vault.js';
 import { Shelf } from './shelf.js';
 import { aurora } from './aurora.js';
 import { BADGES, besideName, known, pin, COMMUNITY_BADGES, communityPin } from './badges.js';
-import { RELICS, looks, ring, swap, wearable } from './relics.js';
+import { RELICS, SOLD, nameOf, looks, ring, swap, wearable } from './relics.js';
 import { carry, forgetOld } from './carry.js';
 import { COLS, ROWS, parseStart, parseJoin, startText, joinText, play } from './game.js';
 import { snowSeason, isGreeting, snowfall } from './snow.js';
@@ -2946,7 +2946,7 @@ async function ogWelcome() {
 }
 /** The relics on a profile. On your own, tapping one puts it on or takes it off, and the ones you have not got say how. */
 function relicRow(u, mine, again) {
-  const got = new Map((u.relics ?? []).map((r) => [r.id, r.no])), ids = Object.keys(RELICS).filter((id) => got.has(id) || mine); if (!got.size && !mine) return null;
+  const got = new Map((u.relics ?? []).map((r) => [r.id, r.no])), ids = Object.keys(RELICS).filter((id) => got.has(id) || (mine && !SOLD.includes(id))); if (!got.size && !mine) return null;
   return el('section', {}, el('h4', { textContent: 'Relics' }), el('div', { className: 'relics' }, ...ids.map((id) => {
     const [name, means, how] = RELICS[id], has = got.has(id), on = looks(u.relic).round === id, swatch = el('span', { className: 'av', 'aria-hidden': 'true' }, ring(id));
     const b = el('button', { type: 'button', title: has ? means : how, disabled: !mine || !has }, swatch, el('span', {}, el('b', { textContent: has ? `${name} #${got.get(id)}` : name }), el('small', { textContent: !has ? how : mine ? (on ? 'Wearing. Tap to take off.' : 'Tap to wear.') : means })));
@@ -2959,7 +2959,7 @@ function relicRow(u, mine, again) {
 function newRelics(badgeSaid) {
   const before = (recalled('relics', 'seen') ?? '').split(','), fresh = (S.me.relics ?? []).filter((r) => !before.includes(r.id)); if (!fresh.length) return;
   remember('relics', 'seen', S.me.relics.map((r) => r.id).join(','));
-  setTimeout(() => toast(`New relic: ${fresh.map((r) => `${RELICS[r.id][0]} #${r.no}`).join(', ')}. See it on your profile.`, 7000), badgeSaid ? 5000 : 0);
+  setTimeout(() => toast(`New relic: ${fresh.map((r) => `${nameOf(r.id) ?? 'something new'} #${r.no}`).join(', ')}. See it on your profile.`, 7000), badgeSaid ? 5000 : 0);
 }
 /** Says so once when a badge has arrived since last time on this device. */
 function newBadges() {

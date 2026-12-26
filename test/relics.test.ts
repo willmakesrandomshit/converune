@@ -7,8 +7,8 @@ import { join } from 'node:path';
 import { createApp } from '../src/server.ts';
 import { call, reg } from './helpers.ts';
 // @ts-ignore: browser code
-import { RELICS as DRAWN, BORDERS as DRAWN_BORDERS, DECORATIONS as DRAWN_DECORATIONS, looks, swap, wearable } from '../public/assets/relics.js';
-import { RELICS, BORDERS, DECORATIONS, look } from '../src/relics.ts';
+import { RELICS as DRAWN, BORDERS as DRAWN_BORDERS, DECORATIONS as DRAWN_DECORATIONS, EXTRAS as DRAWN_EXTRAS, SOLD, nameOf, looks, swap, wearable } from '../public/assets/relics.js';
+import { RELICS, BORDERS, DECORATIONS, EXTRAS, look } from '../src/relics.ts';
 import { PRICES } from '../src/coins.ts';
 
 async function setup() {
@@ -78,7 +78,7 @@ test('coins: each reason pays once, only what you can afford, never twice, and t
     const c = (await call(t.base, 'POST', '/communities', a.token, { name: 'Den', encrypted: false })).data, say = (u: any) => call(t.base, 'POST', `/channels/${c.channels[0].id}/messages`, u.token, { content: 'hello' });
     await say(a); assert.deepEqual([(await bank()).open, (await bank()).balance], [false, 0], "other people's servers have no coins"); assert.equal((await get(a, 'reactor')).status, 403);
     t.open(); for (let i = 0; i < 5; i++) await say(a); assert.equal((await bank()).balance, 10, 'many messages in one day are one day'); assert.equal((await bank()).balance, 10, 'looking again pays nothing');
-    assert.deepEqual((await bank()).ways.map((w: any) => [w.id, w.done]), [['day', true], ['picture', false], ['rune', false]]);
+    assert.deepEqual((await bank()).ways.map((w: any) => [w.id, w.done]), [['day', true], ['picture', false], ['banner', false], ['react', false], ['places', false], ['rune', false]]);
     const no = await get(a, 'reactor'); assert.equal(no.status, 400); assert.match(no.data.error, /40 more coins/); assert.ok(!(await t.me(a)).relics.some((r: any) => r.id === 'reactor'));
     for (const n of [1, 2, 3, 4]) t.sql('UPDATE messages SET created_at = created_at - ? * 86400000 WHERE rowid = (SELECT rowid FROM messages WHERE author_id = ? ORDER BY created_at DESC LIMIT 1)', n, a.id);
     assert.equal((await bank()).balance, 50); for (const bad of ['frostfall', 'gold', 'constructor', '', 7, null, undefined]) assert.equal((await get(a, bad)).status, 400, String(bad));
@@ -91,7 +91,24 @@ test('coins: each reason pays once, only what you can afford, never twice, and t
   } finally { await t.close(); }
 });
 
-test('the price in the words is the price that is charged', () => { for (const [id, n] of Object.entries(PRICES)) assert.match(DRAWN[id][2], new RegExp(`\\b${n} coins`)); });
+test('everything for sale can be drawn and worn, and the price in the words is the price that is charged', () => {
+  assert.deepEqual(Object.keys(DRAWN_EXTRAS).sort(), [...EXTRAS].sort()); assert.deepEqual([...SOLD, ...EXTRAS].sort(), Object.keys(PRICES).sort());
+  for (const id of SOLD) assert.match(DRAWN[id][2], new RegExp(`^Costs ${(PRICES as any)[id]} coins`)); for (const id of Object.keys(PRICES)) { assert.ok(nameOf(id), id); assert.equal(look(id, []), null, id + ' is not free'); assert.equal(look(id, [id]), id); assert.equal(wearable(id), id); }
+  assert.equal(look('halo+dragon', ['halo', 'dragon']), 'dragon+halo'); assert.equal(look('halo+crown', ['halo']), null, 'one decoration'); assert.equal(look('halo+ghost', ['halo', 'ghost']), null); assert.equal(look('gold+halo', ['halo']), 'gold+halo'); assert.equal(swap('gold+crown', 'halo'), 'gold+halo'); assert.equal(swap('gold+halo', 'halo'), 'gold');
+});
+
+test('coins for looking around: a banner, reacting to three people, and writing in three runes', async () => {
+  const t = await setup();
+  try {
+    t.open(); const a = await reg(t.base, 'alder'), done = async () => (await call(t.base, 'GET', '/me/coins', a.token)).data.ways.filter((w: any) => w.done).map((w: any) => w.id), post = async (u: any, ch: string) => { const r = (await call(t.base, 'POST', `/channels/${ch}/messages`, u.token, { content: 'hello' })).data; return r.id ?? r.message.id; };
+    const runes = []; for (const n of ['One', 'Two', 'Three']) runes.push((await call(t.base, 'POST', '/communities', a.token, { name: n, encrypted: false })).data); assert.deepEqual(await done(), []);
+    const own = await post(a, runes[0].channels[0].id); await post(a, runes[1].channels[0].id); assert.deepEqual(await done(), ['day']); await post(a, runes[2].channels[0].id); assert.deepEqual(await done(), ['day', 'places']);
+    const react = (id: string) => call(t.base, 'PUT', `/messages/${id}/reactions/${encodeURIComponent('👍')}`, a.token); let r = await react(own); assert.ok(r.status < 300, JSON.stringify(r)); const ids: string[] = [];
+    for (const n of ['birch', 'cedar', 'elder']) { const u = await reg(t.base, n); t.sql("INSERT INTO members (community_id, user_id, role, joined_at) VALUES (?, ?, 'member', 1)", runes[0].id, u.id); ids.push(await post(u, runes[0].channels[0].id)); }
+    await react(ids[0]!); await react(ids[1]!); assert.ok(!(await done()).includes('react'), 'two people, and your own does not count'); await react(ids[2]!); assert.ok((await done()).includes('react'));
+    t.sql("INSERT INTO user_images (user_id, kind, mime, data, updated_at) VALUES (?, 'banner', 'image/png', x'00', 1)", a.id); assert.ok((await done()).includes('banner')); assert.equal((await call(t.base, 'GET', '/me/coins', a.token)).data.balance, 10 + 20 + 10 + 10 + 50, 'and three people have written in a rune they own');
+  } finally { await t.close(); }
+});
 
 test('borders and decorations: the server and the browser know the same ones, and one of each can be worn', () => {
   assert.deepEqual(Object.keys(DRAWN_BORDERS), [...BORDERS]); assert.deepEqual(Object.keys(DRAWN_DECORATIONS), [...DECORATIONS]);

@@ -1,8 +1,8 @@
 // Coins: earned by using the app and spent on what you wear. They cannot be bought, sold, sent to anybody or won by chance.
 // Every coin is a row that says what it was for, and a person can have each reason once, so looking twice never pays twice.
 import { HttpError } from './lib.ts';
-export const PRICES = { reactor: 50, seraph: 100 } as const;
-export const DAY_COINS = 10, PICTURE_COINS = 10, RUNE_COINS = 50, RUNE_VOICES = 3;
+export const PRICES = { halo: 30, propeller: 40, ghost: 40, 'wizard-hat': 40, reactor: 50, butterflies: 50, storm: 60, arcade: 60, tide: 80, blossom: 80, seraph: 100, orbit: 120, dragon: 200 } as const;
+export const DAY_COINS = 10, PICTURE_COINS = 10, BANNER_COINS = 10, REACT_COINS = 10, REACT_PEOPLE = 3, PLACES_COINS = 20, PLACES = 3, RUNE_COINS = 50, RUNE_VOICES = 3;
 type Item = keyof typeof PRICES;
 type Deps = { all: (q: string, ...p: any[]) => any[]; one: (q: string, ...p: any[]) => any; run: (q: string, ...p: any[]) => unknown; now: () => number; tx: <T>(f: () => T) => T; open: (uid: string) => boolean; official: () => string | null | undefined; owned: (uid: string) => string[]; give: (uid: string, item: Item) => void };
 export function createCoins(d: Deps) {
@@ -14,9 +14,12 @@ export function createCoins(d: Deps) {
     if (!d.open(uid)) return;
     d.run("INSERT OR IGNORE INTO coins (user_id, why, amount, at) SELECT DISTINCT author_id, 'day:' || (created_at / 86400000), ?, ? FROM messages WHERE author_id = ?", DAY_COINS, d.now(), uid);
     if (!had(uid, 'picture') && d.one("SELECT 1 FROM user_images WHERE user_id = ? AND kind = 'avatar'", uid)) add(uid, 'picture', PICTURE_COINS);
+    if (!had(uid, 'banner') && d.one("SELECT 1 FROM user_images WHERE user_id = ? AND kind = 'banner'", uid)) add(uid, 'banner', BANNER_COINS);
+    if (!had(uid, 'react') && d.one('SELECT COUNT(DISTINCT m.author_id) AS n FROM reactions r JOIN messages m ON m.id = r.message_id WHERE r.user_id = ? AND m.author_id != ?', uid, uid).n >= REACT_PEOPLE) add(uid, 'react', REACT_COINS);
+    if (!had(uid, 'places') && d.one("SELECT COUNT(DISTINCT ch.community_id) AS n FROM messages m JOIN channels ch ON ch.id = m.channel_id JOIN communities c ON c.id = ch.community_id WHERE m.author_id = ? AND c.kind = 'community'", uid).n >= PLACES) add(uid, 'places', PLACES_COINS);
     if (!had(uid, 'rune') && d.one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(DISTINCT m.author_id) FROM messages m JOIN channels ch ON ch.id = m.channel_id JOIN users u ON u.id = m.author_id WHERE ch.community_id = c.id AND m.author_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, d.official() ?? '', RUNE_VOICES)) add(uid, 'rune', RUNE_COINS);
   };
-  const state = (uid: string) => { earn(uid); const open = d.open(uid); return { open, balance: balance(uid), prices: PRICES, ways: open ? [{ id: 'day', coins: DAY_COINS, done: had(uid, 'day:' + today()) }, { id: 'picture', coins: PICTURE_COINS, done: had(uid, 'picture') }, { id: 'rune', coins: RUNE_COINS, done: had(uid, 'rune') }] : [] }; };
+  const state = (uid: string) => { earn(uid); const open = d.open(uid); return { open, balance: balance(uid), prices: PRICES, ways: open ? [{ id: 'day', coins: DAY_COINS, done: had(uid, 'day:' + today()) }, ...([['picture', PICTURE_COINS], ['banner', BANNER_COINS], ['react', REACT_COINS], ['places', PLACES_COINS], ['rune', RUNE_COINS]] as const).map(([id, coins]) => ({ id, coins, done: had(uid, id) }))] : [] }; };
   const buy = (uid: string, item: unknown) => {
     if (typeof item !== 'string' || !Object.hasOwn(PRICES, item)) throw new HttpError(400, 'that is not for sale');
     const id = item as Item; earn(uid); if (!d.open(uid)) throw new HttpError(403, 'coins are not open for you here');
