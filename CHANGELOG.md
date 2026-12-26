@@ -1,6 +1,6 @@
 # Changelog
 
-## Next
+## 26 December 2026, late
 - Eleven more things that move, for coins. Frames: *Storm*, *Arcade*, *Tide*, *Blossom*, *Orbit* and *Dragon*. Decorations: *Halo*, *Propeller cap*, *Little ghost*, *Wizard hat* and *Butterflies*.
 - Tap anything in the shop to try it on your own picture before you get it. Only you see that.
 - More ways to get coins: a profile banner (10), reacting to messages by 3 different people (10) and writing in 3 different runes (20).
