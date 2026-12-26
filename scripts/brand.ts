@@ -18,8 +18,8 @@ const social = (w: number, h: number, big: number) => `<div style="position:rela
 { const data = (f: string, type: string) => `data:${type};base64,${readFileSync(f).toString('base64')}`, p = await ctx.newPage(); await p.setViewportSize({ width: 1200, height: 630 });
   await p.setContent(`<style>@font-face{font-family:Any;src:url(${data('public/assets/fonts/anybody.woff2', 'font/woff2')});font-weight:100 900;font-stretch:50% 150%}*{margin:0}body{width:1200px;height:630px;overflow:hidden;position:relative;color:#EAF6EF;font-family:Any;background:#04130F}
     img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:50% 40%}.logo{position:absolute;left:56px;top:52px;display:flex;align-items:center;gap:14px;font-size:44px;font-weight:800;letter-spacing:-.02em}
-    h1{position:absolute;left:56px;top:196px;font-size:74px;line-height:.92;font-weight:900;font-stretch:82%;letter-spacing:-.025em}</style>
-    <img src="${data('brand/share-art.jpg', 'image/jpeg')}"><div class="logo">${svg('mark-light.svg').replace('<svg ', '<svg width="58" height="58" ')}converune</div><h1>Talk like<br>nobody's<br>watching.</h1>`);
+    h1{position:absolute;left:56px;top:196px;font-size:66px;line-height:.95;font-weight:900;font-stretch:82%;letter-spacing:-.025em}</style>
+    <img src="${data('brand/share-art.jpg', 'image/jpeg')}"><div class="logo">${svg('mark-light.svg').replace('<svg ', '<svg width="58" height="58" ')}converune</div><h1>The chat that<br>minds its own<br>business.</h1>`);
   await p.evaluate(() => document.fonts.ready); await p.waitForTimeout(300); await p.screenshot({ path: `${out}/share.jpg`, type: 'jpeg', quality: 88 }); await p.close(); }
 await png(social(1500, 500, 70), 1500, 500, 'banner.png');
 await png(`<div style="width:800px;height:800px;background:${bg};display:grid;place-items:center">${svg('mark-light.svg').replace('<svg ', '<svg width="420" height="420" ')}</div>`, 800, 800, 'avatar.png');
