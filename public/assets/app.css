@@ -81,6 +81,7 @@ button.danger{background:#B3261E;color:#fff}
 #msgs .reacts button[aria-pressed=true]{background:var(--me);box-shadow:inset 0 0 0 1.5px var(--ember);color:var(--ink)}
 #msgs .more{position:absolute;right:6px;top:4px;background:var(--raise);color:var(--mute);padding:0 9px;font-size:1.1rem;opacity:0;box-shadow:inset 0 0 0 1px var(--line);border-radius:8px}#msgs li:hover .more,#msgs .more:focus-visible{opacity:1}
 @keyframes in{from{opacity:0;transform:translateY(3px)}}
+#hibar{display:flex;align-items:center;gap:10px;margin:0 20px 8px;color:var(--mute);font-size:.88rem}#hibar[hidden]{display:none}#hibar button{padding:.35rem .9rem;color:var(--ink)}.firstask details{margin:.3rem 0;font-size:.9rem}.firstask summary{cursor:pointer;color:var(--mute)}.firstask .rules{white-space:pre-wrap;max-height:28dvh;overflow:auto}
 #replybar{display:flex;justify-content:space-between;align-items:center;margin:0 20px;padding:6px 14px;background:var(--panel);font-size:.84rem;border-radius:10px 10px 0 0;color:var(--mute)}#replybar button{padding:0 .6rem;background:none;color:var(--mute);box-shadow:none}
 #staged{display:flex;gap:8px;padding:0 20px;flex-wrap:wrap;font-size:.8rem;color:var(--mute)}#staged:not(:empty){padding:6px 20px}
 #composer{display:flex;gap:8px;margin:0 20px 18px;padding:8px;background:var(--panel);border:1px solid var(--line);border-radius:16px;align-items:center}

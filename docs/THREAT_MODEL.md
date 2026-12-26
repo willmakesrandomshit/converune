@@ -30,7 +30,7 @@
 ## Contact from strangers, and young people
 
 - With `safety` on (always, in `src/main.ts`), a direct message from a non-friend is a request: three short messages, no files or calls, until accepted. Guests can only reach friends.
-- Everyone is asked for month and year of birth once. The server keeps "adult" or the month somebody turns 18. Under 18, or not answered yet: requests from strangers are kept back, friend requests show only from people in a shared private community, and age-restricted channels do not exist. The sender gets the same answers as for anyone else, so none of this tells them someone is young.
+- Everyone is asked for month and year of birth once, when they first write, call, react or start something. Before that they can look around, and the server refuses everything that would reach other people (`src/first.ts` lists what stays open). The server keeps "adult" or the month somebody turns 18. Under 18, or not answered yet: requests from strangers are kept back, friend requests show only from people in a shared private community, and age-restricted channels do not exist. The sender gets the same answers as for anyone else, so none of this tells them someone is young.
 - Limits: ages are self-declared, and encrypted messages are only seen when someone reports them. Three encrypted messages can still carry a link to somewhere else.
 - Child safety reports go to platform admins only (a community's own admins may be who the report is about), block the person for the reporter, and email the operator without names or content. Two reports from established accounts stop someone from starting new conversations until an admin closes them.
 

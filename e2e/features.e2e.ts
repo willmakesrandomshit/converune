@@ -72,14 +72,11 @@ try {
   assert.equal(await A.locator('#msgs li', { hasText: 'shift change' }).last().locator('.mention.role.me').count(), 0, 'A does not hold the role');
   console.log('role mention: autocomplete, pill and highlight OK');
   await signUp(C, 'carol'); await C.click('button[title="Join with invite code"]'); await dialog(C, 'Join a rune', { code }, 'Join');
-  await C.waitForSelector('dialog[open] h2:has-text("Welcome to Hall")'); await C.waitForSelector('dialog[open] .rules:has-text("Be kind")');
-  await C.click('dialog[open] button:has-text("Read only for now")'); await C.waitForSelector('dialog[open]', { state: 'detached' });
-  await say(C, 'let me in'); await C.waitForSelector('#msgs li.failed, #msgs li:has-text("accept the rune rules")', { timeout: 8000 });
+  await C.waitForSelector('#cname:has-text("Hall")'); await C.waitForSelector('#text:not([disabled])'); assert.equal(await C.locator('dialog[open] .rules').count(), 0, 'reading needs no agreement');
+  await say(C, 'let me in'); await C.waitForSelector('dialog[open] .rules:has-text("Be kind")'); await C.click('dialog[open] button:has-text("Not now")'); await C.waitForSelector('dialog[open]', { state: 'detached' }); assert.equal(await C.inputValue('#text'), 'let me in', 'what they wrote is still there');
   assert.equal(await msg(A, 'let me in').count(), 0, 'a message from someone who has not agreed is not posted');
-  await C.click('#cname'); // reopen onboarding by re-picking the community
-  await C.reload(); await C.waitForSelector('#conn.on'); await C.waitForSelector('dialog[open] h2:has-text("Welcome to Hall")', { timeout: 8000 });
-  await C.click('dialog[open] button:has-text("I agree")'); await C.waitForSelector('#toast.show:has-text("post now")');
-  await say(C, 'carol agrees and posts'); await msg(A, 'carol agrees and posts').waitFor({ timeout: 8000 });
+  await C.reload(); await C.waitForSelector('#conn.on'); await C.waitForSelector('#text:not([disabled])');
+  await say(C, 'carol agrees and posts'); await C.waitForSelector('dialog[open] .rules:has-text("Be kind")'); await C.click('dialog[open] button:has-text("Agree and continue")'); await msg(A, 'carol agrees and posts').waitFor({ timeout: 8000 });
   console.log('rules: gate blocks posting until accepted, then allows it');
 
   // ---- auto-moderation: blocked word refused for members, allowed for admins

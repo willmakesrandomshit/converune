@@ -110,3 +110,18 @@ test('a guest is asked about a name that is in use, and posts links only after k
     await call(t.base, 'POST', '/me/password', first.token, { newPassword: 'a-long-password' }); assert.equal((await say('win at https://x.example')).status, 201);
   } finally { await t.close(); }
 });
+
+test('before the age is known: look around and protect yourself, but nothing that reaches others', async () => {
+  const t = await setup();
+  try {
+    const a = await t.person('adult_a', ADULT), n = await t.person('new_n', null), go = (m: string, p: string, b?: unknown) => call(t.base, m, p, n.token, b), c = (await call(t.base, 'POST', '/communities', a.token, { name: 'Hall', encrypted: false })).data, ch = c.channels.find((x: any) => x.kind === 'text').id, code = (await call(t.base, 'POST', `/communities/${c.id}/invites`, a.token, {})).data.code;
+    const msg = (await call(t.base, 'POST', `/channels/${ch}/messages`, a.token, { content: 'welcome' })).data.id;
+    assert.ok((await go('POST', `/invites/${code}/join`)).status < 300); assert.equal((await go('GET', `/channels/${ch}/messages`)).data.messages[0].content, 'welcome'); assert.ok((await go('POST', `/channels/${ch}/read`, {})).status !== 403 || !(await go('POST', `/channels/${ch}/read`, {})).data.needsAge);
+    const shut: [string, string, unknown?][] = [['POST', `/channels/${ch}/messages`, { content: 'hi' }], ['PUT', `/messages/${msg}/reactions/%F0%9F%91%8D`], ['POST', `/channels/${ch}/attachments`, 'x'], ['POST', `/messages/${msg}/thread`, { name: 'x' }], ['POST', '/dms', { usernames: ['adult_a'] }], ['POST', '/friends', { username: 'adult_a' }], ['POST', '/communities', { name: 'Mine' }],
+      ['PUT', '/me/profile', { bio: 'x' }], ['PUT', '/me/status', { status: 'x' }], ['PUT', '/me/image?kind=avatar', 'x'], ['PUT', `/communities/${c.id}/nickname`, { nickname: 'x' }], ['POST', `/communities/${c.id}/invites`, {}], ['POST', `/communities/${c.id}/events`, {}], ['POST', '/bots', { username: 'botty' }], ['POST', '/oauth/apps', { name: 'x' }], ['POST', '/something/new']];
+    for (const [m, p, b] of shut) { const r = await go(m, p, b); assert.deepEqual([r.status, r.data.needsAge], [403, true], m + ' ' + p); }
+    assert.equal((await go('POST', `/blocks/${a.id}`)).status, 200); assert.ok((await go('POST', `/users/${a.id}/report`, { child: true })).status < 300, 'asking for help is never shut'); assert.equal((await go('DELETE', `/blocks/${a.id}`)).status, 200);
+    assert.equal((await go('PUT', '/me/birth', { birth: TEEN })).status, 200); assert.equal((await go('POST', `/channels/${ch}/messages`, { content: 'hi' })).status, 201);
+    const bye = await t.person('bye_b', null); assert.equal((await call(t.base, 'DELETE', '/me', bye.token, { password: 'correct-horse-battery' })).status, 200, 'leaving needs no answer');
+  } finally { await t.close(); }
+});

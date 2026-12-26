@@ -14,7 +14,7 @@ try {
   const c = (await call(base, 'POST', '/communities', a.token, { name: 'Den', encrypted: false })).data; await call(base, 'POST', `/channels/${c.channels[0].id}/messages`, a.token, { content: 'hello' });
   const p = await (await b.newContext({ ...devices['iPhone 14'], colorScheme: 'dark' })).newPage(); p.setDefaultTimeout(12000); p.on('pageerror', (e) => { throw e; }); await p.addInitScript((t: string) => localStorage.setItem('cc_token', t), a.token); await p.goto(base + '/app'); await p.waitForSelector('#conn.on');
   await p.waitForSelector('#toast.show:has-text("New relic: Frostfall #1")');
-  await p.locator('dialog[open] button:text-is("Start chatting")').tap();
+  await p.waitForSelector('#toast.show:has-text("OG #")'); assert.equal(await p.locator('dialog[open]').count(), 0, 'a note, not a box');
   await p.waitForSelector('#msgs li:has-text("hello") > .av > .relic[data-relic=frostfall]'); await shot(p, 'chat');
   await p.locator('#msgs li:has-text("hello") .who').tap(); await p.waitForSelector('.pcard .phead .relic'); await shot(p, 'profile');
   const frost = p.locator('.relics button:has-text("Frostfall #1")'); assert.equal(await frost.getAttribute('aria-pressed'), 'true'); await p.waitForSelector('.relics button:has-text("Own a rune with 5 other people")'); await frost.scrollIntoViewIfNeeded(); await shot(p, 'list');
