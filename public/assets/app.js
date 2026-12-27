@@ -1525,7 +1525,8 @@ let timelineStart = null, historical = false, loadingOlder = false;
 const ordered = () => [...S.msgs.values()].sort((a,b) => a.seq - b.seq);
 let pinned = true; // reading the newest messages: stay there when a picture loads or the phone keyboard opens
 const atPresent = () => !historical && timelineStart === null && timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight - 45;
-const pipEl = (which = 'pip') => el('img', { className: 'mascot', src: `${BASE}/assets/stickers/${which}.svg`, alt: '', width: 112, height: 112 });
+// Drawn by the stylesheet, so that the only pictures in the messages are ones somebody sent.
+const pipEl = (which = 'pip') => el('span', { className: 'mascot ' + which, 'aria-hidden': 'true' });
 let headTitle = '', introFor = '', introRow = null, introReady = null; // set once a conversation's history has loaded, so the intro never flashes first
 function introEl() { // the very beginning of a conversation says where you are
   const ch = S.chan, name = ch.name, key = [ch.id, name, ch.topic].join('|');
