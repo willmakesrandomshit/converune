@@ -1089,3 +1089,5 @@ input[type=color]{height:46px;padding:5px;cursor:pointer}
   :root:not([data-theme=contrast]) #phoneNav{background:linear-gradient(100deg,color-mix(in srgb,var(--aura1) 22%,var(--rail)),var(--rail) 50%,color-mix(in srgb,var(--aura3) 22%,var(--rail)))}
   :root:not([data-theme=contrast]) #channels{background:linear-gradient(170deg,color-mix(in srgb,var(--aura1) 18%,var(--panel)),var(--panel) 40%)}
 }
+/* your 2026 */
+.recap{display:grid;justify-items:center;gap:10px}.recap canvas{width:min(360px,100%);height:auto;max-height:58dvh;object-fit:contain;border-radius:18px;box-shadow:var(--shadow)}.recap .btn{min-height:46px;padding-inline:26px}.recap p{margin:0;text-align:center}
