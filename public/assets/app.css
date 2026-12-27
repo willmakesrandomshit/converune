@@ -1058,3 +1058,34 @@ input[type=color]{height:46px;padding:5px;cursor:pointer}
 .drawscores{margin:4px 0;padding:0;list-style:none;width:100%}.drawscores li{display:flex;justify-content:space-between;gap:8px}
 .drawpick{display:grid;gap:8px}.drawpick .btn{min-height:44px;font-size:1.05rem}
 @media(max-width:700px){#drawdock{padding:5px 8px}.drawbox canvas{height:min(32vh,32dvh)}.drawbox.mine canvas{height:min(40vh,40dvh)}}
+
+/* ---------- 2027: the northern lights come indoors ----------
+   The theme's own colours glow behind the app and the places float on it. Nothing moves to another spot, and high contrast stays as it was. */
+:root{--aura1:#37D6A0;--aura2:#4F7BFF;--aura3:#B067E8;--glow:#1D5FA8}
+@media(prefers-color-scheme:dark){:root[data-theme=auto]{--glow:#8ED8FF}}
+:is([data-theme=dark],[data-theme=midnight]){--glow:#8ED8FF}
+[data-theme=graphite]{--aura1:#5C7CFF;--aura2:#8A6BFF;--aura3:#3DDC97;--glow:#C3A2FF}
+[data-theme=ember]{--aura1:#FF8A4C;--aura2:#FFD166;--aura3:#E8577E;--glow:#FFD166}
+[data-theme=tide]{--aura1:#5CD0FF;--aura2:#5CF2B8;--aura3:#5C7CFF;--glow:#7DF0D0}
+[data-theme=dusk]{--aura1:#FFB07A;--aura2:#B067E8;--aura3:#FF9DBB;--glow:#FF9DBB}
+[data-theme=blossom]{--aura1:#FF7AA8;--aura2:#B067E8;--aura3:#FFB07A;--glow:#6A3FB5}
+#chtitle{font-size:1.45rem;font-stretch:78%;font-weight:900}#cname{font-size:1.2rem;font-stretch:80%;font-weight:900}
+:root:not([data-theme=contrast]) #app{background:radial-gradient(75% 65% at 0% 0%,color-mix(in srgb,var(--aura1) 46%,transparent),transparent 70%),radial-gradient(65% 60% at 100% 0%,color-mix(in srgb,var(--aura2) 40%,transparent),transparent 70%),radial-gradient(80% 70% at 75% 105%,color-mix(in srgb,var(--aura3) 40%,transparent),transparent 70%),var(--rail)}
+:root:not([data-theme=contrast]) :is(#clist button[aria-current=true],#composer #send,#communities button[aria-current=true]){background:linear-gradient(120deg,var(--vc,var(--ember)),color-mix(in srgb,var(--vc,var(--ember)) 55%,var(--glow)))}
+:root:not([data-theme=contrast]) #chat>header{background:linear-gradient(100deg,color-mix(in srgb,var(--aura1) 13%,var(--bg)),var(--bg) 45%,color-mix(in srgb,var(--aura2) 11%,var(--bg)))}
+#composer{border-radius:22px;box-shadow:0 14px 30px -18px color-mix(in srgb,var(--aura2) 75%,#000)}#composer #send{border-radius:15px}
+#msgs li.intro h2,.welcome h2{font-size:2.8rem;font-stretch:74%}
+@media(min-width:701px){
+  :root:not([data-theme=contrast]) #app{padding:8px;gap:8px}
+  :root:not([data-theme=contrast]) #communities{background:transparent;border:0;padding-block:4px}
+  :root:not([data-theme=contrast]) :is(#channels,#chat,#members){border:1px solid color-mix(in srgb,var(--line) 75%,transparent);border-radius:20px;overflow:hidden;box-shadow:0 20px 44px -30px #0009}
+  :root:not([data-theme=contrast]) #members{overflow:auto}
+  :root:not([data-theme=contrast]) :is(#channels,#members){background:color-mix(in srgb,var(--panel) 90%,transparent)}
+  #communities button{box-shadow:0 8px 18px -12px #000a}
+  :root:not([data-theme=contrast]) :is(#channels>.me,#channels #voicebar){margin-left:8px}
+}
+@media(max-width:700px){
+  #chtitle{font-size:1.5rem}
+  :root:not([data-theme=contrast]) #phoneNav{background:linear-gradient(100deg,color-mix(in srgb,var(--aura1) 22%,var(--rail)),var(--rail) 50%,color-mix(in srgb,var(--aura3) 22%,var(--rail)))}
+  :root:not([data-theme=contrast]) #channels{background:linear-gradient(170deg,color-mix(in srgb,var(--aura1) 18%,var(--panel)),var(--panel) 40%)}
+}
