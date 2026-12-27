@@ -1525,12 +1525,13 @@ let timelineStart = null, historical = false, loadingOlder = false;
 const ordered = () => [...S.msgs.values()].sort((a,b) => a.seq - b.seq);
 let pinned = true; // reading the newest messages: stay there when a picture loads or the phone keyboard opens
 const atPresent = () => !historical && timelineStart === null && timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight - 45;
+const pipEl = (which = 'pip') => el('img', { className: 'mascot', src: `${BASE}/assets/stickers/${which}.svg`, alt: '', width: 112, height: 112 });
 let headTitle = '', introFor = '', introRow = null, introReady = null; // set once a conversation's history has loaded, so the intro never flashes first
 function introEl() { // the very beginning of a conversation says where you are
   const ch = S.chan, name = ch.name, key = [ch.id, name, ch.topic].join('|');
   if (introFor === key) return introRow;
   introFor = key;
-  return introRow = el('li', { className: 'intro' }, ch.dmId ? avatar(name) : el('span', { className: 'imark' }, icon(ch.kind === 'announce' ? 'horn' : ch.kind === 'thread' ? 'thread' : isVoice(ch.kind) ? 'speaker' : 'hash')),
+  return introRow = el('li', { className: 'intro' }, ch.dmId ? avatar(name) : ch.kind === 'text' ? pipEl() : el('span', { className: 'imark' }, icon(ch.kind === 'announce' ? 'horn' : ch.kind === 'thread' ? 'thread' : isVoice(ch.kind) ? 'speaker' : 'hash')),
     el('h2', { textContent: ch.dmId ? name : 'Welcome to ' + (ch.kind === 'text' ? '#' : '') + name }), el('p', { textContent: ch.topic || (ch.dmId ? 'This is where your conversation begins.' : ch.kind === 'thread' ? 'This is the start of the thread.' : 'This is the start of the channel.') + (ch.e2ee ? ' Messages here are end-to-end encrypted.' : '') }));
 }
 // People you blocked, by id and by name. What they write in a rune you share is folded away until you ask for it.
@@ -1778,7 +1779,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     list.onkeydown = (e) => { const g = document.activeElement?.closest('.egrid'); if (!g) return; const all = [...list.querySelectorAll('.egrid button')], i = all.indexOf(document.activeElement), wide = Math.max(1, Math.round(g.clientWidth / document.activeElement.offsetWidth)), step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: wide, ArrowUp: -wide }[e.key]; if (!step) return; e.preventDefault(); if (i + step < 0) return search.focus(); all[Math.min(all.length - 1, i + step)]?.focus(); };
     pane.replaceChildren(el('div', { className: 'esearch' }, search, toneBtn, canAdd && stickers ? el('button', { type: 'button', className: 'ghost', textContent: 'Add emoji', onclick: () => { closeDlg(); $('#manage').click(); } }) : null), tones, el('div', { className: 'ebody' }, rail, list), foot); draw(); show(''); return search;
   };
-  const stickerPane = () => { draw = () => {}; const all = [...S.emoji.keys()].filter((n) => S.stickerNames.has(n)); pane.replaceChildren(all.length ? el('div', { className: 'stickergrid' }, ...all.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => { closeDlg(); onPick(':' + n + ':'); } }, emojiImg(n, S.emoji.get(n))))) : el('div', { className: 'enone' }, el('p', { textContent: S.mode === 'community' ? 'No stickers in this rune yet.' : 'Stickers belong to runes. Open one to use its stickers.' }), canAdd ? btn('Add a sticker', () => { closeDlg(); $('#manage').click(); }) : null)); return null; };
+  const stickerPane = () => { draw = () => {}; const all = [...S.emoji.keys()].filter((n) => S.stickerNames.has(n)); const pick = (value) => { closeDlg(); onPick(value); }, ours = el('div', { className: 'stickergrid', role: 'group', 'aria-label': 'Converune stickers' }, ...BUILT_IN.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => pick(':cv.' + n + ':') }, builtIn(n)))); pane.replaceChildren(el('div', { className: 'stickerpane' }, ours, all.length ? el('div', { className: 'stickergrid' }, ...all.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => { closeDlg(); onPick(':' + n + ':'); } }, emojiImg(n, S.emoji.get(n))))) : el('div', { className: 'enone' }, el('p', { textContent: S.mode === 'community' ? 'No stickers in this rune yet.' : 'Stickers belong to runes. Open one to use its stickers.' }), canAdd ? btn('Add a sticker', () => { closeDlg(); $('#manage').click(); }) : null))); return null; };
   const gifsPane = () => { draw = () => {}; gifs = gifPane(); pane.replaceChildren(gifs.node); gifs.start(); return gifs.search; };
   const panes = { gifs: gifsPane, stickers: stickerPane, emoji: emojiPane }, tabs = el('div', { className: 'etabs', role: 'tablist' });
   const go = (id) => { gifs?.end(); gifs = null; for (const b of tabs.children) if (b.dataset.tab) b.setAttribute('aria-selected', String(b.dataset.tab === id)); const f = panes[id](); if (innerWidth > 700) f?.focus({ preventScroll: true }); return f; };
@@ -1940,8 +1941,11 @@ setInterval(() => {
     if (m?.poll && m.poll.endsAt <= Date.now() && row.querySelector('.popt:enabled')) row.querySelector('.poll').replaceWith(pollEl(m,parsePoll(m.content)));
   }
 },5000);
-const stickerOf = (text) => { const t = String(text ?? '').trim(); if (/^<s:/.test(t) && FAR_ONE.test(t)) return t; const n = emojiName(t); return n && S.stickerNames.has(n) && !S.borrowed.has(n) ? n : null; };
-function stickerEl(n) { const far = FAR_ONE.exec(n), i = far ? emojiImg(far[1], far[2]) : emojiImg(n, S.emoji.get(n)); i.className = 'sticker'; return i; }
+const stickerOf = (text) => { const t = String(text ?? '').trim(); if (BUILT_IN.includes(/^:cv\.([a-z]+):$/.exec(t)?.[1])) return t; if (/^<s:/.test(t) && FAR_ONE.test(t)) return t; const n = emojiName(t); return n && S.stickerNames.has(n) && !S.borrowed.has(n) ? n : null; };
+// Converune's own stickers (scripts/stickers.mjs): in every chat, encrypted or not, and nothing is uploaded.
+const BUILT_IN = ['hi', 'lol', 'love', 'gg', 'party', 'yes', 'no', 'thanks', 'sad', 'angry', 'sleep', 'brb'];
+const builtIn = (name) => el('img', { src: `${BASE}/assets/stickers/${name}.svg`, alt: name + ' sticker', width: 160, height: 160 });
+function stickerEl(n) { if (n.startsWith(':cv.')) { const img = builtIn(n.slice(4, -1)); img.className = 'sticker'; return img; } const far = FAR_ONE.exec(n), i = far ? emojiImg(far[1], far[2]) : emojiImg(n, S.emoji.get(n)); i.className = 'sticker'; return i; }
 const startedHere = new Set(); // interactions begun in this tab; forms for other devices are ignored here
 const started = (r) => { if (r?.id) startedHere.add(r.id); return r; };
 const answered = new Set(); // a quick bot answers before our own request has come back; then "Sent" must not cover its answer
@@ -2925,7 +2929,7 @@ async function openFriends(again = false) {
     ...d.incoming.map((u) => row(u, btn('Accept', act(() => api('POST', '/friends', { username: u.username }))), btn('Decline', act(() => api('DELETE', `/friends/${u.id}`))))),
     d.outgoing.length ? section('Sent') : null, ...d.outgoing.map((u) => row(u, btn('Cancel', act(() => api('DELETE', `/friends/${u.id}`))))),
     section(`Friends (${d.friends.length})`),
-    ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [el('p', { textContent: 'No friends yet. Add someone by their username, or press a name in a chat.' })]));
+    ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [pipEl('pip-doze'), el('p', { textContent: 'No friends yet. Add someone by their username, or press a name in a chat.' })]));
   const filter = el('input',{type:'search',placeholder:'Find a friend','aria-label':'Find a friend'});
   let scope = old?.view.scope() ?? 'All'; filter.value = old?.view.filter.value ?? '';
   const rows = [...box.querySelectorAll('.item')], users = [...d.incoming,...d.outgoing,...d.friends];

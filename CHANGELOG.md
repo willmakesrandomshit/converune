@@ -4,6 +4,7 @@
 - **A new look.** Your theme's colours glow behind the app like the northern lights, and the places float on top. Every button is where it was.
 - **Draw and guess.** Type `/draw` in any chat, or press the plus button. Pick one of three words and draw it while everyone watches and types guesses. In encrypted chats the drawing is encrypted too.
 - **Midnight capsules.** Type `/capsule` and something to say, or press the plus button. It stays wrapped until midnight on New Year's Eve, and then everyone's opens. It is a surprise, not a secret.
+- **Meet Pip**, our new mascot: a little rune stone with arms and feet. Pip comes with twelve animated stickers that work in every chat, encrypted ones too.
 - **Your 2026.** Type `/recap`, or press *Your 2026* on your profile, for your year in numbers and a picture to keep. It is counted on your own device.
 - **Profile themes**, for coins: *Snowfall*, *Northern lights*, *Deep sea*, *Fireworks* and *Galaxy*. They move, and anyone who opens your profile sees yours.
 - **The party.** A countdown and fireworks as 2027 starts. Send a message on 31 December or 1 January to get the *Midnight* frame.
