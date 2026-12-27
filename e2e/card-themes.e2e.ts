@@ -1,0 +1,17 @@
+// Profile themes: bought with coins from the shop, shown on your card to other people, taken off again. On a phone too.
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs'; import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { DatabaseSync } from 'node:sqlite';
+import { chromium } from 'playwright'; import { createApp } from '../src/server.ts'; import { call, reg } from '../test/helpers.ts';
+const S = process.env.SHOTS, dir = mkdtempSync(join(tmpdir(), 'cv-themes-')), dbPath = join(dir, 'c.db'), app = await createApp({ rateLimit: false, dbPath, dataDir: dir }), base = `http://localhost:${app.port}`, [a, z] = [await reg(base, 'mia_m'), await reg(base, 'leo_l')], b = await chromium.launch(), errors: string[] = [];
+const sql = (q: string, ...p: any[]) => { const d = new DatabaseSync(dbPath); try { d.prepare(q).run(...p); } finally { d.close(); } };
+sql("INSERT OR REPLACE INTO kv (k, v) VALUES ('phase', 'alpha')"); sql("INSERT INTO coins (user_id, why, amount, at) VALUES (?, 'test', 200, 0)", a.id);
+const c = (await call(base, 'POST', '/communities', a.token, { name: 'The Gang', encrypted: false })).data, code = (await call(base, 'POST', `/communities/${c.id}/invites`, a.token, {})).data.code; await call(base, 'POST', `/invites/${code}/join`, z.token);
+const open = async (token: string, phone = false) => { const x = await b.newContext(phone ? { viewport: { width: 390, height: 780 }, hasTouch: true, isMobile: true } : { viewport: { width: 1200, height: 800 } }), p = await x.newPage(); p.setDefaultTimeout(15000); p.on('pageerror', (e) => errors.push(e.message)); await p.addInitScript((t: string) => localStorage.setItem('cc_token', t), token); await p.goto(base + '/app#/chat/' + c.channels[0].id); await p.waitForSelector('#text:enabled'); return p; };
+const A = await open(a.token, true);
+await A.locator('#phoneMe').tap(); await A.locator('.pcard button', { hasText: 'Borders and decorations' }).tap();
+const tile = (id: string) => A.locator(`[data-theme-card="${id}"]`);
+await tile('card-fireworks').tap(); await A.locator('#dlg button', { hasText: 'Get Fireworks for 80 coins' }).tap(); await A.locator('[data-theme-card="card-fireworks"][aria-pressed="true"]').waitFor(); if (S) await A.screenshot({ path: `${S}/themes-shop.png` });
+await tile('card-galaxy').tap(); await A.locator('#dlg button', { hasText: 'Get Galaxy for 100 coins' }).tap(); await A.locator('[data-theme-card="card-galaxy"][aria-pressed="true"]').waitFor(); await tile('card-fireworks').tap(); await A.locator('[data-theme-card="card-fireworks"][aria-pressed="true"]').waitFor();
+const Z = await open(z.token); await Z.locator('#members .member', { hasText: 'mia_m' }).click(); await Z.locator('.pcard[data-card="card-fireworks"]').waitFor(); await Z.waitForTimeout(900); if (S) await Z.screenshot({ path: `${S}/themes-card.png` });
+await tile('card-fireworks').tap(); await A.locator('[data-theme-card="card-fireworks"][aria-pressed="false"]').waitFor(); await Z.reload(); await Z.waitForSelector('#text:enabled'); await Z.locator('#members .member', { hasText: 'mia_m' }).click(); await Z.locator('.pcard').waitFor(); assert.equal(await Z.locator('.pcard[data-card]').count(), 0);
+assert.deepEqual(errors, []); await b.close(); await app.close(); rmSync(dir, { recursive: true, force: true }); console.log('profile themes: bought, switched, seen by others, taken off OK');
