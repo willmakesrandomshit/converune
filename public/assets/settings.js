@@ -71,6 +71,7 @@ async function show() {
       installed() ? null : btn('Install Converune on this device', installApp),
       btn('Enable desktop notifications', async () => toast(('Notification' in window ? await Notification.requestPermission() : 'unsupported') === 'granted' ? 'Enabled' : 'Not enabled')),
       el('details', {}, el('summary', { textContent: 'Muted channels' }), ...allChans.map(([id, name]) => el('label', {}, el('input', { type: 'checkbox', checked: prefs.muted.includes(id), onchange: (e) => { prefs.muted = e.target.checked ? [...prefs.muted, id] : prefs.muted.filter((x) => x !== id); savePrefs(); drawNav(); drawSidebar(); updateTitle(); } }), ' ' + name))),
+      el('p', { className: 'fine', textContent: `Converune ${S.config.version}, early alpha` }),
       section('Account · ' + user.username),
       el('div', { className: 'row' }, lab('Presence', (() => { const sl = el('select', { onchange: async (e) => { try { await api('PUT', '/me/presence', { mode: e.target.value }); S.me.presence = e.target.value; drawMembers(); toast('Presence updated'); } catch (x) { toast(x.message); } } }, ...[['online', 'Online'], ['idle', 'Idle'], ['dnd', 'Do not disturb'], ['invisible', 'Invisible']].map(([v, t]) => el('option', { value: v, textContent: t, selected: (user.presence ?? 'online') === v }))); return sl; })()),
         btn('Badges', () => { closeDlg(); allBadges(); }), S.me.badges.includes('verified') ? null : btn('Get verified', () => { closeDlg(); getVerified(); }),

@@ -1,6 +1,6 @@
 {
   "name": "converune",
-  "version": "0.0.1",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "description": "Open, self-hostable community chat (working name; trademark not yet cleared).",

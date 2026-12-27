@@ -1,6 +1,8 @@
 # Changelog
 
-## 31 December 2026, New Year
+Converune is in **early alpha**. Versions start with 0 until it is ready to be relied on. A new middle number is a bigger update; a new last number is fixes and small things.
+
+## 0.4.0, 27 December 2026
 - **A new look.** Your theme's colours glow behind the app like the northern lights, and the places float on top. Every button is where it was.
 - **Draw and guess.** Type `/draw` in any chat, or press the plus button. Pick one of three words and draw it while everyone watches and types guesses. In encrypted chats the drawing is encrypted too.
 - **Midnight capsules.** Type `/capsule` and something to say, or press the plus button. It stays wrapped until midnight on New Year's Eve, and then everyone's opens. It is a surprise, not a secret.
@@ -9,37 +11,37 @@
 - **Profile themes**, for coins: *Snowfall*, *Northern lights*, *Deep sea*, *Fireworks* and *Galaxy*. They move, and anyone who opens your profile sees yours.
 - **The party.** A countdown and fireworks as 2027 starts. Send a message on 31 December or 1 January to get the *Midnight* frame.
 
-## 26 December 2026, last thing
+## 0.3.4, 26 December 2026
 - The front page now says *The chat that minds its own business*, and so does the picture shown when you share a link.
 
-## 26 December 2026, late
+## 0.3.3, 26 December 2026
 - Eleven more things that move, for coins. Frames: *Storm*, *Arcade*, *Tide*, *Blossom*, *Orbit* and *Dragon*. Decorations: *Halo*, *Propeller cap*, *Little ghost*, *Wizard hat* and *Butterflies*.
 - Tap anything in the shop to try it on your own picture before you get it. Only you see that.
 - More ways to get coins: a profile banner (10), reacting to messages by 3 different people (10) and writing in 3 different runes (20).
 
-## 26 December 2026, night
+## 0.3.2, 26 December 2026
 - Coins. You get 10 for each day you write, 10 for adding a profile picture and 50 for owning a rune where 3 other people have written. Days you have already written on count. They cannot be bought with money or sent to anybody.
 - Two frames that move, for coins: *Reactor* (50) and *Seraph* (100), under *Borders and decorations*.
 - In a chat only the newest moving frame moves, and only for a few seconds, so phones stay cool. With less movement switched on, none of them do.
 
-## 26 December 2026, evening
+## 0.3.1, 26 December 2026
 - New people walk straight in. Your age and the rules of a rune are asked together, in one box, when you first write, call, react or start something, and what you typed goes out right after.
 - Until somebody has answered, they can read but nothing of theirs reaches anybody else. The server checks this now, not only the app. Blocking and reporting always work.
 - *Say hi* puts a first line in the message box for whoever just joined a rune.
 - The OG number is a short note instead of a box.
 - Fixed: two people joining an event's queue at the same moment could end up in the wrong order.
 
-## 26 December 2026
+## 0.3.0, 26 December 2026
 - Borders and decorations for your picture: 8 of each, free for everybody, from cat ears to neon. Wear one border and one decoration together. Open your profile and press *Borders and decorations*.
 - Rune settings tell the owner why an encrypted rune cannot be listed in Discover, and that a listed rune shows there from 3 members.
 
-## 25 December 2026, night
+## 0.2.2, 25 December 2026
 - Guests are asked once, after they have said something, to set a password, so they do not lose the account with their browser.
 - Somebody who types a name that is in use is told so, instead of quietly getting a second account.
 - Guests can post links once they have set a password. At most 600 guests an hour can come in; making a full account still works after that.
 - Fixed: on small phones, the Join button in Connect Four broke onto two lines.
 
-## 25 December 2026, evening
+## 0.2.1, 25 December 2026
 
 **Together**
 - Projects: a board of tasks next to the conversation, with notes, steps, people and dates. Two people can work on it at once. In encrypted runes it is encrypted too.
@@ -59,7 +61,7 @@
 **Desktop app (build it yourself)**
 - Links open in your browser, the Dock icon brings the window back, and it shows how much is unread.
 
-## 25 December 2026
+## 0.2.0, 25 December 2026
 
 **Encryption**
 - Hidden channels in encrypted runes have keys of their own. Losing access changes the keys before the next message.
@@ -101,7 +103,7 @@
 - Change many people or channels at once: roles, timeouts, removing, categories, slow mode, permissions. You see who is affected and who gains or loses a channel first, and can undo it for a week. Undo leaves alone what somebody changed since.
 
 
-## 24 December 2026
+## 0.1.0, 24 December 2026
 
 **Messages**
 - A message waiting to be sent survives closing the page and is sent once, also when the first try did arrive but the answer got lost.

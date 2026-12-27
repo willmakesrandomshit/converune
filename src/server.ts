@@ -24,6 +24,7 @@ import { createInspector, type Who, type Access } from './inspector.ts';
 import { createRooms } from './rooms.ts';
 import { createBulk } from './bulk.ts';
 import { passwordFile, readStatus } from './offsite.ts';
+const VERSION = (JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }).version;
 import { makeVapid, vapidHeaders, type Vapid, readWants, worthTelling } from './push.ts';
 import { HttpError, Limiter, clientIp, network, hashPassword, newRecoveryCode, newTotpSecret, now, readBody, sha, isM4a, isMp4, isMedia, sniffAudio, sniffDoc, sniffImage, totpVerify, verifyPassword } from './lib.ts';
 import { initDb } from './schema.ts';
@@ -874,7 +875,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const auth = req.headers.authorization?.startsWith('Bearer ') ? req.headers.authorization.slice(7) : undefined;
     lim(`api:${ip}`, 600, 60_000);
 
-    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', registration, iceServers, passkeys:!!keys, signin: signin.config(), sfu:!!media, gifs: !!gifKey, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
+    if (method === 'GET' && path === '/config') return [200, { name: 'Converune', version: VERSION, registration, iceServers, passkeys:!!keys, signin: signin.config(), sfu:!!media, gifs: !!gifKey, limits: { upload: MAX_UPLOAD, message: 4000 }, voiceCap: VOICE_CAP, stageCap }];
 
     if (method === 'POST' && path === '/register') {
       if (registration === 'closed') throw new HttpError(403, 'registration is closed');
