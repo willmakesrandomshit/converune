@@ -3015,7 +3015,7 @@ async function showProfile(username, anchor = null) {
       part('Member since', el('dl', { className: 'psince' }, date('Converune', u.createdAt, el('img', { src: BASE + '/assets/brand/icon-48.png', alt: '', width: 22, height: 22 })), u.joined ? date(u.joined.name === 'Converune' ? 'This rune' : u.joined.name, u.joined.at, el('span', { className: 'cini', textContent: initials(u.joined.name) })) : null)),
       u.roles.length || canRole ? part('Roles', el('div', { className: 'proles' }, ...u.roles.map((r) => { const s = el('span', {}, el('i'), (r.icon ? r.icon + ' ' : '') + r.name); if (r.color) s.style.setProperty('--role', r.color); return s; }), canRole ? el('button', { type: 'button', textContent: '+', title: 'Manage roles', 'aria-label': 'Manage roles', onclick: then(setRoles) }) : null)) : null,
       u.both.filter((n) => n !== u.joined?.name).length ? part('You are both in', el('p', { className: 'pbio', textContent: u.both.filter((n) => n !== u.joined?.name).join(', ') })) : null, noteBox));
-  card.style.setProperty('--vc', u.colors?.[0] ?? voiceOf(u.username)); if (u.colors) { card.style.setProperty('--pb', u.colors[1]); card.classList.add('themed'); }
+  if (u.cardTheme) card.dataset.card = u.cardTheme; card.style.setProperty('--vc', u.colors?.[0] ?? voiceOf(u.username)); if (u.colors) { card.style.setProperty('--pb', u.colors[1]); card.classList.add('themed'); }
   const place = anchor ? popFrom(anchor, true) : null;
   await ask(name, [], { content: card, focus: card.querySelector('.pacts button') && Date.now() - lastPointer.t > 1500 ? card.querySelector('.pacts button') : (card.tabIndex = -1, card), onOpen: place ?? undefined });
 }

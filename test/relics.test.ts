@@ -9,7 +9,8 @@ import { call, reg } from './helpers.ts';
 // @ts-ignore: browser code
 import { RELICS as DRAWN, BORDERS as DRAWN_BORDERS, DECORATIONS as DRAWN_DECORATIONS, EXTRAS as DRAWN_EXTRAS, SOLD, nameOf, looks, swap, wearable } from '../public/assets/relics.js';
 import { RELICS, BORDERS, DECORATIONS, EXTRAS, look } from '../src/relics.ts';
-import { PRICES } from '../src/coins.ts';
+import { PRICES, THEMES } from '../src/coins.ts';
+import { readFileSync } from 'node:fs';
 
 async function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'cv-relics-')), dbPath = join(dir, 'c.db'), app = await createApp({ rateLimit: false, dbPath, dataDir: dir }), base = `http://localhost:${app.port}`;
@@ -92,8 +93,9 @@ test('coins: each reason pays once, only what you can afford, never twice, and t
 });
 
 test('everything for sale can be drawn and worn, and the price in the words is the price that is charged', () => {
-  assert.deepEqual(Object.keys(DRAWN_EXTRAS).sort(), [...EXTRAS].sort()); assert.deepEqual([...SOLD, ...EXTRAS].sort(), Object.keys(PRICES).sort());
-  for (const id of SOLD) assert.match(DRAWN[id][2], new RegExp(`^Costs ${(PRICES as any)[id]} coins`)); for (const id of Object.keys(PRICES)) { assert.ok(nameOf(id), id); assert.equal(look(id, []), null, id + ' is not free'); assert.equal(look(id, [id]), id); assert.equal(wearable(id), id); }
+  assert.deepEqual(Object.keys(DRAWN_EXTRAS).sort(), [...EXTRAS].sort()); assert.deepEqual([...SOLD, ...EXTRAS, ...THEMES].sort(), Object.keys(PRICES).sort());
+  const css = readFileSync('public/assets/app.css', 'utf8'), shop = readFileSync('public/assets/looks.js', 'utf8'); for (const id of THEMES) { assert.ok(css.includes(`[data-card=${id}]`) && shop.includes(`'${id}'`), id + ' is drawn and on sale'); assert.equal(look(id, [id]) && wearable(id), null, id + ' is not a border'); }
+  for (const id of SOLD) assert.match(DRAWN[id][2], new RegExp(`^Costs ${(PRICES as any)[id]} coins`)); for (const id of Object.keys(PRICES).filter((id) => !THEMES.includes(id))) { assert.ok(nameOf(id), id); assert.equal(look(id, []), null, id + ' is not free'); assert.equal(look(id, [id]), id); assert.equal(wearable(id), id); }
   assert.equal(look('halo+dragon', ['halo', 'dragon']), 'dragon+halo'); assert.equal(look('halo+crown', ['halo']), null, 'one decoration'); assert.equal(look('halo+ghost', ['halo', 'ghost']), null); assert.equal(look('gold+halo', ['halo']), 'gold+halo'); assert.equal(swap('gold+crown', 'halo'), 'gold+halo'); assert.equal(swap('gold+halo', 'halo'), 'gold');
 });
 
@@ -143,5 +145,21 @@ test('midnight: for a message written around the New Year, and no other', async 
     at(Date.UTC(2027, 0, 3)); assert.ok(!(await got(a)).includes('midnight'), 'too late');
     at(Date.UTC(2027, 0, 1)); assert.ok((await got(a)).includes('midnight'));
     assert.ok(!(await got(b)).includes('midnight'), 'reading is not writing');
+  } finally { await t.close(); }
+});
+
+test('profile themes: paid for with coins, worn only by whoever paid, shown on their card, gone with the account', async () => {
+  const t = await setup();
+  try {
+    t.open(); const a = await reg(t.base, 'alder'), z = await reg(t.base, 'birch');
+    const wear = (u: any, theme: any) => call(t.base, 'PUT', '/me/card-theme', u.token, { theme });
+    assert.equal((await wear(a, 'card-snow')).status, 400, 'not paid for');
+    t.sql("INSERT INTO coins (user_id, why, amount, at) VALUES (?, 'test', 50, 0)", a.id);
+    const got = await call(t.base, 'POST', '/me/coins', a.token, { item: 'card-snow' }); assert.equal(got.status, 200, JSON.stringify(got.data));
+    assert.deepEqual([got.data.themes, got.data.balance], [['card-snow'], 10]); assert.ok(!got.data.relics.some((r: any) => r.id === 'card-snow'), 'not a border');
+    assert.equal((await call(t.base, 'POST', '/me/coins', a.token, { item: 'card-snow' })).status, 409);
+    assert.equal((await wear(a, 'card-snow')).status, 200); assert.equal((await wear(z, 'card-snow')).status, 400);
+    assert.equal((await call(t.base, 'GET', '/users/alder', z.token)).data.cardTheme, 'card-snow');
+    assert.equal((await wear(a, null)).status, 200); assert.equal((await call(t.base, 'GET', '/users/alder', z.token)).data.cardTheme, null);
   } finally { await t.close(); }
 });

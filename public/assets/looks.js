@@ -1,5 +1,6 @@
 // Choosing what goes round your picture, and getting the two that cost coins. It shows on your own picture straight away.
 import { RELICS, SOLD, BORDERS, DECORATIONS, EXTRAS, nameOf as name, looks, ring, swap } from './relics.js';
+const CARD_THEMES = [['card-snow', 'Snowfall'], ['card-aurora', 'Northern lights'], ['card-deep', 'Deep sea'], ['card-fireworks', 'Fireworks'], ['card-galaxy', 'Galaxy']];
 const WAYS = { day: ['Write something today', 'Once a day'], picture: ['Add a profile picture', 'Once'], banner: ['Add a profile banner', 'Once'], react: ['React to messages by 3 different people', 'Once'], places: ['Write in 3 different runes', 'Once'], rune: ['Own a rune where 3 other people have written', 'Once'] };
 export function createLooks(k) {
   const { S, el, ask, toast } = k;
@@ -32,7 +33,24 @@ export function createLooks(k) {
     };
     /** What is earned without coins. */
     const earned = () => { const left = Object.keys(RELICS).filter((id) => !has(id) && !SOLD.includes(id) && !(id === 'frostfall' && Date.now() > Date.UTC(2027, 0, 1))); return left.length ? el('section', {}, el('h3', { textContent: 'Still to earn' }), el('ul', { className: 'toearn' }, ...left.map((id) => el('li', {}, face(id), el('span', {}, el('b', { textContent: name(id) }), el('small', { textContent: RELICS[id][2] })))))) : null; };
-    const build = () => { tiles.clear(); purse.replaceChildren(...(bank?.open ? [coin(bank.balance, 'big')] : [])); purse.hidden = !bank?.open; rest.replaceChildren(...[shop(), group('Borders', [...(S.me.relics ?? []).map((r) => r.id).filter((id) => RELICS[id]), ...Object.keys(BORDERS)]), group('Decorations', [...(S.me.relics ?? []).map((r) => r.id).filter((id) => EXTRAS[id]), ...Object.keys(DECORATIONS)]), earned()].filter(Boolean)); draw(); };
+    // Profile themes: how the card looks to whoever opens it.
+    let wornTheme = (await k.api('GET', '/users/' + encodeURIComponent(S.me.username)).catch(() => null))?.cardTheme ?? null, wanted = null;
+    const themes = () => {
+      if (!bank?.open) return null;
+      const tile = ([id, label]) => {
+        const mine = bank.themes.includes(id), price = bank.prices[id], sample = el('span', { className: 'cardsample', 'aria-hidden': 'true' }); sample.dataset.card = id;
+        return el('button', { type: 'button', 'data-theme-card': id, 'aria-pressed': String(wornTheme === id), onclick: () => once(async () => {
+          if (mine) { wornTheme = (await k.api('PUT', '/me/card-theme', { theme: wornTheme === id ? null : id })).theme; wanted = null; return build(); }
+          if (bank.balance < price) return toast(`You need ${price - bank.balance} more coins`);
+          wanted = wanted === id ? null : id; build();
+        }) }, sample, el('span', { textContent: label }), mine ? el('small', { textContent: wornTheme === id ? 'On your profile' : 'Yours' }) : coin(price));
+      };
+      const get = wanted ? el('button', { type: 'button', className: 'btn', textContent: `Get ${CARD_THEMES.find(([id]) => id === wanted)[1]} for ${bank.prices[wanted]} coins`, onclick: () => once(async () => {
+        bank = await k.api('POST', '/me/coins', { item: wanted }); wornTheme = (await k.api('PUT', '/me/card-theme', { theme: wanted })).theme; toast('It is on your profile now.'); wanted = null; build();
+      }) }) : null;
+      return el('section', {}, el('h3', { textContent: 'Profile themes' }), el('div', { className: 'looks cardthemes', role: 'group', 'aria-label': 'Profile themes' }, ...CARD_THEMES.map(tile)), get ?? '');
+    };
+    const build = () => { tiles.clear(); purse.replaceChildren(...(bank?.open ? [coin(bank.balance, 'big')] : [])); purse.hidden = !bank?.open; rest.replaceChildren(...[themes(), shop(), group('Borders', [...(S.me.relics ?? []).map((r) => r.id).filter((id) => RELICS[id]), ...Object.keys(BORDERS)]), group('Decorations', [...(S.me.relics ?? []).map((r) => r.id).filter((id) => EXTRAS[id]), ...Object.keys(DECORATIONS)]), earned()].filter(Boolean)); draw(); };
     build();
     await ask('Borders and decorations', [], { cancel: 'Done', content: el('div', {}, el('div', { className: 'looktop' }, me, el('div', {}, purse, says, rule, offer)), rest) });
   }

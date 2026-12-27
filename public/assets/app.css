@@ -1091,3 +1091,22 @@ input[type=color]{height:46px;padding:5px;cursor:pointer}
 }
 /* your 2026 */
 .recap{display:grid;justify-items:center;gap:10px}.recap canvas{width:min(360px,100%);height:auto;max-height:58dvh;object-fit:contain;border-radius:18px;box-shadow:var(--shadow)}.recap .btn{min-height:46px;padding-inline:26px}.recap p{margin:0;text-align:center}
+/* profile themes, got with coins: painted here, so that nothing is fetched from anywhere when a card is opened */
+[data-card]{--sky:linear-gradient(#0E2B25,#06130F)}
+[data-card=card-snow]{--sky:radial-gradient(2px 2px at 20px 30px,#fff 60%,transparent),radial-gradient(1.6px 1.6px at 70px 80px,#fffc 60%,transparent),radial-gradient(2.6px 2.6px at 115px 15px,#fff 60%,transparent),linear-gradient(#2E5A8C,#12283F);--speed:9s;--tile:140px}
+[data-card=card-aurora]{--sky:radial-gradient(120% 70% at 10% 0%,#2BE3A8cc,transparent 60%),radial-gradient(100% 60% at 90% 20%,#5B6CFFbb,transparent 60%),radial-gradient(120% 70% at 60% 100%,#B25CE0aa,transparent 60%),linear-gradient(#08201C,#08101F);--speed:14s}
+[data-card=card-deep]{--sky:radial-gradient(3px 3px at 30px 90px,#9EF0FF99 60%,transparent),radial-gradient(5px 5px at 100px 40px,#9EF0FF55 60%,transparent),linear-gradient(#0B6E8F,#05283F 55%,#02101C);--speed:11s;--tile:160px;--rise:-1}
+[data-card=card-fireworks]{--sky:radial-gradient(circle at 25% 22%,transparent 14px,#FFD166 15px 16px,transparent 17px),radial-gradient(circle at 25% 22%,transparent 26px,#FFD16688 27px 28px,transparent 29px),radial-gradient(circle at 78% 34%,transparent 20px,#FF6BB5 21px 22px,transparent 23px),radial-gradient(circle at 60% 10%,transparent 9px,#7CF5C4 10px 11px,transparent 12px),linear-gradient(#1A1250,#070B24);--speed:4s}
+[data-card=card-galaxy]{--sky:radial-gradient(1.4px 1.4px at 15px 20px,#fff 60%,transparent),radial-gradient(1px 1px at 60px 70px,#fffa 60%,transparent),radial-gradient(1.8px 1.8px at 95px 45px,#FFE9B0 60%,transparent),radial-gradient(70% 45% at 70% 30%,#8A4FD0aa,transparent 70%),radial-gradient(60% 40% at 20% 75%,#D0417Faa,transparent 70%),#0B0822;--speed:20s;--tile:110px}
+.pcard[data-card]{--ink:#F5F8FF;--mute:#C9D4EA;--panel:#0A1226cc;--raise:#141F38e6;--line:#FFFFFF2e;--vc:#9EF0D0;--ember:#9EF0D0;--onink:#06201B;--onv:#06201B;color:var(--ink);background:var(--sky)}
+.pcard[data-card] .pbody{background:#060B18b8}.pcard[data-card] :is(.phead,.pname,.pacts){background:transparent}.pcard[data-card] .pname b{color:#fff}
+.pcard[data-card]{animation:sky var(--speed,12s) ease-in-out infinite alternate}
+.pcard:is([data-card=card-snow],[data-card=card-deep],[data-card=card-galaxy]){background-size:var(--tile) var(--tile),var(--tile) var(--tile),var(--tile) var(--tile),100% 100%,100% 100%}
+.pcard[data-card=card-deep]{background-size:var(--tile) var(--tile),var(--tile) var(--tile),100% 100%}
+.pcard:is([data-card=card-snow],[data-card=card-deep]){animation:drift var(--speed) linear infinite}
+.pcard[data-card=card-aurora]{background-size:200% 140%,200% 140%,200% 140%,100% 100%}
+@keyframes drift{to{background-position:0 calc(var(--tile)*var(--rise,1)),0 calc(var(--tile)*var(--rise,1)),0 calc(var(--tile)*var(--rise,1)),0 0,0 0}}
+@keyframes sky{to{background-position:100% 30%,0 60%,60% 0,0 0,0 0;filter:brightness(1.12)}}
+.cardsample{display:block;width:64px;height:84px;border-radius:12px;background:var(--sky);box-shadow:inset 0 0 0 1px #fff3}
+.cardthemes button[data-theme-card]{display:grid;justify-items:center;gap:4px}
+.pcard[data-card] .pbanner:not(:has(img)){background:transparent}

@@ -433,7 +433,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('UPDATE users SET relic_worn = ? WHERE id = ? AND relic_worn IS NULL', relic, uid);
   };
   const giveRelic = (uid: string, relic: (typeof RELICS)[number]) => tx(() => placeRelic(uid, relic));
-  const coins = createCoins({ all, one, run, now, tx, official: officialId, open: (uid) => !!phase() && !!one('SELECT 1 FROM users WHERE id = ? AND is_bot = 0 AND ephemeral = 0', uid), owned: (uid) => relicsOf(uid).map((x) => x.id), give: placeRelic });
+  const coins = createCoins({ all, one, run, now, tx, official: officialId, open: (uid) => !!phase() && !!one('SELECT 1 FROM users WHERE id = ? AND is_bot = 0 AND ephemeral = 0', uid), owned: (uid) => relicsOf(uid).map((x) => x.id), give: (uid, item) => placeRelic(uid, item as Parameters<typeof placeRelic>[1]) });
   /** Looked at when somebody opens the app. Like the badges, only on a server that has said which phase it is in. */
   const earnRelics = (uid: string) => {
     if (!phase() || one('SELECT 1 FROM users WHERE id = ? AND ephemeral = 1', uid)) return;
@@ -540,7 +540,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     run('DELETE FROM vault_items WHERE user_id = ?', uid); run('DELETE FROM vaults WHERE user_id = ?', uid); shelf.drop(uid);
     events.forget(uid); papers.drop(uid);
     for (const t of ['saved_messages', 'thread_follows', 'event_rsvps', 'guide_keepers', 'reminders', 'front_done']) run(`DELETE FROM ${t} WHERE user_id = ?`, uid);
-    run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
+    run("UPDATE users SET username = ?, pw_hash = 'x', status = NULL, bio = NULL, display_name = NULL, pronouns = NULL, totp_secret = NULL, totp_enabled = 0, recovery_hash = NULL, email = NULL, card_theme = NULL, deleted_at = ? WHERE id = ?", 'deleted_' + uid.slice(0, 8), now(), uid);
     dropUserSockets(uid);
   }
   function ownedWithOthers(uid: string) {
@@ -1032,6 +1032,12 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && path === '/me') { const p = phase(); if (p && !user.is_bot) setBadge(user.id, p); } // being here is what earns it
     if (method === 'GET' && path === '/me' && !user.is_bot) earnRelics(user.id);
     if (method === 'GET' && path === '/me') return [200, { user: me(fullUser()) }];
+    if (method === 'PUT' && path === '/me/card-theme') {
+      const theme = (await jbody(req)).theme;
+      if (theme !== null && !coins.themes(user.id).includes(theme)) throw new HttpError(400, 'you do not have that one');
+      run('UPDATE users SET card_theme = ? WHERE id = ?', theme, user.id);
+      return [200, { theme }];
+    }
     if (method === 'PUT' && path === '/me/colors') {
       const c = (await jbody(req)).colors;
       if (c !== null && !(Array.isArray(c) && c.length === 2 && c.every((x) => typeof x === 'string' && /^#[0-9a-fA-F]{6}$/.test(x)))) throw new HttpError(400, 'two colours like #5B86FF, or none');
@@ -1579,7 +1585,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       return [200, { ok: true }];
     }
     if (method === 'GET' && m('/users/([A-Za-z0-9_]{3,32})')) {
-      const u = one<any>('SELECT id, username, is_bot, bio, badges, display_name, pronouns, created_at, og_no, relic_worn, colors, status, presence FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
+      const u = one<any>('SELECT id, username, is_bot, bio, badges, display_name, pronouns, created_at, og_no, relic_worn, colors, card_theme, status, presence FROM users WHERE username = ? AND deleted_at IS NULL', r![1]);
       if (!u) throw new HttpError(404, 'not found');
       // When they joined a community is only told to its members; anyone else gets nothing, not even that it exists.
       const at = url.searchParams.get('community'), shared = at ? one<any>("SELECT c.name, t.joined_at FROM communities c JOIN members t ON t.community_id = c.id AND t.user_id = ? JOIN members mine ON mine.community_id = c.id AND mine.user_id = ? WHERE c.id = ? AND c.kind = 'community'", u.id, user.id, at) : null;
@@ -1587,7 +1593,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const friend = !f ? null : f.status === 'accepted' ? 'yes' : f.requester === user.id ? 'asked' : f.hidden ? null : 'asks'; // a request that is kept from them stays kept from them here too
       const both = u.id === user.id ? [] : all<any>("SELECT c.name FROM communities c JOIN members x ON x.community_id = c.id AND x.user_id = ? JOIN members y ON y.community_id = c.id AND y.user_id = ? WHERE c.kind = 'community' AND c.id != ? ORDER BY c.name LIMIT 6", user.id, u.id, officialId() ?? '').map((c) => c.name), near = u.id === user.id || shares(user.id, u.id);
       const roles = shared ? all<any>('SELECT r.name, r.color, r.icon FROM roles r JOIN member_roles mr ON mr.role_id = r.id WHERE mr.community_id = ? AND mr.user_id = ? ORDER BY r.position, r.rowid LIMIT 12', at, u.id) : [];
-      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, og: badgeList(u.badges).includes('og') ? u.og_no : null, friend, both, roles, online: near && u.presence !== 'invisible' && online.has(u.id), mode: near && u.presence !== 'invisible' ? u.presence : 'online', status: near ? u.status : null, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), relic: u.relic_worn || null, relics: relicsOf(u.id), colors: u.colors ? u.colors.split(',') : null, avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
+      return [200, { id: u.id, username: u.username, bot: !!u.is_bot, og: badgeList(u.badges).includes('og') ? u.og_no : null, friend, both, roles, online: near && u.presence !== 'invisible' && online.has(u.id), mode: near && u.presence !== 'invisible' ? u.presence : 'online', status: near ? u.status : null, createdAt: u.created_at, joined: shared ? { name: shared.name, at: shared.joined_at } : null, bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, badges: badgeList(u.badges), relic: u.relic_worn || null, relics: relicsOf(u.id), colors: u.colors ? u.colors.split(',') : null, cardTheme: u.card_theme, avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null }];
     }
     // ---- badges and verification ----
     if (method === 'GET' && path === '/badges') return [200, { phase: phase(), og: ogOpen() }];
