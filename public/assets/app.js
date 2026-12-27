@@ -12,6 +12,7 @@ import { RELICS, SOLD, nameOf, looks, ring, swap, wearable } from './relics.js';
 import { carry, forgetOld } from './carry.js';
 import { COLS, ROWS, parseStart, parseJoin, startText, joinText, play } from './game.js';
 import { parseRound } from './draw-rules.js';
+import { opensAt, capsuleText, parseCapsule, veil, capsuleEl } from './capsule.js';
 import { createDraw } from './draw-game.js';
 import { snowSeason, isGreeting, snowfall } from './snow.js';
 import { newYearSeason, isNewYear, fireworks, newYearClock } from './fireworks.js';
@@ -1457,13 +1458,13 @@ function msgEl(m, cont) {
   if (m.lost) { li.className = 'lostnote'; li.textContent = /before you joined/.test(m.content) ? '🔒 Messages from before you joined are private.' : m.content; return li; } // nobody's words, so nobody's name
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
-  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt && !parseStart(m.content) && !parseRound(m.content) ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt && !parseStart(m.content) && !parseRound(m.content) && !parseCapsule(m.content) ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.forward) col.append(el('div', { className: 'xpost fwd', textContent: `↪ Forwarded from ${m.forward.author} · ${new Date(m.forward.createdAt).toLocaleDateString()}` }));
   if (m.crosspost) col.prepend(el('div', { className: 'xpost', textContent: `From ${m.crosspost.community} #${m.crosspost.channel}` }));
-  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${shownName(m.replyTo.author)}: ${m.replyTo.snippet || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); w.textContent = shownName(m.replyTo.author) ?? 'unknown'; return w; })(), el('span', { className: 'rtext', textContent: [...S.blocked.values()].includes(m.replyTo.author) ? 'somebody you blocked' : m.replyTo.snippet || 'message deleted' })));
+  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${shownName(m.replyTo.author)}: ${veil(m.replyTo.snippet) || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); w.textContent = shownName(m.replyTo.author) ?? 'unknown'; return w; })(), el('span', { className: 'rtext', textContent: [...S.blocked.values()].includes(m.replyTo.author) ? 'somebody you blocked' : veil(m.replyTo.snippet) || 'message deleted' })));
   const body = el('div', { className: 'body', dir:'auto' });
-  { const poll = parsePoll(m.content), stk = stickerOf(m.content), game = !m.via && !m.forward && parseStart(m.content), round = !m.via && !m.forward && parseRound(m.content);
-    if (game) col.append(gameEl(m, game)); else if (round) col.append(drawGame.entry(m, round)); else if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
+  { const poll = parsePoll(m.content), stk = stickerOf(m.content), game = !m.via && !m.forward && parseStart(m.content), round = !m.via && !m.forward && parseRound(m.content), wrapped = !m.via && !m.forward && parseCapsule(m.content);
+    if (wrapped) col.append(capsuleEl({ el, body: md }, wrapped, m.authorId === S.me.id)); else if (game) col.append(gameEl(m, game)); else if (round) col.append(drawGame.entry(m, round)); else if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
   if (m.components?.length) col.append(componentsEl(m));
   if (m.thread) col.append(threadBtn(m));
   if (prefs.linkPreviews && !m.deleted) previewEl(m, col);
@@ -1492,7 +1493,7 @@ function msgEl(m, cont) {
   const act = (name, ic, onclick) => { const b = btn('', onclick); b.append(typeof ic === 'string' ? icon(ic) : ic); b.title = name; b.setAttribute('aria-label', name); return b; };
   const quick = [...new Set([...oftenUsed(3), '👍', '❤️', '😂'])].slice(0, 3); // the three this person reaches for most
   const actions = el('div', { className:'fastActions' }, ...quick.map((e) => { const b = act('React with ' + e, emojiNode(e), () => { emojiUsed(e); react(m, e, !m.reactions.find((r) => r.emoji === e)?.users.includes(S.me.id)); }); b.classList.add('quick'); return b; }),
-    act('React', 'smile', (e) => openEmojiPicker(v => react(m,v,true), 'React with…', { anchor: e.currentTarget })), act('Reply', 'reply', () => setReply(m)), m.authorId === S.me.id && !m.bot && !m.poll && !m.via && !parseStart(m.content) && !parseRound(m.content) ? act('Edit', 'edit', () => editMessage(m)) : null);
+    act('React', 'smile', (e) => openEmojiPicker(v => react(m,v,true), 'React with…', { anchor: e.currentTarget })), act('Reply', 'reply', () => setReply(m)), m.authorId === S.me.id && !m.bot && !m.poll && !m.via && !parseStart(m.content) && !parseRound(m.content) && !parseCapsule(m.content) ? act('Edit', 'edit', () => editMessage(m)) : null);
   const face = li.querySelector(':scope > .av'); if (face && m.author && !m.via) { face.classList.add('tap'); face.onclick = () => showProfile(m.author, face); }
   li.append(actions);
   li.oncontextmenu = e => { if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
@@ -1507,7 +1508,7 @@ const whoReacted = (r) => { const names = r.users.map((id) => id === S.me.id ? '
 function pendingEl(p) {
   const li = el('li', { className: p.status });
   li.style.setProperty('--vc', voiceOf(S.me.username));
-  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: parseStart(p.content) ? '🔴 Starting Connect Four' : parseRound(p.content) ? '🎨 Starting a drawing round' : p.content || '(image)' }));
+  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: parseStart(p.content) ? '🔴 Starting Connect Four' : parseRound(p.content) ? '🎨 Starting a drawing round' : veil(p.content) || '(image)' }));
   if (p.status === 'failed') col.append(el('span', { className: 'ed', textContent: `Not sent: ${p.error}. ` }), btn('Retry', () => { trySend(p); render(); }), btn('Copy', () => navigator.clipboard?.writeText(p.content).then(() => toast('Copied'), () => toast('Copy failed'))), btn('Discard', () => outbox.discard(p)));
   else col.append(el('span', { className: 'ed', textContent: p.waiting ? 'Waiting for a connection…' : 'Sending…' }));
   li.append(avatar(S.me.username), col);
@@ -1807,7 +1808,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     }
     const sl = /^\/([a-z0-9_-]*)$/.exec(input.value);
     if (sl && S.mode === 'community') {
-      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, { name: 'connect4', description: 'Play Connect Four here, or @somebody' }, { name: 'draw', description: 'Draw a word and let the chat guess' }, ...(recapOn() ? [{ name: 'recap', description: 'Your 2026, counted on this device' }] : []), ...S.commands.filter(c => !c.channelId || c.channelId === S.chan?.id)].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
+      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, { name: 'connect4', description: 'Play Connect Four here, or @somebody' }, { name: 'draw', description: 'Draw a word and let the chat guess' }, ...(Date.now() < opensAt() ? [{ name: 'capsule', description: 'Write something that opens at midnight' }] : []), ...(recapOn() ? [{ name: 'recap', description: 'Your 2026, counted on this device' }] : []), ...S.commands.filter(c => !c.channelId || c.channelId === S.chan?.id)].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
       if (!items.length) return hide(); range = [0, input.value.length]; sel = 0; box.hidden = false; return draw();
     }
     const pos = input.selectionStart ?? input.value.length, m = /(?:^|\s):([A-Za-z0-9_]{2,})$/.exec(input.value.slice(0, pos));
@@ -1878,7 +1879,7 @@ function linkGames(all) {
     else if (parseJoin(m.content)) { const g = S.msgs.get(m.replyTo.id), start = g && parseStart(g.content); if (start && !gameLinks.joins.has(g.id) && m.authorId !== g.authorId && (!start.versus || start.versus === m.author)) gameLinks.joins.set(g.id, m); }
   }
 }
-const gameKey = (m) => { if (m.content?.startsWith('🎨 Guess my drawing')) return String(drawGame.hasNext(m.id)); if (!m.content?.startsWith('🔴 Connect Four')) return ''; const j = gameLinks.joins.get(m.id); return [wordsOf(m), j && j.id + wordsOf(j), gameLinks.again.has(m.id), gameWait.has(m.id)].join('|'); };
+const gameKey = (m) => { if (parseCapsule(m.content)) return String(Date.now() >= opensAt()); if (m.content?.startsWith('🎨 Guess my drawing')) return String(drawGame.hasNext(m.id)); if (!m.content?.startsWith('🔴 Connect Four')) return ''; const j = gameLinks.joins.get(m.id); return [wordsOf(m), j && j.id + wordsOf(j), gameLinks.again.has(m.id), gameWait.has(m.id)].join('|'); };
 const gameWait = new Set(); // games being joined or started again from here
 function postNow(content, reply) {
   const ch = S.chan, p = { nonce: crypto.randomUUID(), content, replyTo: reply?.id, reply: reply && { id: reply.id, author: reply.author, snippet: parseRound(content) ? 'Draw and guess' : 'Connect Four' }, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, cid: ch.cid };
@@ -2322,7 +2323,7 @@ async function messageActions(m) {
       btn(recalled('saved', m.id) || savedIds.has(m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); toggleSaved(m); }),
       S.shelf && !recalled('saved', m.id) ? btn('Collection and note…', async () => { closeDlg(); (await part('shelf')).collect(m); }) : null,
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
-      mine && !m.bot && !m.poll && !parseStart(m.content) && !parseJoin(m.content) && !parseRound(m.content) ? btn('Edit', () => editMessage(m)) : null,
+      mine && !m.bot && !m.poll && !parseStart(m.content) && !parseJoin(m.content) && !parseRound(m.content) && !parseCapsule(m.content) ? btn('Edit', () => editMessage(m)) : null,
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); if (!await ask('Delete this message?', [], { needsOk: true, ok: 'Delete', cancel: 'Keep it', content: el('blockquote', { textContent: unborrow(m.content).replace(/\u200b/g, '').slice(0, 200) || (m.attachments?.length ? `${m.attachments.length} file${m.attachments.length === 1 ? '' : 's'}` : 'This message') }) })) return; try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', () => { closeDlg(); report('message', m.author, (b) => api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...b, snapshot: m.content.slice(0, 4000) || '(no text)' } : b)); }) : null));
@@ -2364,7 +2365,7 @@ async function forwardTo(t, m) {
     for (const p of out) await trySend(p);
   } catch (e) { toast(e.message); }
 }
-function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: unborrow(m.content).slice(0, 80) }; $('#replytext').textContent = `Replying to ${shownName(m.author)}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
+function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: veil(unborrow(m.content)).slice(0, 80) }; $('#replytext').textContent = `Replying to ${shownName(m.author)}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
 function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
 $('#replycancel').onclick = clearReply;
 const thumbs = new WeakMap(); // small previews of pictures about to be sent; they never leave this page
@@ -2393,8 +2394,15 @@ $('#attach').onclick = () => {
   if ($('#text').disabled) return;
   const b = $('#attach'), go = (label, fn) => btn(label, () => { closeDlg(); fn(); }), plain = S.mode === 'community' && !S.chan?.e2ee;
   menu('Add', el('div', {}, el('div', { className: 'row' }, go('Photo or file', () => $('#file').click()), S.config.gifs ? go('GIF', () => composePick('gifs')) : null, go('Draw something', draw), go('Voice message', () => $('#recordNote').click())),
-    el('div', { className: 'row' }, go('Start a poll', newPoll), go('Play Connect Four', async () => { if (historical) await open(S.chan, headTitle, S.chan.dmId); const had = field.value; field.value = '/connect4'; $('#composer').requestSubmit(); field.value = had; sizeField(); }), go('Draw and guess', () => drawGame.start()), plain && !S.chan?.parentChannelId && S.chan?.kind === 'text' ? go('Start a thread', newThread) : null, plain && !$('#schedbtn').hidden ? go('Schedule a message', () => $('#schedbtn').click()) : null)), b);
+    el('div', { className: 'row' }, go('Start a poll', newPoll), go('Play Connect Four', async () => { if (historical) await open(S.chan, headTitle, S.chan.dmId); const had = field.value; field.value = '/connect4'; $('#composer').requestSubmit(); field.value = had; sizeField(); }), go('Draw and guess', () => drawGame.start()), Date.now() < opensAt() ? go('Midnight capsule', newCapsule) : null, plain && !S.chan?.parentChannelId && S.chan?.kind === 'text' ? go('Start a thread', newThread) : null, plain && !$('#schedbtn').hidden ? go('Schedule a message', () => $('#schedbtn').click()) : null)), b);
 };
+async function newCapsule() {
+  const channel = S.chan, v = await ask('Midnight capsule', [{ name: 'content', label: 'It stays wrapped until midnight on New Year’s Eve', max: 1500 }], { ok: 'Wrap it' });
+  if (!v?.content.trim() || S.chan !== channel || Date.now() >= opensAt()) return;
+  if (historical) await open(S.chan, headTitle, S.chan.dmId); postNow(capsuleText(v.content));
+}
+// Open tabs unwrap them by themselves when the moment comes.
+if (opensAt() > Date.now() && opensAt() - Date.now() < 2 ** 31) setTimeout(() => render(), opensAt() - Date.now() + 100);
 async function newPoll() {
   const v = await ask('New poll', [{ name: 'question', label: 'Question', max: 200 }, ...[1, 2, 3, 4].map((n) => ({ name: 'o' + n, label: 'Choice ' + n, max: 80, required: n < 3 }))], { ok: 'Post poll' }); if (!v) return;
   const clean = (t) => t.replace(/\|/g, '/').trim(), before = field.value; field.value = '/poll ' + [v.question, v.o1, v.o2, v.o3, v.o4].filter((x) => x?.trim()).map(clean).join(' | '); $('#composer').requestSubmit(); if (!field.value) { field.value = before; sizeField(); }
@@ -2613,6 +2621,9 @@ $('#composer').addEventListener('submit', async (ev) => {
     pollText = startText(who ? roster.list.find((u) => u.username.toLowerCase() === who.toLowerCase())?.username ?? who : null);
   } else if (/^\/recap\s*$/i.test(raw) && recapOn() && !S.commands.some((c) => c.name === 'recap')) {
     ev.preventDefault(); ev.stopImmediatePropagation(); $('#text').value = ''; sizeField(); recapYear(); return;
+  } else if (/^\/capsule\b/i.test(raw) && Date.now() < opensAt() && !S.commands.some((c) => c.name === 'capsule')) {
+    const words = raw.slice(8).trim(); if (!words) { ev.preventDefault(); ev.stopImmediatePropagation(); $('#text').value = ''; sizeField(); newCapsule(); return; }
+    pollText = capsuleText(words);
   } else if (/^\/draw\s*$/i.test(raw) && !S.commands.some((c) => c.name === 'draw')) {
     ev.preventDefault(); ev.stopImmediatePropagation(); $('#text').value = ''; sizeField(); drawGame.start(); return;
   } else if (/^\/(roll|flip|choose|shrug)\b/i.test(raw) && !S.commands.some((c) => c.name === raw.slice(1).split(/\s/)[0].toLowerCase())) {
@@ -3213,7 +3224,7 @@ async function openNews() {
 function alertAbout(m, mention, isDm, ch, runeId) {
   const level = prefs.notify === 'none' ? 'none' : (prefs.chanNotify?.[m.channelId] ?? prefs.runeNotify?.[runeId] ?? prefs.notify); // a channel comes before its rune, and a rune before the default, but "Nothing" silences everything
   if (S.me.presence === 'dnd' || isMuted(m.channelId) || level === 'none' || inQuietHours() || /^@silent\s/.test(m.content ?? '') || (level === 'mentions' && !mention && !isDm)) return;
-  if (document.hidden && !onPhone.matches && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? (mention ? 'A message for you' : 'New encrypted message') : unborrow(m.content).slice(0, 140), tag: m.channelId, silent: true });
+  if (document.hidden && !onPhone.matches && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? (mention ? 'A message for you' : 'New encrypted message') : veil(unborrow(m.content)).slice(0, 140), tag: m.channelId, silent: true });
 }
 
 // ---------- realtime ----------

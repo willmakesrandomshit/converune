@@ -1,7 +1,7 @@
 // Your 2026: counted on this device from what it can read. The server is only asked for the messages it already keeps, never told what they
 // add up to. The picture to share holds numbers only: no channel names and nobody's words.
 export const FROM = () => new Date(2026, 0, 1).getTime(), TO = () => new Date(2027, 0, 1).getTime();
-const GAME = /^(🔴 Connect Four|🟡 I'm in!|🎨 Guess my drawing)/, EMOJI = /(\p{Extended_Pictographic}(\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*)/gu;
+const GAME = /^(🔴 Connect Four|🟡 I'm in!|🎨 Guess my drawing|🎁 Sealed until)/, EMOJI = /(\p{Extended_Pictographic}(\uFE0F|\u200D\p{Extended_Pictographic}|\p{Emoji_Modifier})*)/gu;
 const most = (map) => [...map].sort((a, b) => b[1] - a[1])[0] ?? null;
 const add = (map, key, n = 1) => map.set(key, (map.get(key) ?? 0) + n);
 export function yearStats(messages, me) {

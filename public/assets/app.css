@@ -1111,3 +1111,6 @@ input[type=color]{height:46px;padding:5px;cursor:pointer}
 .cardthemes button[data-theme-card]{display:grid;justify-items:center;gap:4px}
 .pcard[data-card] .pbanner:not(:has(img)){background:transparent}
 .pacts{flex-wrap:wrap}.pacts button{min-width:40%}
+/* midnight capsules */
+.capsule{display:grid;justify-items:start;gap:3px;margin-top:.3rem;padding:12px 14px;width:min(340px,100%);border-radius:14px;border:2px dashed color-mix(in srgb,var(--ember) 60%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--aura1) 16%,var(--panel)),color-mix(in srgb,var(--aura3) 16%,var(--panel)))}
+.capsule .gift{font-size:2rem;line-height:1.1}.capsule button{margin-top:4px;min-height:36px}.capsule.open{border-style:solid}.capsule .body{margin:0}
