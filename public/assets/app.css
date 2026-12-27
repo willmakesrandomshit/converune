@@ -1048,3 +1048,13 @@ input[type=color]{height:46px;padding:5px;cursor:pointer}
 #fireworks{position:absolute;inset:0;width:100%;height:100%;z-index:8;pointer-events:none}body>#fireworks{position:fixed;z-index:60;background:#070B24D9;animation:dusk .8s ease-out}@keyframes dusk{from{background:#070B2400}}
 #countdown{position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);z-index:61;pointer-events:none;width:max-content;max-width:92vw;text-align:center;font:900 clamp(4rem,22vw,12rem)/1 var(--display,var(--font));color:#FFD166;text-shadow:0 2px 0 #0B0F2E,0 0 34px #0B0F2ECC,0 0 6px #0B0F2E;font-variant-numeric:tabular-nums}
 #countdown.said{font-size:clamp(2.6rem,11vw,7rem)}
+/* draw and guess */
+#drawdock{flex:none;display:flex;justify-content:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}#drawdock[hidden]{display:none}
+.drawbox{display:grid;gap:6px;width:min(560px,100%);justify-items:center}.drawtop{display:flex;justify-content:space-between;align-items:baseline;gap:12px;width:100%}
+.drawword{font-size:1.1rem;min-width:0;overflow-wrap:anywhere}.drawword.blank{letter-spacing:.28em;white-space:pre-wrap}.drawclock{font-variant-numeric:tabular-nums;font-weight:700}.drawclock.soon{color:#E5484D}
+.drawbox canvas,.drawn canvas{display:block;aspect-ratio:9/7;border-radius:12px;border:1px solid var(--line);background:#FBFDF9}.drawbox canvas{height:min(42vh,42dvh,420px);max-width:100%;width:auto}
+.drawbox.mine canvas{touch-action:none;cursor:crosshair}.drawtools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;width:100%}.drawtools .inks,.drawtools .sizes{margin:0}
+.drawn{display:grid;gap:3px;justify-items:start;margin-top:.3rem;padding:10px;width:min(340px,100%);border:1px solid var(--line);border-radius:14px;background:var(--panel)}.drawn canvas{width:100%;height:auto;margin-bottom:4px}
+.drawscores{margin:4px 0;padding:0;list-style:none;width:100%}.drawscores li{display:flex;justify-content:space-between;gap:8px}
+.drawpick{display:grid;gap:8px}.drawpick .btn{min-height:44px;font-size:1.05rem}
+@media(max-width:700px){#drawdock{padding:5px 8px}.drawbox canvas{height:min(32vh,32dvh)}.drawbox.mine canvas{height:min(40vh,40dvh)}}

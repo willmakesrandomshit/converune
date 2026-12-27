@@ -3167,6 +3167,14 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
           const ch = channelFor(String(m.channelId), c.userId);
           broadcast(ch.community_id, { type: 'typing', channelId: ch.id, userId: c.userId });
         }
+        else if (m.type === 'game.live') { // strokes of a drawing round, sealed by the artist's device. Passed on, never kept. An empty one asks to be caught up.
+          const ch = channelFor(String(m.channelId), c.userId), data = m.data;
+          if (ageless(c.userId) || typeof data !== 'string' || data.length > 24_000 || !/^[\w-]*$/.test(data)) return;
+          const round = one<{ author_id: string }>('SELECT author_id FROM messages WHERE id = ? AND channel_id = ? AND deleted = 0 AND created_at > ?', String(m.messageId), ch.id, now() - 180_000);
+          if (!round || (data && round.author_id !== c.userId) || !chanAccess(ch, c.userId, 'send') || one('SELECT 1 FROM members WHERE community_id = ? AND user_id = ? AND timeout_until > ?', ch.community_id, c.userId, now())) return;
+          if (commKind(ch.community_id) === 'dm' && all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ?', ch.community_id).some((x) => x.user_id !== c.userId && blocked(c.userId!, x.user_id))) return;
+          broadcast(ch.community_id, { type: 'game.live', channelId: ch.id, messageId: String(m.messageId), userId: c.userId, data });
+        }
         else if (m.type === 'voice.media') {
           if (!c.voiceChannel || !c.voiceCommunity) throw new HttpError(400, 'join a voice channel first');
           c.media = { camera: m.camera === true, screen: m.screen === true, muted: m.muted === true, deaf: m.deaf === true };
