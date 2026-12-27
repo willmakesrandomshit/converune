@@ -131,3 +131,17 @@ test('anybody can wear a border and a decoration, others see them, and an earned
     assert.equal((await put('frostfall+stars')).status, 200);
   } finally { await t.close(); }
 });
+
+test('midnight: for a message written around the New Year, and no other', async () => {
+  const t = await setup();
+  try {
+    t.open(); const a = await reg(t.base, 'alder'), b = await reg(t.base, 'birch');
+    const c = (await call(t.base, 'POST', '/communities', a.token, { name: 'Den', encrypted: false })).data;
+    await call(t.base, 'POST', `/channels/${c.channels[0].id}/messages`, a.token, { content: 'happy new year' });
+    const at = (when: number) => t.sql('UPDATE messages SET created_at = ?', when), got = async (u: any) => (await t.me(u)).relics.map((r: any) => r.id);
+    at(Date.UTC(2026, 11, 29)); assert.ok(!(await got(a)).includes('midnight'), 'too early');
+    at(Date.UTC(2027, 0, 3)); assert.ok(!(await got(a)).includes('midnight'), 'too late');
+    at(Date.UTC(2027, 0, 1)); assert.ok((await got(a)).includes('midnight'));
+    assert.ok(!(await got(b)).includes('midnight'), 'reading is not writing');
+  } finally { await t.close(); }
+});

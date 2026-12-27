@@ -53,7 +53,7 @@ import { createShelf } from './shelf.ts';
 import { createSounds } from './sounds.ts';
 import { createApps } from './apps.ts';
 import { createCoins } from './coins.ts';
-import { RELICS, EXTRAS, FROSTFALL_ENDS, EMBER_FRIENDS, look } from './relics.ts';
+import { RELICS, EXTRAS, FROSTFALL_ENDS, MIDNIGHT_FROM, MIDNIGHT_UNTIL, EMBER_FRIENDS, look } from './relics.ts';
 import { openToAll } from './first.ts';
 import { fetchTemplate, layoutFrom, templateCode, type Layout } from './discord.ts';
 export interface AppOptions {
@@ -438,6 +438,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const earnRelics = (uid: string) => {
     if (!phase() || one('SELECT 1 FROM users WHERE id = ? AND ephemeral = 1', uid)) return;
     if (now() < Number(one<{ v: string }>("SELECT v FROM kv WHERE k = 'relic_until:frostfall'")?.v ?? FROSTFALL_ENDS)) giveRelic(uid, 'frostfall');
+    if (one('SELECT 1 FROM messages WHERE author_id = ? AND created_at >= ? AND created_at < ?', uid, MIDNIGHT_FROM, MIDNIGHT_UNTIL)) giveRelic(uid, 'midnight');
     if (one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(*) FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = c.id AND m.user_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, officialId() ?? '', EMBER_FRIENDS)) giveRelic(uid, 'founders-ember');
   };
   for (const a of all<any>("SELECT id, is_admin FROM users WHERE is_bot = 0 AND (is_admin = 1) != (',' || badges || ',' LIKE '%,staff,%')")) setBadge(a.id, 'staff', !!a.is_admin);

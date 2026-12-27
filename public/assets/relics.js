@@ -73,10 +73,17 @@ const dragon = (g) => {
     moving('puff', at(20, 30, -128, 1.3, node('path', { d: 'M0 -20C8 -10 11 -3 9 5a9 9 0 0 1-18 0C-11 -3 -5 -9 0 -20z', fill: '#FF8A2B', stroke: '#C5301A', 'stroke-width': '2' }), node('path', { d: 'M0 -9C4 -4 5 0 4 4a4 4 0 0 1-8 0C-5 0 -3 -4 0 -9z', fill: '#FFE45C' }))),
     moving('nod', shape('M68 1Q82 -10 92 -7Q84 0 82 9z', '#FFC94D', '#0D3320', 2.2), shape('M60 0Q70 -13 80 -12Q74 -4 74 6z', '#FFC94D', '#0D3320', 2.2), shape('M92 14Q86 1 68 1Q56 0 46 9Q36 11 29 19Q27 25 33 27L48 28Q58 32 70 30Q86 29 92 14z', '#4CC46A', '#0D3320', 2.8), shape('M31 23Q42 24 52 21', 'none', '#0D3320', 2.2), shape('M38 23.5L40 28L43 23z', '#FFF', '#0D3320', 1), dot(35, 17, 1.6, '#0D3320'), dot(60, 12, 5, '#FFE45C', { stroke: '#0D3320', 'stroke-width': '2' }), shape('M60.500 8.500V15.500', 'none', '#0D3320', 2.4), shape('M52 5Q60 3 67 9', 'none', '#0D3320', 2.8))];
 };
+/** Fireworks over a night sky, for whoever was here when the year turned. */
+const midnight = (g) => {
+  const burst = (x, y, r, c) => node('g', {}, ...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => { const dx = Math.sin(i * .7854), dy = -Math.cos(i * .7854); return shape(`M${x + dx * r * .35} ${y + dy * r * .35}L${x + dx * r} ${y + dy * r}`, 'none', c, 2.6); }), ...[0, 1, 2, 3].map((i) => dot(x + r * 1.25 * Math.sin(i * 1.5708 + .39), y - r * 1.25 * Math.cos(i * 1.5708 + .39), 1.6, c)), dot(x, y, 2.4, '#FFF'));
+  return [line('#0B0F2E', 13), line(`url(#${g})`, 9), moving('blink', pattern('#FFF', 1.8, '0 6', { 'stroke-linecap': 'round' })), moving('blink late', pattern('#FFD166', 2.4, '0 12', { 'stroke-linecap': 'round', 'stroke-dashoffset': '-3' })),
+    moving('throb', burst(25, 24, 15, '#FF5FA2')), moving('glint', burst(117, 32, 12, '#5CF2B8')), moving('glint late', burst(112, 116, 15, '#FFD166'), burst(22, 108, 9, '#7FB4FF'))];
+};
 // name, what it means, how people get it, two colours, and what sits on the ring
 export const RELICS = {
   frostfall: ['Frostfall', 'Here for the first Christmas.', 'Open Converune before 1 January 2027. Then never again.', '#FFFFFF', '#38A9E8', () => [flake(27, 25, 13), flake(116, 110, 9), flake(114, 30, 5)]],
   'founders-ember': ["Founder's Ember", 'Built a rune that people came to.', 'Own a rune with 5 other people in it.', '#FFE28A', '#E0492F', () => [flame(70, 14, 1.25), flame(48, 20, .75), flame(92, 20, .75)]],
+  midnight: ['Midnight', 'Here when 2027 began.', 'Send a message on 31 December or 1 January. Then never again.', '#4A3FB0', '#141A4A', midnight],
   reactor: ['Reactor', 'Dark metal and light, got with coins.', 'Costs 50 coins. It moves.', '#59636D', '#232A30', reactor],
   seraph: ['Seraph', 'Gold and crystal wings, got with coins.', 'Costs 100 coins. It moves.', '#FFE3A8', '#D9824A', seraph],
   storm: ['Storm', 'Clouds with lightning in them, got with coins.', 'Costs 60 coins. It moves.', '#7C8BB5', '#39456B', storm],

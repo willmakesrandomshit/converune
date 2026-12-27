@@ -12,6 +12,7 @@ import { RELICS, SOLD, nameOf, looks, ring, swap, wearable } from './relics.js';
 import { carry, forgetOld } from './carry.js';
 import { COLS, ROWS, parseStart, parseJoin, startText, joinText, play } from './game.js';
 import { snowSeason, isGreeting, snowfall } from './snow.js';
+import { newYearSeason, isNewYear, fireworks, newYearClock } from './fireworks.js';
 import { createOutbox } from './outbox.js';
 await carry(); // before anything reads what this browser has saved
 const BASE = document.querySelector('meta[name=base]').content;
@@ -40,9 +41,11 @@ function applyPrefs() {
 }
 /** Christmas: the hat is for everybody who wants it, falling snow only where motion is welcome and never under High contrast text. */
 let snow = null; const still = matchMedia('(prefers-reduced-motion: reduce)'), greeted = new Set(); still.addEventListener('change', () => letItSnow());
+const lively = () => !still.matches && prefs.motion !== 'reduce' && prefs.theme !== 'contrast';
 function letItSnow() {
+  newYearClock(lively);
   const on = snowSeason() && prefs.snow; document.documentElement.classList.toggle('snowy', on);
-  const fall = on && !still.matches && prefs.motion !== 'reduce' && prefs.theme !== 'contrast'; if (fall) snow ??= snowfall($('#chat'));
+  const fall = on && lively(); if (fall) snow ??= snowfall($('#chat'));
   snow?.on(fall); if (fall) snow.look();
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => letItSnow()); setInterval(letItSnow, 600_000); // it stops by itself after New Year's Day, also in a tab left open
@@ -1554,7 +1557,7 @@ function render() {
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
     const identity = [member?.nickname,member?.displayName,member?.avatar,member?.runeAvatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author), gameKey(m), parseJoin(m.content) && gameLinks.joins.get(m.replyTo?.id)?.id, worn.get(m.author), roleIcons.get(m.author)].join(':');
     if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
-      if (!hush && m.content && arrivedLive.has(m.id) && !greeted.has(m.id)) { greeted.add(m.id); if (isGreeting(m.content)) snow?.burst(); }
+      if (!hush && m.content && arrivedLive.has(m.id) && !greeted.has(m.id)) { greeted.add(m.id); if (isGreeting(m.content)) snow?.burst(); if (newYearSeason() && lively() && isNewYear(m.content)) fireworks($('#chat')); }
       row = hush ? hushEl(m, run) : msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
     }
     if (boundary || unread) row.dataset.separator = unread ? 'New messages' : day(m);
