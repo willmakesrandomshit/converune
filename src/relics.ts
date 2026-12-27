@@ -1,6 +1,8 @@
 // Which relics exist and who has earned one. How they look and what they say is in public/assets/relics.js.
-export const RELICS = ['frostfall', 'founders-ember', 'reactor', 'seraph', 'storm', 'arcade', 'tide', 'blossom', 'orbit', 'dragon'] as const;
+export const RELICS = ['frostfall', 'founders-ember', 'reactor', 'seraph', 'storm', 'arcade', 'tide', 'blossom', 'orbit', 'dragon', 'midnight'] as const;
 export const FROSTFALL_ENDS = Date.UTC(2027, 0, 1);
+/** A message written in here earns Midnight. Wide enough that 31 December and 1 January count wherever somebody is. */
+export const MIDNIGHT_FROM = Date.UTC(2026, 11, 30, 10), MIDNIGHT_UNTIL = Date.UTC(2027, 0, 2, 12);
 /** People besides the owner that a rune needs for its owner to earn the ember. */
 export const EMBER_FRIENDS = 5;
 /** For everybody, nothing to earn. */

@@ -1044,3 +1044,75 @@ input[type=color]{height:46px;padding:5px;cursor:pointer}
 .tcard{display:flex;flex-direction:column;gap:4px;width:100%;min-height:44px;margin:0 0 8px;padding:10px 12px;border-radius:10px;background:var(--bg);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line);text-align:start;font-weight:400;overflow-wrap:anywhere}
 .tcard .fine{display:flex;flex-wrap:wrap;gap:2px 10px}.tcard .late{color:var(--ink);font-weight:700}.tsteps li{display:flex;justify-content:space-between;align-items:center;gap:8px}
 #dlg:has(.boardbox){width:min(1000px,calc(100vw - 24px));max-width:none}
+/* New Year: fireworks over the chat, or over everything at midnight, and the last ten seconds in large. */
+#fireworks{position:absolute;inset:0;width:100%;height:100%;z-index:8;pointer-events:none}body>#fireworks{position:fixed;z-index:60;background:#070B24D9;animation:dusk .8s ease-out}@keyframes dusk{from{background:#070B2400}}
+#countdown{position:fixed;left:50%;top:38%;transform:translate(-50%,-50%);z-index:61;pointer-events:none;width:max-content;max-width:92vw;text-align:center;font:900 clamp(4rem,22vw,12rem)/1 var(--display,var(--font));color:#FFD166;text-shadow:0 2px 0 #0B0F2E,0 0 34px #0B0F2ECC,0 0 6px #0B0F2E;font-variant-numeric:tabular-nums}
+#countdown.said{font-size:clamp(2.6rem,11vw,7rem)}
+/* draw and guess */
+#drawdock{flex:none;display:flex;justify-content:center;padding:8px 12px;border-bottom:1px solid var(--line);background:var(--panel)}#drawdock[hidden]{display:none}
+.drawbox{display:grid;gap:6px;width:min(560px,100%);justify-items:center}.drawtop{display:flex;justify-content:space-between;align-items:baseline;gap:12px;width:100%}
+.drawword{font-size:1.1rem;min-width:0;overflow-wrap:anywhere}.drawword.blank{letter-spacing:.28em;white-space:pre-wrap}.drawclock{font-variant-numeric:tabular-nums;font-weight:700}.drawclock.soon{color:#E5484D}
+.drawbox canvas,.drawn canvas{display:block;aspect-ratio:9/7;border-radius:12px;border:1px solid var(--line);background:#FBFDF9}.drawbox canvas{height:min(42vh,42dvh,420px);max-width:100%;width:auto}
+.drawbox.mine canvas{touch-action:none;cursor:crosshair}.drawtools{display:flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px;width:100%}.drawtools .inks,.drawtools .sizes{margin:0}
+.drawn{display:grid;gap:3px;justify-items:start;margin-top:.3rem;padding:10px;width:min(340px,100%);border:1px solid var(--line);border-radius:14px;background:var(--panel)}.drawn canvas{width:100%;height:auto;margin-bottom:4px}
+.drawscores{margin:4px 0;padding:0;list-style:none;width:100%}.drawscores li{display:flex;justify-content:space-between;gap:8px}
+.drawpick{display:grid;gap:8px}.drawpick .btn{min-height:44px;font-size:1.05rem}
+@media(max-width:700px){#drawdock{padding:5px 8px}.drawbox canvas{height:min(32vh,32dvh)}.drawbox.mine canvas{height:min(40vh,40dvh)}}
+
+/* ---------- 2027: the northern lights come indoors ----------
+   The theme's own colours glow behind the app and the places float on it. Nothing moves to another spot, and high contrast stays as it was. */
+:root{--aura1:#37D6A0;--aura2:#4F7BFF;--aura3:#B067E8;--glow:#1D5FA8}
+@media(prefers-color-scheme:dark){:root[data-theme=auto]{--glow:#8ED8FF}}
+:is([data-theme=dark],[data-theme=midnight]){--glow:#8ED8FF}
+[data-theme=graphite]{--aura1:#5C7CFF;--aura2:#8A6BFF;--aura3:#3DDC97;--glow:#C3A2FF}
+[data-theme=ember]{--aura1:#FF8A4C;--aura2:#FFD166;--aura3:#E8577E;--glow:#FFD166}
+[data-theme=tide]{--aura1:#5CD0FF;--aura2:#5CF2B8;--aura3:#5C7CFF;--glow:#7DF0D0}
+[data-theme=dusk]{--aura1:#FFB07A;--aura2:#B067E8;--aura3:#FF9DBB;--glow:#FF9DBB}
+[data-theme=blossom]{--aura1:#FF7AA8;--aura2:#B067E8;--aura3:#FFB07A;--glow:#6A3FB5}
+#chtitle{font-size:1.45rem;font-stretch:78%;font-weight:900}#cname{font-size:1.2rem;font-stretch:80%;font-weight:900}
+:root:not([data-theme=contrast]) #app{background:radial-gradient(75% 65% at 0% 0%,color-mix(in srgb,var(--aura1) 46%,transparent),transparent 70%),radial-gradient(65% 60% at 100% 0%,color-mix(in srgb,var(--aura2) 40%,transparent),transparent 70%),radial-gradient(80% 70% at 75% 105%,color-mix(in srgb,var(--aura3) 40%,transparent),transparent 70%),var(--rail)}
+:root:not([data-theme=contrast]) :is(#clist button[aria-current=true],#composer #send,#communities button[aria-current=true]){background:linear-gradient(120deg,var(--vc,var(--ember)),color-mix(in srgb,var(--vc,var(--ember)) 55%,var(--glow)))}
+:root:not([data-theme=contrast]) #chat>header{background:linear-gradient(100deg,color-mix(in srgb,var(--aura1) 13%,var(--bg)),var(--bg) 45%,color-mix(in srgb,var(--aura2) 11%,var(--bg)))}
+#composer{border-radius:22px;box-shadow:0 14px 30px -18px color-mix(in srgb,var(--aura2) 75%,#000)}#composer #send{border-radius:15px}
+#msgs li.intro h2,.welcome h2{font-size:2.8rem;font-stretch:74%}
+@media(min-width:701px){
+  :root:not([data-theme=contrast]) #app{padding:8px;gap:8px}
+  :root:not([data-theme=contrast]) #communities{background:transparent;border:0;padding-block:4px}
+  :root:not([data-theme=contrast]) :is(#channels,#chat,#members){border:1px solid color-mix(in srgb,var(--line) 75%,transparent);border-radius:20px;overflow:hidden;box-shadow:0 20px 44px -30px #0009}
+  :root:not([data-theme=contrast]) #members{overflow:auto}
+  :root:not([data-theme=contrast]) :is(#channels,#members){background:color-mix(in srgb,var(--panel) 90%,transparent)}
+  #communities button{box-shadow:0 8px 18px -12px #000a}
+  :root:not([data-theme=contrast]) :is(#channels>.me,#channels #voicebar){margin-left:8px}
+}
+@media(max-width:700px){
+  #chtitle{font-size:1.5rem}
+  :root:not([data-theme=contrast]) #phoneNav{background:linear-gradient(100deg,color-mix(in srgb,var(--aura1) 22%,var(--rail)),var(--rail) 50%,color-mix(in srgb,var(--aura3) 22%,var(--rail)))}
+  :root:not([data-theme=contrast]) #channels{background:linear-gradient(170deg,color-mix(in srgb,var(--aura1) 18%,var(--panel)),var(--panel) 40%)}
+}
+/* your 2026 */
+.recap{display:grid;justify-items:center;gap:10px}.recap canvas{width:min(360px,100%);height:auto;max-height:58dvh;object-fit:contain;border-radius:18px;box-shadow:var(--shadow)}.recap .btn{min-height:46px;padding-inline:26px}.recap p{margin:0;text-align:center}
+/* profile themes, got with coins: painted here, so that nothing is fetched from anywhere when a card is opened */
+[data-card]{--sky:linear-gradient(#0E2B25,#06130F)}
+[data-card=card-snow]{--sky:radial-gradient(2px 2px at 20px 30px,#fff 60%,transparent),radial-gradient(1.6px 1.6px at 70px 80px,#fffc 60%,transparent),radial-gradient(2.6px 2.6px at 115px 15px,#fff 60%,transparent),linear-gradient(#2E5A8C,#12283F);--speed:9s;--tile:140px}
+[data-card=card-aurora]{--sky:radial-gradient(120% 70% at 10% 0%,#2BE3A8cc,transparent 60%),radial-gradient(100% 60% at 90% 20%,#5B6CFFbb,transparent 60%),radial-gradient(120% 70% at 60% 100%,#B25CE0aa,transparent 60%),linear-gradient(#08201C,#08101F);--speed:14s}
+[data-card=card-deep]{--sky:radial-gradient(3px 3px at 30px 90px,#9EF0FF99 60%,transparent),radial-gradient(5px 5px at 100px 40px,#9EF0FF55 60%,transparent),linear-gradient(#0B6E8F,#05283F 55%,#02101C);--speed:11s;--tile:160px;--rise:-1}
+[data-card=card-fireworks]{--sky:radial-gradient(circle at 25% 22%,transparent 14px,#FFD166 15px 16px,transparent 17px),radial-gradient(circle at 25% 22%,transparent 26px,#FFD16688 27px 28px,transparent 29px),radial-gradient(circle at 78% 34%,transparent 20px,#FF6BB5 21px 22px,transparent 23px),radial-gradient(circle at 60% 10%,transparent 9px,#7CF5C4 10px 11px,transparent 12px),linear-gradient(#1A1250,#070B24);--speed:4s}
+[data-card=card-galaxy]{--sky:radial-gradient(1.4px 1.4px at 15px 20px,#fff 60%,transparent),radial-gradient(1px 1px at 60px 70px,#fffa 60%,transparent),radial-gradient(1.8px 1.8px at 95px 45px,#FFE9B0 60%,transparent),radial-gradient(70% 45% at 70% 30%,#8A4FD0aa,transparent 70%),radial-gradient(60% 40% at 20% 75%,#D0417Faa,transparent 70%),#0B0822;--speed:20s;--tile:110px}
+.pcard[data-card]{--ink:#F5F8FF;--mute:#C9D4EA;--panel:#0A1226cc;--raise:#141F38e6;--line:#FFFFFF2e;--vc:#9EF0D0;--ember:#9EF0D0;--onink:#06201B;--onv:#06201B;color:var(--ink);background:var(--sky)}
+.pcard[data-card] .pbody{background:#060B18b8}.pcard[data-card] :is(.phead,.pname,.pacts){background:transparent}.pcard[data-card] .pname b{color:#fff}
+.pcard[data-card]{animation:sky var(--speed,12s) ease-in-out infinite alternate}
+.pcard:is([data-card=card-snow],[data-card=card-deep],[data-card=card-galaxy]){background-size:var(--tile) var(--tile),var(--tile) var(--tile),var(--tile) var(--tile),100% 100%,100% 100%}
+.pcard[data-card=card-deep]{background-size:var(--tile) var(--tile),var(--tile) var(--tile),100% 100%}
+.pcard:is([data-card=card-snow],[data-card=card-deep]){animation:drift var(--speed) linear infinite}
+.pcard[data-card=card-aurora]{background-size:200% 140%,200% 140%,200% 140%,100% 100%}
+@keyframes drift{to{background-position:0 calc(var(--tile)*var(--rise,1)),0 calc(var(--tile)*var(--rise,1)),0 calc(var(--tile)*var(--rise,1)),0 0,0 0}}
+@keyframes sky{to{background-position:100% 30%,0 60%,60% 0,0 0,0 0;filter:brightness(1.12)}}
+.cardsample{display:block;width:64px;height:84px;border-radius:12px;background:var(--sky);box-shadow:inset 0 0 0 1px #fff3}
+.cardthemes button[data-theme-card]{display:grid;justify-items:center;gap:4px}
+.pcard[data-card] .pbanner:not(:has(img)){background:transparent}
+.pacts{flex-wrap:wrap}.pacts button{min-width:40%}
+/* midnight capsules */
+.capsule{display:grid;justify-items:start;gap:3px;margin-top:.3rem;padding:12px 14px;width:min(340px,100%);border-radius:14px;border:2px dashed color-mix(in srgb,var(--ember) 60%,transparent);background:linear-gradient(135deg,color-mix(in srgb,var(--aura1) 16%,var(--panel)),color-mix(in srgb,var(--aura3) 16%,var(--panel)))}
+.capsule .gift{font-size:2rem;line-height:1.1}.capsule button{margin-top:4px;min-height:36px}.capsule.open{border-style:solid}.capsule .body{margin:0}
+.stickerpane{min-height:0;overflow:auto}.stickerpane .stickergrid{overflow:visible}.stickergrid button img{width:100%;height:100%;object-fit:contain}
+.mascot{display:block;width:112px;height:112px;margin:0 0 4px -10px;pointer-events:none;background:url(stickers/pip.svg) center/contain no-repeat}.mascot.pip-doze{background-image:url(stickers/pip-doze.svg)}@media (max-width:700px){.mascot{width:96px;height:96px}}

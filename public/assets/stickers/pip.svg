@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 240" width="320" height="320"><style>
+*{transform-box:view-box}
+.body{animation:breathe 2s ease-in-out infinite;transform-origin:120px 196px}
+.shadow{animation:shadow 2s ease-in-out infinite;transform-origin:120px 206px}
+.blink{animation:blink 4s infinite}
+.letter{animation:letter 2s ease-in-out infinite}
+@keyframes breathe{0%,100%{transform:scale(1,1)}50%{transform:scale(1.025,.965)}}
+@keyframes shadow{50%{transform:scaleX(1.04)}}
+@keyframes blink{0%,44%,50%,100%{transform:scaleY(1)}47%{transform:scaleY(.08)}}
+@keyframes letter{0%,30%,100%{transform:translateY(0)}12%{transform:translateY(-9px)}}
+@keyframes hop{0%,100%{transform:translateY(0) scale(1.1,.88)}12%{transform:translateY(-4px) scale(.93,1.1)}42%{transform:translateY(-30px) scale(1,1)}72%{transform:translateY(-4px) scale(.94,1.08)}86%{transform:translateY(0) scale(1.1,.88)}}
+@keyframes shrink{0%,100%{transform:scale(1.05)}42%{transform:scale(.62)}}
+@keyframes tw{0%,100%{transform:scale(.25) rotate(0);opacity:.3}50%{transform:scale(1.15) rotate(45deg);opacity:1}}.wave{animation:wave 4s ease-in-out infinite}@keyframes wave{0%,55%,100%{transform:rotate(0)}64%,82%{transform:rotate(24deg)}73%,91%{transform:rotate(-14deg)}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}</style>
+<defs><radialGradient id="g" cx=".36" cy=".28" r=".82"><stop offset="0" stop-color="#b8ffe0"/><stop offset=".62" stop-color="#38cf9b"/><stop offset="1" stop-color="#0f6b52"/></radialGradient></defs>
+<g class="shadow"><ellipse cx="120" cy="206" rx="60" ry="9" fill="#000" opacity=".16"/></g>
+<g class="all"><g class="body">
+<path d="M120 48c47 0 76 36 76 83 0 40-27 62-76 62s-76-22-76-62c0-47 29-83 76-83z" fill="#fff" stroke="#fff" stroke-width="17" stroke-linecap="round" stroke-linejoin="round" />
+<ellipse cx="90" cy="196" rx="19" ry="11" fill="#38cf9b" stroke="#0f6b52" stroke-width="5"/><ellipse cx="150" cy="196" rx="19" ry="11" fill="#38cf9b" stroke="#0f6b52" stroke-width="5"/>
+<path d="M120 48c47 0 76 36 76 83 0 40-27 62-76 62s-76-22-76-62c0-47 29-83 76-83z" fill="url(#g)" stroke="#0f6b52" stroke-width="6" stroke-linecap="round" stroke-linejoin="round" />
+<path d="M70 98C74 76 90 64 108 61" fill="none" stroke="#fff" stroke-width="11" stroke-linecap="round" opacity=".65"/><circle cx="66" cy="117" r="4.5" fill="#fff" opacity=".65"/>
+<path d="M121 64v26M121 68l13 8-13 9" fill="none" stroke="#0f6b52" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" /><path d="M121 64v26M121 68l13 8-13 9" fill="none" stroke="#fff" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round" />
+<ellipse cx="74" cy="145" rx="13" ry="8" fill="#ff4f86" opacity=".38"/><ellipse cx="166" cy="145" rx="13" ry="8" fill="#ff4f86" opacity=".38"/>
+<g class="blink" style="transform-origin:93px 118px"><ellipse cx="93" cy="118" rx="12.5" ry="16" fill="#2a1b3d"/><circle cx="97" cy="112" r="5.5" fill="#fff"/><circle cx="89" cy="125" r="2.8" fill="#fff" opacity=".85"/></g><g class="blink" style="transform-origin:147px 118px"><ellipse cx="147" cy="118" rx="12.5" ry="16" fill="#2a1b3d"/><circle cx="151" cy="112" r="5.5" fill="#fff"/><circle cx="143" cy="125" r="2.8" fill="#fff" opacity=".85"/></g><path d="M102 148q18 18 36 0" fill="none" stroke="#2a1b3d" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" /><g class="" style="transform-origin:52px 146px"><path d="M52 146Q34 156 36 176" fill="none" stroke="#0f6b52" stroke-width="21" stroke-linecap="round" stroke-linejoin="round" /><path d="M52 146Q34 156 36 176" fill="none" stroke="#38cf9b" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" /><circle cx="36" cy="176" r="13" fill="#b8ffe0" stroke="#0f6b52" stroke-width="5"/></g><g class="wave" style="transform-origin:186px 134px"><path d="M186 134Q216 126 214 90" fill="none" stroke="#0f6b52" stroke-width="21" stroke-linecap="round" stroke-linejoin="round" /><path d="M186 134Q216 126 214 90" fill="none" stroke="#38cf9b" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" /><circle cx="214" cy="90" r="13" fill="#b8ffe0" stroke="#0f6b52" stroke-width="5"/></g></g></g></svg>

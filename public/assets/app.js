@@ -11,7 +11,11 @@ import { BADGES, besideName, known, pin, COMMUNITY_BADGES, communityPin } from '
 import { RELICS, SOLD, nameOf, looks, ring, swap, wearable } from './relics.js';
 import { carry, forgetOld } from './carry.js';
 import { COLS, ROWS, parseStart, parseJoin, startText, joinText, play } from './game.js';
+import { parseRound } from './draw-rules.js';
+import { opensAt, capsuleText, parseCapsule, veil, capsuleEl } from './capsule.js';
+import { createDraw } from './draw-game.js';
 import { snowSeason, isGreeting, snowfall } from './snow.js';
+import { newYearSeason, isNewYear, fireworks, newYearClock } from './fireworks.js';
 import { createOutbox } from './outbox.js';
 await carry(); // before anything reads what this browser has saved
 const BASE = document.querySelector('meta[name=base]').content;
@@ -40,9 +44,11 @@ function applyPrefs() {
 }
 /** Christmas: the hat is for everybody who wants it, falling snow only where motion is welcome and never under High contrast text. */
 let snow = null; const still = matchMedia('(prefers-reduced-motion: reduce)'), greeted = new Set(); still.addEventListener('change', () => letItSnow());
+const lively = () => !still.matches && prefs.motion !== 'reduce' && prefs.theme !== 'contrast';
 function letItSnow() {
+  newYearClock(lively);
   const on = snowSeason() && prefs.snow; document.documentElement.classList.toggle('snowy', on);
-  const fall = on && !still.matches && prefs.motion !== 'reduce' && prefs.theme !== 'contrast'; if (fall) snow ??= snowfall($('#chat'));
+  const fall = on && lively(); if (fall) snow ??= snowfall($('#chat'));
   snow?.on(fall); if (fall) snow.look();
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => letItSnow()); setInterval(letItSnow, 600_000); // it stops by itself after New Year's Day, also in a tab left open
@@ -1452,13 +1458,13 @@ function msgEl(m, cont) {
   if (m.lost) { li.className = 'lostnote'; li.textContent = /before you joined/.test(m.content) ? '🔒 Messages from before you joined are private.' : m.content; return li; } // nobody's words, so nobody's name
   if (m.deleted) { li.append(avatar(m.author), el('div', { className: 'col' }, el('span', { className: 'del', textContent: 'message deleted' }))); li.classList.add('cont'); return li; }
   const col = el('div', { className: 'col' });
-  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt && !parseStart(m.content) ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
+  col.append(el('div', { className: 'head' }, whoEl(m.author), ...badgeEls(m.badges), m.via ? el('span', { className: 'bot via', textContent: m.via.app, title: 'Sent from ' + m.via.app }) : m.bot ? el('span', { className: 'bot', textContent: 'BOT' }) : null, m.pinned ? el('span', { className: 'pinmark', title: 'Pinned', role: 'img', 'aria-label': 'Pinned' }, icon('pin')) : null, el('time', { textContent: fmtTime(m.createdAt) }), m.editedAt && !parseStart(m.content) && !parseRound(m.content) && !parseCapsule(m.content) ? el('span', { className: 'ed', textContent: '(edited)' }) : null));
   if (m.forward) col.append(el('div', { className: 'xpost fwd', textContent: `↪ Forwarded from ${m.forward.author} · ${new Date(m.forward.createdAt).toLocaleDateString()}` }));
   if (m.crosspost) col.prepend(el('div', { className: 'xpost', textContent: `From ${m.crosspost.community} #${m.crosspost.channel}` }));
-  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${shownName(m.replyTo.author)}: ${m.replyTo.snippet || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); w.textContent = shownName(m.replyTo.author) ?? 'unknown'; return w; })(), el('span', { className: 'rtext', textContent: [...S.blocked.values()].includes(m.replyTo.author) ? 'somebody you blocked' : m.replyTo.snippet || 'message deleted' })));
+  if (m.replyTo) col.prepend(el('button', { type:'button', onclick: () => jumpTo(m.replyTo.id), className: 'reply', 'aria-label': `Reply to ${shownName(m.replyTo.author)}: ${veil(m.replyTo.snippet) || 'message deleted'}` }, avatar(m.replyTo.author), (() => { const w = whoEl(m.replyTo.author); w.style.setProperty('--vc', voiceOf(m.replyTo.author)); w.textContent = shownName(m.replyTo.author) ?? 'unknown'; return w; })(), el('span', { className: 'rtext', textContent: [...S.blocked.values()].includes(m.replyTo.author) ? 'somebody you blocked' : veil(m.replyTo.snippet) || 'message deleted' })));
   const body = el('div', { className: 'body', dir:'auto' });
-  { const poll = parsePoll(m.content), stk = stickerOf(m.content), game = !m.via && !m.forward && parseStart(m.content);
-    if (game) col.append(gameEl(m, game)); else if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
+  { const poll = parsePoll(m.content), stk = stickerOf(m.content), game = !m.via && !m.forward && parseStart(m.content), round = !m.via && !m.forward && parseRound(m.content), wrapped = !m.via && !m.forward && parseCapsule(m.content);
+    if (wrapped) col.append(capsuleEl({ el, body: md }, wrapped, m.authorId === S.me.id)); else if (game) col.append(gameEl(m, game)); else if (round) col.append(drawGame.entry(m, round)); else if (poll) col.append(pollEl(m, poll)); else if (stk) col.append(stickerEl(stk)); else { body.append(md(m.content)); col.append(body); } }
   if (m.components?.length) col.append(componentsEl(m));
   if (m.thread) col.append(threadBtn(m));
   if (prefs.linkPreviews && !m.deleted) previewEl(m, col);
@@ -1487,7 +1493,7 @@ function msgEl(m, cont) {
   const act = (name, ic, onclick) => { const b = btn('', onclick); b.append(typeof ic === 'string' ? icon(ic) : ic); b.title = name; b.setAttribute('aria-label', name); return b; };
   const quick = [...new Set([...oftenUsed(3), '👍', '❤️', '😂'])].slice(0, 3); // the three this person reaches for most
   const actions = el('div', { className:'fastActions' }, ...quick.map((e) => { const b = act('React with ' + e, emojiNode(e), () => { emojiUsed(e); react(m, e, !m.reactions.find((r) => r.emoji === e)?.users.includes(S.me.id)); }); b.classList.add('quick'); return b; }),
-    act('React', 'smile', (e) => openEmojiPicker(v => react(m,v,true), 'React with…', { anchor: e.currentTarget })), act('Reply', 'reply', () => setReply(m)), m.authorId === S.me.id && !m.bot && !m.poll && !m.via && !parseStart(m.content) ? act('Edit', 'edit', () => editMessage(m)) : null);
+    act('React', 'smile', (e) => openEmojiPicker(v => react(m,v,true), 'React with…', { anchor: e.currentTarget })), act('Reply', 'reply', () => setReply(m)), m.authorId === S.me.id && !m.bot && !m.poll && !m.via && !parseStart(m.content) && !parseRound(m.content) && !parseCapsule(m.content) ? act('Edit', 'edit', () => editMessage(m)) : null);
   const face = li.querySelector(':scope > .av'); if (face && m.author && !m.via) { face.classList.add('tap'); face.onclick = () => showProfile(m.author, face); }
   li.append(actions);
   li.oncontextmenu = e => { if (!window.getSelection().toString() && !e.target.closest('a,img')) { e.preventDefault(); messageActions(m); } };
@@ -1502,7 +1508,7 @@ const whoReacted = (r) => { const names = r.users.map((id) => id === S.me.id ? '
 function pendingEl(p) {
   const li = el('li', { className: p.status });
   li.style.setProperty('--vc', voiceOf(S.me.username));
-  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: parseStart(p.content) ? '🔴 Starting Connect Four' : p.content || '(image)' }));
+  const col = el('div', { className: 'col' }, el('div', { className: 'head' }, el('span', { className: 'who', textContent: shownName(S.me.username) })), el('div', { textContent: parseStart(p.content) ? '🔴 Starting Connect Four' : parseRound(p.content) ? '🎨 Starting a drawing round' : veil(p.content) || '(image)' }));
   if (p.status === 'failed') col.append(el('span', { className: 'ed', textContent: `Not sent: ${p.error}. ` }), btn('Retry', () => { trySend(p); render(); }), btn('Copy', () => navigator.clipboard?.writeText(p.content).then(() => toast('Copied'), () => toast('Copy failed'))), btn('Discard', () => outbox.discard(p)));
   else col.append(el('span', { className: 'ed', textContent: p.waiting ? 'Waiting for a connection…' : 'Sending…' }));
   li.append(avatar(S.me.username), col);
@@ -1519,12 +1525,14 @@ let timelineStart = null, historical = false, loadingOlder = false;
 const ordered = () => [...S.msgs.values()].sort((a,b) => a.seq - b.seq);
 let pinned = true; // reading the newest messages: stay there when a picture loads or the phone keyboard opens
 const atPresent = () => !historical && timelineStart === null && timeline.scrollTop + timeline.clientHeight >= timeline.scrollHeight - 45;
+// Drawn by the stylesheet, so that the only pictures in the messages are ones somebody sent.
+const pipEl = (which = 'pip') => el('span', { className: 'mascot ' + which, 'aria-hidden': 'true' });
 let headTitle = '', introFor = '', introRow = null, introReady = null; // set once a conversation's history has loaded, so the intro never flashes first
 function introEl() { // the very beginning of a conversation says where you are
   const ch = S.chan, name = ch.name, key = [ch.id, name, ch.topic].join('|');
   if (introFor === key) return introRow;
   introFor = key;
-  return introRow = el('li', { className: 'intro' }, ch.dmId ? avatar(name) : el('span', { className: 'imark' }, icon(ch.kind === 'announce' ? 'horn' : ch.kind === 'thread' ? 'thread' : isVoice(ch.kind) ? 'speaker' : 'hash')),
+  return introRow = el('li', { className: 'intro' }, ch.dmId ? avatar(name) : ch.kind === 'text' ? pipEl() : el('span', { className: 'imark' }, icon(ch.kind === 'announce' ? 'horn' : ch.kind === 'thread' ? 'thread' : isVoice(ch.kind) ? 'speaker' : 'hash')),
     el('h2', { textContent: ch.dmId ? name : 'Welcome to ' + (ch.kind === 'text' ? '#' : '') + name }), el('p', { textContent: ch.topic || (ch.dmId ? 'This is where your conversation begins.' : ch.kind === 'thread' ? 'This is the start of the thread.' : 'This is the start of the channel.') + (ch.e2ee ? ' Messages here are end-to-end encrypted.' : '') }));
 }
 // People you blocked, by id and by name. What they write in a rune you share is folded away until you ask for it.
@@ -1554,7 +1562,7 @@ function render() {
     const member = roster.id === S.cur?.id && roster.list.find(u => u.id === m.authorId);
     const identity = [member?.nickname,member?.displayName,member?.avatar,member?.runeAvatar,member?.color,m.replyTo && shownName(m.replyTo.author),hush && (run?.length ?? 'rest'),m.replyTo && [...S.blocked.values()].includes(m.replyTo.author), gameKey(m), parseJoin(m.content) && gameLinks.joins.get(m.replyTo?.id)?.id, worn.get(m.author), roleIcons.get(m.author)].join(':');
     if (!row || row.identity !== identity || row.previews !== prefs.linkPreviews || row.message !== m || row.classList.contains('cont') !== !!cont) {
-      if (!hush && m.content && arrivedLive.has(m.id) && !greeted.has(m.id)) { greeted.add(m.id); if (isGreeting(m.content)) snow?.burst(); }
+      if (!hush && m.content && arrivedLive.has(m.id) && !greeted.has(m.id)) { greeted.add(m.id); if (isGreeting(m.content)) snow?.burst(); if (newYearSeason() && lively() && isNewYear(m.content)) fireworks($('#chat')); }
       row = hush ? hushEl(m, run) : msgEl(m, cont); row.message = m; row.identity = identity; row.previews = prefs.linkPreviews;
     }
     if (boundary || unread) row.dataset.separator = unread ? 'New messages' : day(m);
@@ -1568,6 +1576,7 @@ function render() {
   for (const node of [...timeline.children]) if (!keep.has(node)) node.remove();
   rows.forEach((row,i) => { if (timeline.children[i] !== row) timeline.insertBefore(row, timeline.children[i] ?? null); });
   if (hold && !held.isConnected) timeline.querySelector(`li[data-id="${CSS.escape(hold[0] ?? '')}"] .c4col[data-col="${hold[1]}"]`)?.focus({ preventScroll: true });
+  drawGame.sync(S.chan?.id, historical ? [] : all);
   pruneMedia();
   if (stick) timeline.scrollTop = timeline.scrollHeight;
   pinned = atPresent();
@@ -1771,7 +1780,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     list.onkeydown = (e) => { const g = document.activeElement?.closest('.egrid'); if (!g) return; const all = [...list.querySelectorAll('.egrid button')], i = all.indexOf(document.activeElement), wide = Math.max(1, Math.round(g.clientWidth / document.activeElement.offsetWidth)), step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: wide, ArrowUp: -wide }[e.key]; if (!step) return; e.preventDefault(); if (i + step < 0) return search.focus(); all[Math.min(all.length - 1, i + step)]?.focus(); };
     pane.replaceChildren(el('div', { className: 'esearch' }, search, toneBtn, canAdd && stickers ? el('button', { type: 'button', className: 'ghost', textContent: 'Add emoji', onclick: () => { closeDlg(); $('#manage').click(); } }) : null), tones, el('div', { className: 'ebody' }, rail, list), foot); draw(); show(''); return search;
   };
-  const stickerPane = () => { draw = () => {}; const all = [...S.emoji.keys()].filter((n) => S.stickerNames.has(n)); pane.replaceChildren(all.length ? el('div', { className: 'stickergrid' }, ...all.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => { closeDlg(); onPick(':' + n + ':'); } }, emojiImg(n, S.emoji.get(n))))) : el('div', { className: 'enone' }, el('p', { textContent: S.mode === 'community' ? 'No stickers in this rune yet.' : 'Stickers belong to runes. Open one to use its stickers.' }), canAdd ? btn('Add a sticker', () => { closeDlg(); $('#manage').click(); }) : null)); return null; };
+  const stickerPane = () => { draw = () => {}; const all = [...S.emoji.keys()].filter((n) => S.stickerNames.has(n)); const pick = (value) => { closeDlg(); onPick(value); }, ours = el('div', { className: 'stickergrid', role: 'group', 'aria-label': 'Converune stickers' }, ...BUILT_IN.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => pick(':cv.' + n + ':') }, builtIn(n)))); pane.replaceChildren(el('div', { className: 'stickerpane' }, ours, all.length ? el('div', { className: 'stickergrid' }, ...all.map((n) => el('button', { type: 'button', title: n, 'aria-label': 'Sticker ' + n, onclick: () => { closeDlg(); onPick(':' + n + ':'); } }, emojiImg(n, S.emoji.get(n))))) : el('div', { className: 'enone' }, el('p', { textContent: S.mode === 'community' ? 'No stickers in this rune yet.' : 'Stickers belong to runes. Open one to use its stickers.' }), canAdd ? btn('Add a sticker', () => { closeDlg(); $('#manage').click(); }) : null))); return null; };
   const gifsPane = () => { draw = () => {}; gifs = gifPane(); pane.replaceChildren(gifs.node); gifs.start(); return gifs.search; };
   const panes = { gifs: gifsPane, stickers: stickerPane, emoji: emojiPane }, tabs = el('div', { className: 'etabs', role: 'tablist' });
   const go = (id) => { gifs?.end(); gifs = null; for (const b of tabs.children) if (b.dataset.tab) b.setAttribute('aria-selected', String(b.dataset.tab === id)); const f = panes[id](); if (innerWidth > 700) f?.focus({ preventScroll: true }); return f; };
@@ -1801,7 +1810,7 @@ async function openEmojiPicker(onPick, title = 'Pick an emoji', { stickers = fal
     }
     const sl = /^\/([a-z0-9_-]*)$/.exec(input.value);
     if (sl && S.mode === 'community') {
-      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, { name: 'connect4', description: 'Play Connect Four here, or @somebody' }, ...S.commands.filter(c => !c.channelId || c.channelId === S.chan?.id)].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
+      items = [{ name: 'poll', description: 'Question | A | B · open chats also support --multi --hours=24' }, { name: 'connect4', description: 'Play Connect Four here, or @somebody' }, { name: 'draw', description: 'Draw a word and let the chat guess' }, ...(Date.now() < opensAt() ? [{ name: 'capsule', description: 'Write something that opens at midnight' }] : []), ...(recapOn() ? [{ name: 'recap', description: 'Your 2026, counted on this device' }] : []), ...S.commands.filter(c => !c.channelId || c.channelId === S.chan?.id)].filter((c) => c.name.startsWith(sl[1])).slice(0, 8).map((c) => ({ value: '/' + c.name + ' ', label: '/' + c.name + (c.bot ? ' · ' + c.bot : '') + (c.description ? ' · ' + c.description : ''), node: () => document.createTextNode('/') }));
       if (!items.length) return hide(); range = [0, input.value.length]; sel = 0; box.hidden = false; return draw();
     }
     const pos = input.selectionStart ?? input.value.length, m = /(?:^|\s):([A-Za-z0-9_]{2,})$/.exec(input.value.slice(0, pos));
@@ -1852,6 +1861,14 @@ function parsePoll(text) {
 function soonDay(t) {
   const day = (x) => new Date(x).toDateString(), at = fmtTime(t); return day(t) === day(Date.now()) ? 'today at ' + at : day(t) === day(Date.now() + 86400_000) ? 'tomorrow at ' + at : new Date(t).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' }) + ' at ' + at;
 }
+// ---------- draw and guess ----------
+const drawGame = createDraw({ el, btn, ask, closeDlg: () => closeDlg(), toast: (t) => toast(t), shownName: (n) => shownName(n), me: () => S.me,
+  channelId: () => S.chan?.id, messages: () => ordered(), isBlocked: (name) => [...S.blocked.values()].includes(name),
+  canSend: () => !!S.chan && !S.chan.archived && S.chan.canSend !== false, hasNext: (id) => ordered().some((m) => m.replyTo?.id === id && parseRound(m.content)),
+  send: (channelId, messageId, data) => wsSend({ type: 'game.live', channelId, messageId, data }), settle: () => { if (pinned) timeline.scrollTop = timeline.scrollHeight; },
+  edit: async (m, text) => { if (m.channelId !== S.chan?.id) throw new Error('Open the chat again to finish the round'); if (S.chan.e2ee) { await sendEvent({ t: 'edit', target: m.id, text }); await rebuild(); } else ingest(await api('PATCH', `/messages/${m.id}`, { content: text })); },
+  post: async (content, reply) => { if (historical) await open(S.chan, headTitle, S.chan.dmId); return postNow(content, reply); } });
+
 // ---------- Connect Four ----------
 const laid = new Map(), gameSeen = new Map(); // my message -> what it says once the move being sent has arrived; game -> pieces already shown
 const wordsOf = (m) => { const mine = laid.get(m.id); if (mine && mine.length <= m.content.length) laid.delete(m.id); return laid.get(m.id) ?? m.content; };
@@ -1864,12 +1881,12 @@ function linkGames(all) {
     else if (parseJoin(m.content)) { const g = S.msgs.get(m.replyTo.id), start = g && parseStart(g.content); if (start && !gameLinks.joins.has(g.id) && m.authorId !== g.authorId && (!start.versus || start.versus === m.author)) gameLinks.joins.set(g.id, m); }
   }
 }
-const gameKey = (m) => { if (!m.content?.startsWith('🔴 Connect Four')) return ''; const j = gameLinks.joins.get(m.id); return [wordsOf(m), j && j.id + wordsOf(j), gameLinks.again.has(m.id), gameWait.has(m.id)].join('|'); };
+const gameKey = (m) => { if (parseCapsule(m.content)) return String(Date.now() >= opensAt()); if (m.content?.startsWith('🎨 Guess my drawing')) return String(drawGame.hasNext(m.id)); if (!m.content?.startsWith('🔴 Connect Four')) return ''; const j = gameLinks.joins.get(m.id); return [wordsOf(m), j && j.id + wordsOf(j), gameLinks.again.has(m.id), gameWait.has(m.id)].join('|'); };
 const gameWait = new Set(); // games being joined or started again from here
 function postNow(content, reply) {
-  const ch = S.chan, p = { nonce: crypto.randomUUID(), content, replyTo: reply.id, reply: { id: reply.id, author: reply.author, snippet: 'Connect Four' }, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, cid: ch.cid };
-  if (gameWait.has(reply.id)) return; gameWait.add(reply.id); S.pending.set(p.nonce, p); timelineStart = null; render(); timeline.scrollTop = timeline.scrollHeight;
-  return trySend(p).finally(() => { gameWait.delete(reply.id); render(); });
+  const ch = S.chan, p = { nonce: crypto.randomUUID(), content, replyTo: reply?.id, reply: reply && { id: reply.id, author: reply.author, snippet: parseRound(content) ? 'Draw and guess' : 'Connect Four' }, attachmentIds: [], files: [], status: 'pending', chan: ch.id, e2ee: ch.e2ee, dmId: ch.dmId, cid: ch.cid };
+  if (reply) { if (gameWait.has(reply.id)) return; gameWait.add(reply.id); } S.pending.set(p.nonce, p); timelineStart = null; render(); timeline.scrollTop = timeline.scrollHeight;
+  return trySend(p).finally(() => { if (reply) gameWait.delete(reply.id); render(); });
 }
 function joinedEl(m) {
   const first = gameLinks.joins.get(m.replyTo.id), g = S.msgs.get(m.replyTo.id), late = g && first?.id !== m.id, li = el('li', { 'data-id': m.id, className: 'gamenote' });
@@ -1925,8 +1942,11 @@ setInterval(() => {
     if (m?.poll && m.poll.endsAt <= Date.now() && row.querySelector('.popt:enabled')) row.querySelector('.poll').replaceWith(pollEl(m,parsePoll(m.content)));
   }
 },5000);
-const stickerOf = (text) => { const t = String(text ?? '').trim(); if (/^<s:/.test(t) && FAR_ONE.test(t)) return t; const n = emojiName(t); return n && S.stickerNames.has(n) && !S.borrowed.has(n) ? n : null; };
-function stickerEl(n) { const far = FAR_ONE.exec(n), i = far ? emojiImg(far[1], far[2]) : emojiImg(n, S.emoji.get(n)); i.className = 'sticker'; return i; }
+const stickerOf = (text) => { const t = String(text ?? '').trim(); if (BUILT_IN.includes(/^:cv\.([a-z]+):$/.exec(t)?.[1])) return t; if (/^<s:/.test(t) && FAR_ONE.test(t)) return t; const n = emojiName(t); return n && S.stickerNames.has(n) && !S.borrowed.has(n) ? n : null; };
+// Converune's own stickers (scripts/stickers.mjs): in every chat, encrypted or not, and nothing is uploaded.
+const BUILT_IN = ['hi', 'lol', 'love', 'gg', 'party', 'yes', 'no', 'thanks', 'sad', 'angry', 'sleep', 'brb'];
+const builtIn = (name) => el('img', { src: `${BASE}/assets/stickers/${name}.svg`, alt: name + ' sticker', width: 160, height: 160 });
+function stickerEl(n) { if (n.startsWith(':cv.')) { const img = builtIn(n.slice(4, -1)); img.className = 'sticker'; return img; } const far = FAR_ONE.exec(n), i = far ? emojiImg(far[1], far[2]) : emojiImg(n, S.emoji.get(n)); i.className = 'sticker'; return i; }
 const startedHere = new Set(); // interactions begun in this tab; forms for other devices are ignored here
 const started = (r) => { if (r?.id) startedHere.add(r.id); return r; };
 const answered = new Set(); // a quick bot answers before our own request has come back; then "Sent" must not cover its answer
@@ -2265,10 +2285,11 @@ const kit = { part: (name) => part(name), avatar: (name) => avatar(name), wear: 
   openThread: (id) => openThread(id), say: (text) => { $('#text').value = text; $('#composer').requestSubmit(); }, known: (id) => placeName(id) !== 'a chat', keepDrafts: () => keepDrafts(), shelf: () => part('shelf'), pickRoles: (id) => pickRoles(id), guide: (id) => guides('view', id), nameOf: (id) => shownName(S.names.get(id) ?? 'someone'), drawPeople: () => drawPeople(), switchMic: () => switchMic(), applySpeaker: (lost) => applySpeaker(lost), pingTime: () => pingTime(), reconnectCall: () => reconnectCall(), deviceFields: () => deviceFields() };
 const parts = new Map();
 async function part(name) {
-  if (!parts.has(name)) parts.set(name, { manage: () => import('./manage.js').then((x) => x.createManage(kit)), looks: () => import('./looks.js').then((x) => x.createLooks(kit)), roles: () => import('./roles.js').then((x) => x.createRolesView(kit)), home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), settings: () => import('./settings.js').then((x) => x.createSettings({ BASE, MAX_ACCOUNTS, S, addAccount, allBadges, api, applyMic, applySpeaker, ask, btn, closeDlg, devicePickers, dmName, download, drawMembers, drawNav, drawSidebar, editProfile, el, eraseLocalData, getMic, getVerified, historyBackup, installApp, installed, item, keepAccount, keyName, loadBlocks, loadCommands, manageKey, myFiles, needsPassword, openOnPhone, part, prefs, pushDisable, pushEnable, render, roster, safetyLink, savePrefs, savedAccounts, section, sendPassword, showPasskeys, showProfile, showSecret, signedOut, snowSeason, splitPassword, switchAccount, switchMic, themePicker, toast, tooShort, updateTitle, waysSection })), notices: () => import('./notices.js').then((x) => x.createNotices(kit)), papers: () => import('./papers.js').then((x) => x.createPapers(kit)), projects: () => import('./projects.js').then((x) => x.createProjects(kit)), 'sealed-guides': () => import('./sealed-guides.js').then((x) => x.createSealedGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), library: () => import('./library.js').then((x) => x.createLibrary(kit)), forum: () => import('./forum.js').then((x) => x.createForum(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
+  if (!parts.has(name)) parts.set(name, { manage: () => import('./manage.js').then((x) => x.createManage(kit)), looks: () => import('./looks.js').then((x) => x.createLooks(kit)), recap: () => import('./recap.js').then((x) => x.createRecap({ S, api, el, btn, ask, toast, dmName, gather: async (gid) => (await part('library')).gather(gid) })), roles: () => import('./roles.js').then((x) => x.createRolesView(kit)), home: () => import('./catchup.js').then((x) => x.createHome(kit)), events: () => import('./events.js').then((x) => x.createEventsView(kit)), access: () => import('./access.js').then((x) => x.createAccess(kit)), guides: () => import('./guides.js').then((x) => x.createGuides(kit)), settings: () => import('./settings.js').then((x) => x.createSettings({ BASE, MAX_ACCOUNTS, S, addAccount, allBadges, api, applyMic, applySpeaker, ask, btn, closeDlg, devicePickers, dmName, download, drawMembers, drawNav, drawSidebar, editProfile, el, eraseLocalData, getMic, getVerified, historyBackup, installApp, installed, item, keepAccount, keyName, loadBlocks, loadCommands, manageKey, myFiles, needsPassword, openOnPhone, part, prefs, pushDisable, pushEnable, render, roster, safetyLink, savePrefs, savedAccounts, section, sendPassword, showPasskeys, showProfile, showSecret, signedOut, snowSeason, splitPassword, switchAccount, switchMic, themePicker, toast, tooShort, updateTitle, waysSection })), notices: () => import('./notices.js').then((x) => x.createNotices(kit)), papers: () => import('./papers.js').then((x) => x.createPapers(kit)), projects: () => import('./projects.js').then((x) => x.createProjects(kit)), 'sealed-guides': () => import('./sealed-guides.js').then((x) => x.createSealedGuides(kit)), shelf: () => import('./shelf.js').then((x) => x.createShelfView(kit)), library: () => import('./library.js').then((x) => x.createLibrary(kit)), forum: () => import('./forum.js').then((x) => x.createForum(kit)), front: () => import('./front.js').then((x) => x.createFront(kit)), bulk: () => import('./bulk.js').then((x) => x.createBulk(kit)), calls: () => import('./calls.js').then((x) => x.createCalls(kit)), palette: () => import('./palette.js').then((x) => x.createPalette(kit)) }[name]());
   try { return await parts.get(name); } catch (e) { parts.delete(name); toast('Could not open that. Check your connection and try again'); throw e; }
 }
 const dressUp = async () => (await part('looks')).show();
+const recapYear = async () => (await part('recap')).show(), recapOn = () => Date.now() < Date.UTC(2027, 1, 1);
 const giveRoles = async (u) => (await part('roles')).give(u);
 const events = async (again) => { if (again && !$('#eventsbox')) return; (await part('events')).show(again); };
 const projects = async (what = 'list', ...a) => (await part('projects'))[what](...a);
@@ -2307,7 +2328,7 @@ async function messageActions(m) {
       btn(recalled('saved', m.id) || savedIds.has(m.id) ? 'Unsave' : 'Save message', () => { closeDlg(); toggleSaved(m); }),
       S.shelf && !recalled('saved', m.id) ? btn('Collection and note…', async () => { closeDlg(); (await part('shelf')).collect(m); }) : null,
       btn('Copy text', () => { navigator.clipboard?.writeText(m.content).then(() => toast('Copied'), () => toast('Copy failed')); closeDlg(); }),
-      mine && !m.bot && !m.poll && !parseStart(m.content) && !parseJoin(m.content) ? btn('Edit', () => editMessage(m)) : null,
+      mine && !m.bot && !m.poll && !parseStart(m.content) && !parseJoin(m.content) && !parseRound(m.content) && !parseCapsule(m.content) ? btn('Edit', () => editMessage(m)) : null,
       !m.deleted && canPin ? btn(m.pinned ? 'Unpin' : 'Pin', async () => { closeDlg(); try { await api(m.pinned ? 'DELETE' : 'PUT', `/messages/${m.id}/pin`); } catch (e) { toast(e.message); } }) : null,
       mine || canMod ? btn('Delete', async () => { closeDlg(); if (!await ask('Delete this message?', [], { needsOk: true, ok: 'Delete', cancel: 'Keep it', content: el('blockquote', { textContent: unborrow(m.content).replace(/\u200b/g, '').slice(0, 200) || (m.attachments?.length ? `${m.attachments.length} file${m.attachments.length === 1 ? '' : 's'}` : 'This message') }) })) return; try { await api('DELETE', `/messages/${m.id}`); } catch (e) { toast(e.message); } }, 'danger') : null,
       !mine ? btn('Report', () => { closeDlg(); report('message', m.author, (b) => api('POST', `/messages/${m.id}/report`, S.chan?.e2ee ? { ...b, snapshot: m.content.slice(0, 4000) || '(no text)' } : b)); }) : null));
@@ -2349,7 +2370,7 @@ async function forwardTo(t, m) {
     for (const p of out) await trySend(p);
   } catch (e) { toast(e.message); }
 }
-function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: unborrow(m.content).slice(0, 80) }; $('#replytext').textContent = `Replying to ${shownName(m.author)}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
+function setReply(m) { S.replyTo = { id: m.id, author: m.author, snippet: veil(unborrow(m.content)).slice(0, 80) }; $('#replytext').textContent = `Replying to ${shownName(m.author)}: ${S.replyTo.snippet}`; $('#replybar').hidden = false; $('#text').focus(); }
 function clearReply() { S.replyTo = null; $('#replybar').hidden = true; }
 $('#replycancel').onclick = clearReply;
 const thumbs = new WeakMap(); // small previews of pictures about to be sent; they never leave this page
@@ -2378,8 +2399,15 @@ $('#attach').onclick = () => {
   if ($('#text').disabled) return;
   const b = $('#attach'), go = (label, fn) => btn(label, () => { closeDlg(); fn(); }), plain = S.mode === 'community' && !S.chan?.e2ee;
   menu('Add', el('div', {}, el('div', { className: 'row' }, go('Photo or file', () => $('#file').click()), S.config.gifs ? go('GIF', () => composePick('gifs')) : null, go('Draw something', draw), go('Voice message', () => $('#recordNote').click())),
-    el('div', { className: 'row' }, go('Start a poll', newPoll), go('Play Connect Four', async () => { if (historical) await open(S.chan, headTitle, S.chan.dmId); const had = field.value; field.value = '/connect4'; $('#composer').requestSubmit(); field.value = had; sizeField(); }), plain && !S.chan?.parentChannelId && S.chan?.kind === 'text' ? go('Start a thread', newThread) : null, plain && !$('#schedbtn').hidden ? go('Schedule a message', () => $('#schedbtn').click()) : null)), b);
+    el('div', { className: 'row' }, go('Start a poll', newPoll), go('Play Connect Four', async () => { if (historical) await open(S.chan, headTitle, S.chan.dmId); const had = field.value; field.value = '/connect4'; $('#composer').requestSubmit(); field.value = had; sizeField(); }), go('Draw and guess', () => drawGame.start()), Date.now() < opensAt() ? go('Midnight capsule', newCapsule) : null, plain && !S.chan?.parentChannelId && S.chan?.kind === 'text' ? go('Start a thread', newThread) : null, plain && !$('#schedbtn').hidden ? go('Schedule a message', () => $('#schedbtn').click()) : null)), b);
 };
+async function newCapsule() {
+  const channel = S.chan, v = await ask('Midnight capsule', [{ name: 'content', label: 'It stays wrapped until midnight on New Year’s Eve', max: 1500 }], { ok: 'Wrap it' });
+  if (!v?.content.trim() || S.chan !== channel || Date.now() >= opensAt()) return;
+  if (historical) await open(S.chan, headTitle, S.chan.dmId); postNow(capsuleText(v.content));
+}
+// Open tabs unwrap them by themselves when the moment comes.
+if (opensAt() > Date.now() && opensAt() - Date.now() < 2 ** 31) setTimeout(() => render(), opensAt() - Date.now() + 100);
 async function newPoll() {
   const v = await ask('New poll', [{ name: 'question', label: 'Question', max: 200 }, ...[1, 2, 3, 4].map((n) => ({ name: 'o' + n, label: 'Choice ' + n, max: 80, required: n < 3 }))], { ok: 'Post poll' }); if (!v) return;
   const clean = (t) => t.replace(/\|/g, '/').trim(), before = field.value; field.value = '/poll ' + [v.question, v.o1, v.o2, v.o3, v.o4].filter((x) => x?.trim()).map(clean).join(' | '); $('#composer').requestSubmit(); if (!field.value) { field.value = before; sizeField(); }
@@ -2596,6 +2624,13 @@ $('#composer').addEventListener('submit', async (ev) => {
     const who = raw.slice(9).trim().replace(/^@/, ''); if (/\s/.test(who) || who.length > 40) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('Use /connect4, or /connect4 @name to play one person'); }
     if (who.toLowerCase() === S.me.username.toLowerCase()) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast('You need somebody else to play'); }
     pollText = startText(who ? roster.list.find((u) => u.username.toLowerCase() === who.toLowerCase())?.username ?? who : null);
+  } else if (/^\/recap\s*$/i.test(raw) && recapOn() && !S.commands.some((c) => c.name === 'recap')) {
+    ev.preventDefault(); ev.stopImmediatePropagation(); $('#text').value = ''; sizeField(); recapYear(); return;
+  } else if (/^\/capsule\b/i.test(raw) && Date.now() < opensAt() && !S.commands.some((c) => c.name === 'capsule')) {
+    const words = raw.slice(8).trim(); if (!words) { ev.preventDefault(); ev.stopImmediatePropagation(); $('#text').value = ''; sizeField(); newCapsule(); return; }
+    pollText = capsuleText(words);
+  } else if (/^\/draw\s*$/i.test(raw) && !S.commands.some((c) => c.name === 'draw')) {
+    ev.preventDefault(); ev.stopImmediatePropagation(); $('#text').value = ''; sizeField(); drawGame.start(); return;
   } else if (/^\/(roll|flip|choose|shrug)\b/i.test(raw) && !S.commands.some((c) => c.name === raw.slice(1).split(/\s/)[0].toLowerCase())) {
     const text = quickCommand(raw); if (!text) { ev.preventDefault(); ev.stopImmediatePropagation(); return toast(/^\/roll/i.test(raw) ? 'Use /roll 2d20, or just /roll' : 'Use /choose pizza | tacos | sushi'); }
     pollText = text;
@@ -2895,7 +2930,7 @@ async function openFriends(again = false) {
     ...d.incoming.map((u) => row(u, btn('Accept', act(() => api('POST', '/friends', { username: u.username }))), btn('Decline', act(() => api('DELETE', `/friends/${u.id}`))))),
     d.outgoing.length ? section('Sent') : null, ...d.outgoing.map((u) => row(u, btn('Cancel', act(() => api('DELETE', `/friends/${u.id}`))))),
     section(`Friends (${d.friends.length})`),
-    ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [el('p', { textContent: 'No friends yet. Add someone by their username, or press a name in a chat.' })]));
+    ...(d.friends.length ? d.friends.map((u) => row(u, btn('Message', () => startDmWith(u.username)), btn('Remove', act(() => api('DELETE', `/friends/${u.id}`))))) : [pipEl('pip-doze'), el('p', { textContent: 'No friends yet. Add someone by their username, or press a name in a chat.' })]));
   const filter = el('input',{type:'search',placeholder:'Find a friend','aria-label':'Find a friend'});
   let scope = old?.view.scope() ?? 'All'; filter.value = old?.view.filter.value ?? '';
   const rows = [...box.querySelectorAll('.item')], users = [...d.incoming,...d.outgoing,...d.friends];
@@ -2980,7 +3015,7 @@ async function showProfile(username, anchor = null) {
   if (!u.bot || mine) tools.append(round('more', 'More', (e) => { const from = anchor ?? e.currentTarget; closeDlg(); menu(name, el('div', {}, el('div', { className: 'row' }, btn('Copy username', () => { closeDlg(); copyText(u.username); }), canRole ? btn('Manage roles', then(setRoles)) : null, u.friend === 'yes' ? btn('Remove friend', then(async () => { try { await api('DELETE', '/friends/' + u.id); toast('Removed'); } catch (x) { toast(x.message); } })) : null), mine ? null : el('div', { className: 'row' }, S.blocked.has(u.id) ? btn('Unblock', then(async () => { try { await api('DELETE', '/blocks/' + u.id); await loadBlocks(); await refresh(); toast('Unblocked ' + u.username); } catch (e) { toast(e.message); } })) : btn('Block', then(() => blockUser(u)), 'danger'), btn('Report', then(() => reportUser(u)), 'danger'))), from); }));
   tools.append(round('close', 'Close', closeDlg));
   const befriend = async () => { try { const r = await api('POST', '/friends', { username: u.username }); toast(r.status === 'accepted' ? 'You are now friends' : 'Friend request sent'); again(); } catch (e) { guestFirst(e, `add ${name} as a friend`, befriend); } };
-  const acts = mine ? [btn('Edit profile', then(editProfile), 'btn'), btn('Borders and decorations', then(dressUp), 'ghost'), u.og ? btn('Share my OG card', then(() => ogCard(u)), 'ghost') : null, btn('Settings', then(() => $('#settings').click()), 'ghost')] : u.bot ? [] : [btn('Message', () => startDmWith(u.username), 'btn'), u.friend === 'yes' ? null : u.friend === 'asked' ? el('button', { type: 'button', className: 'ghost', disabled: true, textContent: 'Request sent' }) : btn(u.friend === 'asks' ? 'Accept friend' : 'Add friend', befriend)];
+  const acts = mine ? [btn('Edit profile', then(editProfile), 'btn'), btn('Borders and decorations', then(dressUp), 'ghost'), recapOn() ? btn('Your 2026', then(recapYear), 'ghost') : null, u.og ? btn('Share my OG card', then(() => ogCard(u)), 'ghost') : null, btn('Settings', then(() => $('#settings').click()), 'ghost')] : u.bot ? [] : [btn('Message', () => startDmWith(u.username), 'btn'), u.friend === 'yes' ? null : u.friend === 'asked' ? el('button', { type: 'button', className: 'ghost', disabled: true, textContent: 'Request sent' }) : btn(u.friend === 'asks' ? 'Accept friend' : 'Add friend', befriend)];
   let noteBox = null;
   if (!mine) {
     const note = el('textarea', { rows: 1, maxLength: 500, placeholder: 'Add a note only you can see', 'aria-label': 'Private note about ' + u.username, disabled: true }); let saved = ''; const grow = () => { note.rows = Math.min(5, note.value.split('\n').length + Math.floor(note.value.length / 42)); };
@@ -2996,7 +3031,7 @@ async function showProfile(username, anchor = null) {
       part('Member since', el('dl', { className: 'psince' }, date('Converune', u.createdAt, el('img', { src: BASE + '/assets/brand/icon-48.png', alt: '', width: 22, height: 22 })), u.joined ? date(u.joined.name === 'Converune' ? 'This rune' : u.joined.name, u.joined.at, el('span', { className: 'cini', textContent: initials(u.joined.name) })) : null)),
       u.roles.length || canRole ? part('Roles', el('div', { className: 'proles' }, ...u.roles.map((r) => { const s = el('span', {}, el('i'), (r.icon ? r.icon + ' ' : '') + r.name); if (r.color) s.style.setProperty('--role', r.color); return s; }), canRole ? el('button', { type: 'button', textContent: '+', title: 'Manage roles', 'aria-label': 'Manage roles', onclick: then(setRoles) }) : null)) : null,
       u.both.filter((n) => n !== u.joined?.name).length ? part('You are both in', el('p', { className: 'pbio', textContent: u.both.filter((n) => n !== u.joined?.name).join(', ') })) : null, noteBox));
-  card.style.setProperty('--vc', u.colors?.[0] ?? voiceOf(u.username)); if (u.colors) { card.style.setProperty('--pb', u.colors[1]); card.classList.add('themed'); }
+  if (u.cardTheme) card.dataset.card = u.cardTheme; card.style.setProperty('--vc', u.colors?.[0] ?? voiceOf(u.username)); if (u.colors) { card.style.setProperty('--pb', u.colors[1]); card.classList.add('themed'); }
   const place = anchor ? popFrom(anchor, true) : null;
   await ask(name, [], { content: card, focus: card.querySelector('.pacts button') && Date.now() - lastPointer.t > 1500 ? card.querySelector('.pacts button') : (card.tabIndex = -1, card), onOpen: place ?? undefined });
 }
@@ -3194,7 +3229,7 @@ async function openNews() {
 function alertAbout(m, mention, isDm, ch, runeId) {
   const level = prefs.notify === 'none' ? 'none' : (prefs.chanNotify?.[m.channelId] ?? prefs.runeNotify?.[runeId] ?? prefs.notify); // a channel comes before its rune, and a rune before the default, but "Nothing" silences everything
   if (S.me.presence === 'dnd' || isMuted(m.channelId) || level === 'none' || inQuietHours() || /^@silent\s/.test(m.content ?? '') || (level === 'mentions' && !mention && !isDm)) return;
-  if (document.hidden && !onPhone.matches && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? (mention ? 'A message for you' : 'New encrypted message') : unborrow(m.content).slice(0, 140), tag: m.channelId, silent: true });
+  if (document.hidden && !onPhone.matches && 'Notification' in window && Notification.permission === 'granted') new Notification(isDm ? m.author : `${m.author} in #${ch?.name ?? ''}`, { body: m.ciphertext ? (mention ? 'A message for you' : 'New encrypted message') : veil(unborrow(m.content)).slice(0, 140), tag: m.channelId, silent: true });
 }
 
 // ---------- realtime ----------
@@ -3273,6 +3308,7 @@ function connect() {
       case 'community.removed': for (const ch of S.communities.find(c => c.id === e.communityId)?.channels ?? []) forgetChannel(ch.id); S.e2ee?.gone.add(e.communityId); if (S.cur?.id === e.communityId) { S.cur = null; S.chan = null; } if (S.voice && !S.communities.some((c) => c.channels.some((x) => x.id === S.voice.ch))) leaveVoice(); await refresh(); break;
       case 'blocks': await loadBlocks(); await refresh(); break;
       case 'typing': onTyping(e); break;
+      case 'game.live': drawGame.live(e); break;
       case 'emoji': if (S.cur?.id === e.communityId) loadEmoji(); break;
       case 'presence': S.presence.set(e.userId, { online: e.online, status: e.status, mode: e.mode }); drawMembersSoon(); break;
       case 'member.join': if (e.user) { arrived.set(e.user.id, Date.now()); S.names.set(e.user.id, e.user.username); } case 'member.leave': memberChanged(e); break;

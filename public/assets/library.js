@@ -58,5 +58,5 @@ export function createLibrary(k) {
       catch (e) { if (t === turn) status.textContent = e.message; } }
     load(); await ask('Library', [], { content: el('div', { className: 'library' }, el('p', { className: 'fine', textContent: place.name }), tabs, find, status, grid, more, note) }); turn++; seen.disconnect();
   }
-  return { search, show, forget };
+  return { search, show, forget, gather };
 }
