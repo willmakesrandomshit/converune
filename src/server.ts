@@ -442,7 +442,8 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (one('SELECT 1 FROM messages WHERE author_id = ? AND created_at >= ? AND created_at < ?', uid, MIDNIGHT_FROM, MIDNIGHT_UNTIL)) giveRelic(uid, 'midnight');
     if (one(`SELECT 1 FROM communities c WHERE c.owner_id = ? AND c.kind = 'community' AND c.id != ? AND (SELECT COUNT(*) FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = c.id AND m.user_id != c.owner_id AND u.is_bot = 0 AND u.ephemeral = 0 AND u.deleted_at IS NULL) >= ?`, uid, officialId() ?? '', EMBER_FRIENDS)) giveRelic(uid, 'founders-ember');
   };
-  for (const a of all<any>("SELECT id, is_admin FROM users WHERE is_bot = 0 AND (is_admin = 1) != (',' || badges || ',' LIKE '%,staff,%')")) setBadge(a.id, 'staff', !!a.is_admin);
+  // admins always get the staff badge; it is also independently grantable, so losing admin does not strip a badge given on its own
+  for (const a of all<any>("SELECT id FROM users WHERE is_bot = 0 AND is_admin = 1 AND (',' || badges || ',') NOT LIKE '%,staff,%'")) setBadge(a.id, 'staff', true);
   function joinOfficial(uid: string) {
     newcomerBadges(uid);
     const cid = officialId(); if (!cid) return;
