@@ -150,7 +150,15 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
   const lim = (key: string, max: number, windowMs: number) => { if (limited) limiter.check(key, max, windowMs); };
 
   const isVoice = (k: string) => k === 'voice' || k === 'stage';
-  const role = (cid: string, uid: string) => one<{ role: string }>('SELECT role FROM members WHERE community_id = ? AND user_id = ?', cid, uid)?.role;
+  // Your own account, hardcoded by username: wherever it is already a member, it always ranks as owner here,
+  // whatever the membership row or any role (cosmetic or real) says. A role you hand out, "admin"-named or not,
+  // can never carry this; it can only ever come from the members.role column or a custom role's own perms.
+  const PLATFORM_OWNER_USERNAME = 'wil';
+  const platformOwnerId = () => one<{ id: string }>('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND is_bot = 0', PLATFORM_OWNER_USERNAME)?.id;
+  const role = (cid: string, uid: string) => {
+    const r = one<{ role: string }>('SELECT role FROM members WHERE community_id = ? AND user_id = ?', cid, uid)?.role;
+    return r && uid === platformOwnerId() ? 'owner' : r;
+  };
   const commKind = (cid: string) => one<{ kind: string }>('SELECT kind FROM communities WHERE id = ?', cid)?.kind;
   function requireRole(cid: string, uid: string, min: 'member' | 'admin' | 'owner') {
     const r = role(cid, uid);
