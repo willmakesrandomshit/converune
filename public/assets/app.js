@@ -1308,6 +1308,7 @@ function clearChat(t) {
         dm ? null : btn('Join with a code', joinCommunity, 'ghost'),
         dm ? null : btn('Browse public runes', discover, 'ghost')),
       el('p', { className: 'fine', textContent: (APPLE_TOUCH || matchMedia('(pointer:coarse)').matches ? '' : 'Tip: press ? for keyboard shortcuts. ') + (S.me.passwordSet === false ? '' : 'Keep your recovery code: it opens your account and your saved messages if you lose your password.') })));
+    $('#msgs').scrollTop = 0; // there is nothing newer to be at the bottom of
   }
 }
 
@@ -1637,7 +1638,7 @@ $('#newbar').onclick = async () => {
   const first = ordered().find(m => m.seq > ch.lastRead); if (!first) return;
   ch.caughtUp = true; drawNewbar(); await jumpTo(first.id);
 };
-const stayAtPresent = () => { if (pinned && !historical && timelineStart === null) { timeline.scrollTop = timeline.scrollHeight; $('#present').hidden = true; } };
+const stayAtPresent = () => { if (S.chan && pinned && !historical && timelineStart === null) { timeline.scrollTop = timeline.scrollHeight; $('#present').hidden = true; } };
 timeline.addEventListener('load', stayAtPresent, true); timeline.addEventListener('loadedmetadata', stayAtPresent, true);
 new ResizeObserver(stayAtPresent).observe(timeline);
 // iPhones lay the keyboard over the page instead of making the page shorter, then push the page up so the header is lost.

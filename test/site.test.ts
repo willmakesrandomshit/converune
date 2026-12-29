@@ -115,7 +115,7 @@ test('badges: only the operator CLI grants them, users cannot give themselves on
     assert.deepEqual((await call(base, 'GET', '/me', a)).data.user.badges, [], 'self-granting is ignored');
     const cli = (...args: string[]) => execFileSync(process.execPath, ['src/cli.ts', ...args], { env: { ...process.env, DB_PATH: dbPath }, encoding: 'utf8' });
     assert.match(cli('grant-badge', 'BADGEY', 'verified'), /verified/); cli('grant-badge', 'badgey', 'og');
-    assert.throws(() => cli('grant-badge', 'badgey', 'staff'), /Command failed/); assert.throws(() => cli('grant-badge', 'nobody', 'og'), /Command failed/);
+    assert.throws(() => cli('grant-badge', 'badgey', 'alpha'), /Command failed/); assert.throws(() => cli('grant-badge', 'nobody', 'og'), /Command failed/);
     assert.deepEqual((await call(base, 'GET', '/me', a)).data.user.badges.sort(), ['og', 'verified']);
     const comm = (await call(base, 'POST', '/communities', a, { name: 'Badge Club', encrypted: false })).data; const c = comm.id;
     const members = (await call(base, 'GET', `/communities/${c}/members`, a)).data.members;
