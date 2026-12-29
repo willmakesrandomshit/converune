@@ -307,7 +307,7 @@ textarea{width:100%;min-width:0;font:inherit;color:var(--ink);background:var(--p
 #toast{bottom:90px;width:max-content}
 #msgs li.cont .fastActions{top:0}
 #chat #text::placeholder{color:var(--mute);white-space:nowrap;text-overflow:ellipsis}
-@media(max-width:700px){#chat #text{font-size:16px;padding-inline:2px}#chat #text::placeholder{font-size:13px}#msgs .head .who{max-width:50%}#msgs li{gap:8px;padding-right:30px}#msgs li .more{right:0;padding:0 5px}}
+@media(max-width:700px){#chat #text{font-size:16px;padding-inline:2px}#chat #text::placeholder{font-size:13px}#msgs .head .who{max-width:68%}#msgs li{gap:8px;padding-right:30px}#msgs li .more{right:0;padding:0 5px}}
 
 #msgs .atts :is(audio,video),#dlg audio{display:block;max-width:100%;max-height:360px;margin-top:5px;border-radius:8px}
 .mediaDownload{display:block;width:fit-content;font-size:.76rem;overflow-wrap:anywhere}
@@ -713,6 +713,7 @@ html{-webkit-text-size-adjust:100%}
 #joinSignIn{min-height:44px}
 :is(#keepbar,#unlockbar,#remindbar,#notifybar,#installbar){display:flex;align-items:center;gap:10px;padding:8px 12px;background:var(--raise);border-bottom:1px solid var(--line);font-size:.88rem}
 :is(#keepbar,#unlockbar,#remindbar,#notifybar,#installbar) span{flex:1}:is(#keepbar,#unlockbar,#remindbar,#notifybar,#installbar) button{flex:none;padding:.4rem .85rem}:is(#keeplater,#unlocklater,#reminddone,#notifylater,#installlater){width:36px;height:36px;padding:0;box-shadow:none}
+@media(max-width:420px){#keepbar{flex-wrap:wrap;row-gap:6px;line-height:1.35}#keepbar span{flex:1 1 calc(100% - 46px)}#keepnow{order:1}} /* long words get the width; the button goes underneath */
 .keyboard :is(#keepbar,#unlockbar,#remindbar,#notifybar,#installbar){display:none}
 #invitebtn{display:block;margin:10px 8px 4px;border-radius:10px;min-height:40px;flex:none}
 /* copying a Discord server */
@@ -886,6 +887,7 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 .enone{padding:28px 20px;color:var(--mute);text-align:center}.stickergrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(110px,1fr));gap:8px;padding:12px;overflow:auto}.stickergrid button{height:110px;padding:8px;background:none;box-shadow:none;border-radius:12px}.stickergrid button:hover{background:var(--raise)}.stickergrid .cemoji{width:100%;height:100%}
 .gifpane{display:flex;flex-direction:column;flex:1;min-height:0;padding:10px 12px 6px}.gifpane .gifs{flex:1;max-height:none;align-content:start}.gifpane .fine{margin:6px 0 0}
 @media(max-width:700px){#dlg.picker:not(.settingsDlg){width:100%;max-width:100%;padding:14px 0 env(safe-area-inset-bottom);border-radius:22px 22px 0 0}.epick{height:min(430px,58dvh)}.efoot{display:none}.epick .egrid{grid-template-columns:repeat(8,1fr)}.erail{width:46px}.keyboard #dlg.picker .epick{height:calc(var(--seen) - 40px)}}
+@media(max-height:450px){.epick{height:min(430px,80dvh)}} /* a phone held sideways: room for more than one row */
 
 /* ---------- profiles ---------- */
 #dlg:has(.pcard){width:min(372px,100vw);border-radius:20px;background:color-mix(in srgb,var(--vc,var(--raise)) 7%,var(--panel))}#dlg:has(.pcard) #dlgForm>.row{display:none}.pcard:focus{outline:none}
