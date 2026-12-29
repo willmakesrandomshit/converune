@@ -41,7 +41,8 @@ try {
   const A = await ctxA.newPage();
   const B = await (await browser.newContext({ viewport: { width: 1200, height: 760 }, storageState: { cookies: [], origins: [{ origin: `http://localhost:${app.port}`, localStorage: [{ name: 'cc_prefs', value: JSON.stringify({ route: 'direct' }) }] }] } })).newPage();
   const errors: string[] = [];
-  for (const [n, p] of [['A', A], ['B', B]] as const) { p.on('console', (m) => /voice/.test(m.text()) && console.log(n, m.type(), m.text())); p.on('response', (r) => r.status() === 404 && console.log(n, '404', r.url())); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403/.test(m.text()) && !(/409/.test(m.text()) && /\/api\/(e2ee|dms|communities)\/[\w-]+\/(mls(\/commit|\/init)?|devices|join|restart|info|changes)$/.test(m.location().url)) /* two devices changed the keys at the same moment: the later one takes the new keys and goes again */ && errors.push(m.text())); }
+  let kicked = false;
+  for (const [n, p] of [['A', A], ['B', B]] as const) { p.on('console', (m) => /voice/.test(m.text()) && console.log(n, m.type(), m.text())); p.on('response', (r) => r.status() === 404 && console.log(n, '404', r.url())); p.on('pageerror', (e) => errors.push(e.message)); p.on('console', (m) => m.type() === 'error' && !/401|403/.test(m.text()) && !(kicked && n === 'B' && /404/.test(m.text()) && /\/api\/channels\/[\w-]+\/read$/.test(m.location().url)) /* a message read just before being removed is marked too late */ && !(/409/.test(m.text()) && /\/api\/(e2ee|dms|communities)\/[\w-]+\/(mls(\/commit|\/init)?|devices|join|restart|info|changes)$/.test(m.location().url)) /* two devices changed the keys at the same moment: the later one takes the new keys and goes again */ && errors.push(m.text())); }
 
   // landing page is served and links into the app
   await A.goto(`http://localhost:${app.port}/converune/`);
@@ -405,6 +406,7 @@ try {
   assert.ok(rawVault.text.includes('ciphertext') && !rawVault.text.includes('secret channel hello') && !rawVault.text.includes('encrypted picture'), 'server returns ciphertext only for the encrypted rune');
   assert.ok(!rawVault.pngSig, 'stored image bytes are not a PNG');
   // a member who is removed stops receiving; the others carry on
+  kicked = true;
   await A.click('#people'); await A.waitForSelector('dialog[open] button:has-text("Kick")'); await A.click('dialog[open] button:has-text("Kick")'); await A.waitForSelector('dialog[open] h2:has-text("Kick ")'); await A.click('#dlgCancel'); await A.waitForSelector('dialog[open] h2:has-text("People")'); await A.click('dialog[open] .item button:has-text("Kick")'); await A.waitForSelector('dialog[open] h2:has-text("Kick ")'); await A.click('#dlgOk'); await A.waitForSelector('dialog[open] h2:has-text("People")');
   await A.keyboard.press('Escape');
   await A.fill('#text', 'after the kick'); await A.press('#text', 'Enter');
