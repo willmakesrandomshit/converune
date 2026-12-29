@@ -9,7 +9,7 @@ const open = async (token: string, phone = false) => {
   await p.addInitScript((t: string) => localStorage.setItem('cc_token', t), token); await p.goto(base + '/app'); await p.waitForSelector('#conn.on'); return p;
 };
 const say = async (p: any, text: string) => { await p.waitForSelector('#text:not([disabled])'); await p.fill('#text', text); await p.click('#send'); await p.waitForSelector(`#msgs li:has-text("${text}")`); };
-const openDm = async (p: any, phone = false) => { if (phone) await p.click('#phoneChannels'); await p.click('[aria-label^="Direct messages"]'); await p.waitForSelector('#clist .dm'); await p.click('#clist li:has(.dm) button'); };
+const openDm = async (p: any, phone = false) => { if (phone) await p.click('#phoneChannels'); await p.click('[aria-label^="Direct messages"]'); if (phone) return; /* a phone opens the first one and closes the menu */ await p.waitForSelector('#clist .dm'); await p.click('#clist li:has(.dm) button'); };
 try {
   const a = await reg(base, 'maya'), b = await reg(base, 'sam');
   const A = await open(a.token), B = await open(b.token); await B.waitForTimeout(500);

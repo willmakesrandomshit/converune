@@ -406,8 +406,8 @@ async function initE2ee() {
 }
 // Older messages for a device that joined a direct message later: it asks, your other devices and the other person's answer.
 async function passHistory(d) {
-  const key = 'hist:' + d.id;
-  if (d.kind !== 'dm' || !(d.history > ((await S.e2ee.store.get(key)) ?? 0))) return;
+  const key = 'hist:' + d.id, upto = d.history; // more can arrive while this runs; the next pass takes it
+  if (d.kind !== 'dm' || !(upto > ((await S.e2ee.store.get(key)) ?? 0))) return;
   const rows = [];
   for (let before = ''; rows.length < 4000;) {
     const { messages } = await api('GET', `/channels/${d.channelId}/messages?limit=200${before && '&before=' + before}`);
@@ -422,7 +422,7 @@ async function passHistory(d) {
     if (p?.t === 'need') await S.e2ee.giveHistory(d.id, d.channelId, { device: p.device, from: m.authorId }, rows, upload);
     else if (p?.t === 'hist') got = await S.e2ee.takeHistory(m.authorId, p, rows, download) || got;
   }
-  await S.e2ee.store.set(key, d.history);
+  await S.e2ee.store.set(key, upto);
   if (got && S.chan?.dmId === d.id) rebuild();
 }
 async function syncE2ee() {

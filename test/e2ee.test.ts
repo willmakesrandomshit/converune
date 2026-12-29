@@ -147,7 +147,8 @@ test('e2ee: setup rules, idempotent sends, blocking, account deletion wipes ciph
   assert.equal((await call(base, 'POST', `/channels/${dm.channelId}/messages`, alice.token, { ciphertext: 'AAAA', nonce: 'z' })).status, 409);
   assert.equal((await call(base, 'POST', `/dms/${dm.id}/mls`, bob.token, { welcome: 'AAAA', devices: [B.c.deviceId] })).status, 403);
   await A.c.setupGroup(dm);
-  await assert.rejects(() => A.c.setupGroup(dm), /already set up|409|encryption/);
+  assert.equal((await call(base, 'POST', `/dms/${dm.id}/mls`, alice.token, { welcome: 'AAAA', devices: [B.c.deviceId] })).status, 409);
+  await A.c.setupGroup(dm); // a second tab: the server refuses, and the first keys are kept
   await B.c.syncWelcomes();
   // the same nonce never duplicates a message
   const r1 = await call(base, 'POST', `/channels/${dm.channelId}/messages`, alice.token, { ciphertext: Buffer.from('opaque').toString('base64'), nonce: 'same' });

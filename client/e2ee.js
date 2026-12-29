@@ -6,7 +6,7 @@ import {
   createCommit, createGroup, defaultCredentialTypes, joinGroup, processMessage, processKeyPackage, getCiphersuiteImpl,
   generateKeyPackage, encode, decode, mlsMessageEncoder, mlsMessageDecoder, protocolVersions, unsafeTestingAuthenticationService,
   wireformats, createApplicationMessage, clientStateEncoder, clientStateDecoder, keyPackageEncoder, keyPackageDecoder,
-  createGroupInfoWithExternalPubAndRatchetTree, joinGroupExternal, defaultExtensionTypes,
+  createGroupInfoWithExternalPubAndRatchetTree, joinGroupExternal,
   privateKeyPackageEncoder, privateKeyPackageDecoder, bytesToBase64, base64ToBytes, zeroOutUint8Array, defaultProposalTypes,
 } from 'ts-mls';
 
@@ -175,9 +175,9 @@ export class E2EE {
         if (msg?.wireformat !== wireformats.mls_group_info || td.decode(msg.groupInfo.groupContext.groupId) !== id || Number(msg.groupInfo.groupContext.epoch) !== got.epoch) throw new Error('The keys for this conversation do not match it');
         const me = await generateKeyPackage({ credential: this._cred(), cipherSuite: this.impl });
         // If this browser was in the group but lost its keys, it replaces its own old entry instead of adding a second one.
-        const tree = msg.groupInfo.extensions.find((x) => x.extensionType === defaultExtensionTypes.ratchet_tree)?.extensionData ?? [];
-        const again = tree.some((n) => n?.leaf && td.decode(n.leaf.credential.identity) === this.identity);
-        const { commit, newState } = await joinGroupExternal({ context: this.ctx, groupInfo: msg.groupInfo, keyPackage: me.publicPackage, privateKeys: me.privatePackage, resync: again });
+        // The library hands the tree over still encoded, so let it look: it says when there is no old entry to replace.
+        const join = (resync) => joinGroupExternal({ context: this.ctx, groupInfo: msg.groupInfo, keyPackage: me.publicPackage, privateKeys: me.privatePackage, resync });
+        const { commit, newState } = await join(true).catch((e) => { if (!/no prior leaf/.test(e.message)) throw e; return join(false); });
         const bad = this._checkRoster(newState, new Set(got.members));
         if (bad) throw new Error('rejected group: ' + bad);
         if (E2EE.leaves(newState).filter((l) => td.decode(l.credential.identity) === this.identity).length !== 1) throw new Error('This device could not join the conversation');
