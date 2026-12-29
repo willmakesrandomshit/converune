@@ -27,6 +27,7 @@ h1{font:800 2.5rem/1 var(--serif);letter-spacing:-.03em;margin:0}
 label{display:block;margin-bottom:1rem;font-size:.86rem;color:var(--mute);font-weight:600}
 input,select{display:block;width:100%;padding:.65rem .8rem;background:var(--bg);border:1px solid var(--line);border-radius:10px;margin-top:.3rem;color:var(--ink)}
 input:focus{border-color:var(--ember);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--ember) 30%,transparent)}
+#dlg label textarea{display:block;margin-top:.3rem}#dlg label textarea:focus{border-color:var(--ember);outline:none;box-shadow:0 0 0 3px color-mix(in srgb,var(--ember) 30%,transparent)} /* spaced and ringed like a one-line field */
 button{padding:.55rem 1.05rem;background:var(--ember);color:var(--onink);border:0;border-radius:999px;cursor:pointer;font-weight:700;transition:filter .15s,transform .1s}
 button:hover{filter:brightness(1.08)}button:active{transform:scale(.97)}
 button.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
