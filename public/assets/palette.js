@@ -1,4 +1,5 @@
 // Ctrl/Cmd + K: one box for every place and every action, and the list of keyboard shortcuts, which people can change.
+const TOUCH = () => matchMedia('(pointer:coarse)').matches;
 const MAC = /Mac|iPhone|iPad/.test(navigator.platform), NAMES = { mod: MAC ? '⌘' : 'Ctrl', alt: MAC ? '⌥' : 'Alt', shift: MAC ? '⇧' : 'Shift', arrowup: '↑', arrowdown: '↓', arrowleft: '←', arrowright: '→', escape: 'Esc', ' ': 'Space' };
 export const spoken = (combo) => (combo ? combo.split('+').map((x) => NAMES[x] ?? (x.length === 1 ? x.toUpperCase() : x[0].toUpperCase() + x.slice(1))).join(MAC ? ' ' : ' + ') : 'none');
 /** How well a name fits what was typed: the start of the name, then the start of a word, then anywhere, then the letters in order. 0 is no fit. */
@@ -41,7 +42,7 @@ export function createPalette(k) {
     return out.length || q ? out : [...all.slice(0, 8), ...acts.slice(0, 4)];
   }
   async function open(opts = {}) {
-    if (document.querySelector('#dlg').open || !S.me) return; const all = places(!!opts.onPick), acts = opts.onPick ? [] : ACTIONS.filter((a) => a.id !== 'switch' && (a.when?.() ?? true)).map((a) => ({ label: a.name, words: a.words, sub: keys()[a.id] ? spoken(keys()[a.id]) : 'Action', go: a.run }));
+    if (document.querySelector('#dlg').open || !S.me) return; const all = places(!!opts.onPick), acts = opts.onPick ? [] : ACTIONS.filter((a) => a.id !== 'switch' && !(a.id === 'shortcuts' && TOUCH()) && (a.when?.() ?? true)).map((a) => ({ label: a.name, words: a.words, sub: keys()[a.id] && !TOUCH() ? spoken(keys()[a.id]) : 'Action', go: a.run }));
     const list = el('div', { className: 'qs', id: 'qslist', role: 'listbox', 'aria-label': 'Results' }), input = el('input', { type: 'search', placeholder: opts.onPick ? 'Channel, rune or person' : 'Channel, rune, person or action', 'aria-label': 'Jump to', role: 'combobox', 'aria-expanded': 'true', 'aria-controls': 'qslist', 'aria-autocomplete': 'list', maxlength: 60, autocomplete: 'off' }); let sel = 0, shown = [];
     const go = (t) => { closeDlg(); setTimeout(() => (opts.onPick ? opts.onPick(t) : t.go()), 0); };
     const mark = () => { for (const [i, b] of [...list.querySelectorAll('.qsi')].entries()) { b.classList.toggle('sel', i === sel); b.setAttribute('aria-selected', String(i === sel)); if (i === sel) { input.setAttribute('aria-activedescendant', b.id); b.scrollIntoView({ block: 'nearest' }); } } };
