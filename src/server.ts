@@ -233,7 +233,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return {
       poll: m.poll && !m.deleted ? JSON.parse(m.poll) : undefined,
       components: m.components ? JSON.parse(m.components) : undefined, thread: (() => { const t = one<any>("SELECT id FROM channels WHERE parent_message_id = ?", m.id); return t ? { id: t.id, count: one<any>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND deleted = 0', t.id).n } : undefined; })(),
-      id: m.id, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
+      id: m.id, quiet: m.quiet || undefined, nonce: m.nonce ?? undefined, seq: m.seq, rev: m.rev, channelId: m.channel_id, authorId: m.author_id, author: au?.username, bot: !!au?.is_bot, badges: badgeList(au?.badges), pinned: !!one('SELECT 1 FROM pins WHERE message_id = ?', m.id),
       content: m.deleted ? '' : m.content, e2ee: m.ciphertext != null, epoch: m.epoch ?? undefined, ciphertext: m.ciphertext && !m.deleted ? Buffer.from(m.ciphertext).toString('base64') : undefined, createdAt: m.created_at, editedAt: m.edited_at, deleted: !!m.deleted,
       crosspost: m.crosspost ? JSON.parse(m.crosspost) : undefined, forward: m.forward && !m.deleted ? JSON.parse(m.forward) : undefined,
       replyTo: rp ? { id: rp.id, author: rp.username, snippet: rp.deleted ? '' : String(rp.content).slice(0, 120) } : null,
@@ -249,7 +249,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     return all<{ id: string; name: string; kind: string; archived: number; auto_archive_days: number; tags:string; topic: string | null; slowmode: number; nsfw: number; category_id: string | null; parent_channel_id: string | null; parent_message_id: string | null }>('SELECT id, name, kind, archived, auto_archive_days, tags, topic, slowmode, nsfw, category_id, parent_channel_id, parent_message_id FROM channels WHERE community_id = ? ORDER BY position, created_at, rowid', cid).filter((ch) => chanAccess({ id: ch.id, community_id: cid }, uid, 'view')).map((ch) => {
       let last = one<{ last_seq: number }>('SELECT last_seq FROM channel_reads WHERE user_id = ? AND channel_id = ?', uid, ch.id)?.last_seq;
       if (last === undefined) { last = maxSeq(ch.id); run('INSERT OR IGNORE INTO channel_reads (user_id, channel_id, last_seq) VALUES (?,?,?)', uid, ch.id, last); }
-      const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0', ch.id, last, uid)!.n;
+      const unread = one<{ n: number }>('SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND quiet = 0', ch.id, last, uid)!.n;
       const roleLikes = roleIdsOf(cid, uid).map((id) => `%<@&${esc(id)}>%`);
       const mentions = unread ? one<{ n: number }>(`SELECT COUNT(*) AS n FROM messages WHERE channel_id = ? AND seq > ? AND author_id != ? AND deleted = 0 AND (content LIKE ? ESCAPE '\\' OR content LIKE '%@everyone%'${roleLikes.map(() => " OR content LIKE ? ESCAPE '\\'").join('')})`, ch.id, last, uid, `%@${esc(uname)}%`, ...roleLikes)!.n : 0;
       return { id: ch.id, name: ch.name, kind: ch.kind, archived: !!ch.archived, autoArchiveDays: ch.auto_archive_days, tags: JSON.parse(ch.tags), topic: ch.topic, slowmode: ch.slowmode, categoryId: ch.category_id, parentChannelId: ch.parent_channel_id, parentMessageId: ch.parent_message_id, private: !!one("SELECT 1 FROM channel_overrides WHERE channel_id = ? AND role_id = 'everyone' AND view = -1", ch.id), canSend: chanAccess({ id: ch.id, community_id: cid }, uid, 'send'), nsfw: !!ch.nsfw, lastRead: last, unread, mentions, voiceUsers: isVoice(ch.kind) ? voiceUsers(ch.id) : undefined, voiceMedia: isVoice(ch.kind) ? voiceMedia(ch.id) : undefined };
@@ -262,7 +262,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     const ch = one<{ id: string }>("SELECT id FROM channels WHERE community_id = ? AND kind = 'text'", c.id)!;
     const cs = channelsOf(c.id, uid).find((x) => x.id === ch.id);
     const row = one<any>('SELECT owner_id, e2ee, mls_ready, mls_epoch FROM communities WHERE id = ?', c.id);
-    return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
+    return { id: c.id, kind: c.kind, epoch:row?.mls_epoch || 1, requestState: dmRequest(c.id,uid), e2ee: !!row?.e2ee, ready: !!row?.mls_ready, owner: row?.owner_id === uid, channelId: ch.id, hasInfo: !!one('SELECT 1 FROM mls_info WHERE community_id=? AND epoch=?', c.id, row?.mls_epoch || 1), history: one<any>('SELECT MAX(seq) AS s FROM messages WHERE channel_id=? AND quiet=2', ch.id)?.s ?? 0, unread: cs?.unread ?? 0, mentions: cs?.mentions ?? 0,
       members: all('SELECT u.id, u.username FROM members m JOIN users u ON u.id = m.user_id WHERE m.community_id = ? ORDER BY u.username', c.id) };
   }
   const me = (u: any) => ({ id: u.id, screenDms: !!u.screen_dms, passwordSet: !u.pw_unset, username: u.username, status: u.status ?? null, totpEnabled: !!u.totp_enabled, isAdmin: !!u.is_admin, isBot: !!u.is_bot, badges: badgeList(u.badges), bio: u.bio ?? null, displayName: u.display_name ?? null, pronouns: u.pronouns ?? null, presence: u.presence ?? 'online', avatar: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'avatar'", u.id)?.updated_at ?? null, banner: one<any>("SELECT updated_at FROM user_images WHERE user_id = ? AND kind = 'banner'", u.id)?.updated_at ?? null });
@@ -497,7 +497,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         if (!row || row.uploader_id !== user.id || row.channel_id !== ch.id || row.message_id) throw new HttpError(400, 'invalid attachment');
       }
       tx(() => {
-        run("INSERT INTO messages (id, channel_id, author_id, content, ciphertext, nonce, created_at, rev, epoch) VALUES (?,?,?,'',?,?,?,?,?)", id, ch.id, user.id, Buffer.from(ct, 'base64'), nonce, now(), nextRev(), epochClaim);
+        run("INSERT INTO messages (id, channel_id, author_id, content, ciphertext, nonce, created_at, rev, epoch, quiet) VALUES (?,?,?,'',?,?,?,?,?,?)", id, ch.id, user.id, Buffer.from(ct, 'base64'), nonce, now(), nextRev(), epochClaim, [1, 2].includes(b.quiet) ? b.quiet : 0);
         for (const a of attIds) run('UPDATE attachments SET message_id = ? WHERE id = ?', id, a);
       });
       const msg = msgById(id);
@@ -1501,7 +1501,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     // ---- communities ----
     if (method === 'GET' && path === '/communities') {
       const cs = all<any>("SELECT c.id, c.name, c.description, c.public, c.e2ee, c.mls_ready AS ready, m.role FROM communities c JOIN members m ON m.community_id = c.id WHERE m.user_id = ? AND c.kind = 'community' ORDER BY c.created_at", user.id);
-      return [200, { communities: cs.map((c) => ({ ...c, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)), roleIds: roleIdsOf(c.id, user.id), roles: all('SELECT id, name, color FROM roles WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
+      return [200, { communities: cs.map((c) => ({ ...c, art: Object.fromEntries(all<any>('SELECT kind,updated_at FROM community_art WHERE community_id=?',c.id).map(a => [a.kind,a.updated_at])), public: !!c.public, e2ee: !!c.e2ee, ready: !!c.ready, hasInfo: !c.e2ee || !!one('SELECT 1 FROM mls_info i JOIN communities k ON k.id=i.community_id WHERE i.community_id=? AND i.epoch=k.mls_epoch', c.id), channels: channelsOf(c.id, user.id), categories: all('SELECT id, name FROM categories WHERE community_id = ? ORDER BY position, rowid', c.id), myPerms: PERMS.filter((p) => can(c.id, user.id, p)), roleIds: roleIdsOf(c.id, user.id), roles: all('SELECT id, name, color FROM roles WHERE community_id = ? ORDER BY position, rowid', c.id) })) }];
     }
     if (method === 'GET' && path === '/community-templates') {
       return [200, { templates: COMMUNITY_TEMPLATES }];
@@ -2004,8 +2004,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       const list = (await jbody(req)).keyPackages;
       if (!Array.isArray(list) || !list.length || list.length > 50 || list.some((x: unknown) => typeof x !== 'string' || x.length > 30_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(x))) throw new HttpError(400, 'invalid key packages');
       if (!dev) {
-        if (one<{ n: number }>('SELECT COUNT(*) AS n FROM devices WHERE user_id = ?', user.id)!.n >= 10) throw new HttpError(409, 'too many devices');
-        run('INSERT INTO devices (id, user_id, created_at) VALUES (?,?,?)', r![1], user.id, now());
+        // Browsers that cleared their storage leave dead devices behind; the one unused for longest makes room.
+        if (one<{ n: number }>('SELECT COUNT(*) AS n FROM devices WHERE user_id = ?', user.id)!.n >= 10) run('DELETE FROM devices WHERE id = (SELECT id FROM devices WHERE user_id = ? ORDER BY MAX(last_seen, created_at) LIMIT 1)', user.id);
+        run('INSERT INTO devices (id, user_id, created_at, last_seen) VALUES (?,?,?,?)', r![1], user.id, now(), now());
       }
       if (one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', r![1])!.n + list.length > 200) throw new HttpError(409, 'enough key packages already stored');
       tx(() => { for (const x of list) run('INSERT INTO key_packages (device_id, user_id, data) VALUES (?,?,?)', r![1], user.id, Buffer.from(x, 'base64')); });
@@ -2014,6 +2015,7 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
     if (method === 'GET' && m(`/e2ee/devices/${ID}/keypackages`)) {
       const dev = one<any>('SELECT * FROM devices WHERE id = ?', r![1]);
       if (dev && dev.user_id !== user.id) throw new HttpError(403, 'not your device');
+      if (dev) run('UPDATE devices SET last_seen = ? WHERE id = ?', now(), dev.id);
       return [200, { registered: !!dev, unused: dev ? one<{ n: number }>('SELECT COUNT(*) AS n FROM key_packages WHERE device_id = ? AND used = 0', dev.id)!.n : 0 }];
     }
     if (method === 'GET' && m('/e2ee/users/([A-Za-z0-9_]{3,32})/keypackages')) {
@@ -2093,6 +2095,45 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
       broadcast(cid,{type:'device.changed',communityId:cid});
       return [200,{epoch:epoch+1}];
     }
+    // A signed-in device of a member adds itself (MLS external commit). The stored group info holds public keys only.
+    if (m(`/e2ee/${ID}/(info|join)`) && ['GET','PUT','POST'].includes(method)) {
+      const cid = r![1], join = r![2] === 'join';
+      if (!role(cid,user.id)) throw new HttpError(404,'not found');
+      const c = one<any>('SELECT id,kind,mls_epoch FROM communities WHERE id=? AND e2ee=1 AND mls_ready=1',cid);
+      if (!c || dmRequest(cid,user.id)) throw new HttpError(403,'Unavailable conversation');
+      const epoch = c.kind === 'community' ? c.mls_epoch : c.mls_epoch || 1;
+      const blob = (x:unknown,max:number) => { if (typeof x !== 'string' || !x || x.length > max || !/^[A-Za-z0-9+/]+={0,2}$/.test(x)) throw new HttpError(400,'invalid data'); return Buffer.from(x,'base64'); };
+      if (method === 'GET' && !join) {
+        if (one('SELECT 1 FROM mls_removed WHERE community_id=? AND user_id=?',cid,user.id)) throw new HttpError(409,'waiting for old keys to be removed');
+        const i = one<any>('SELECT data FROM mls_info WHERE community_id=? AND epoch=?',cid,epoch), tried = url.searchParams.get('epoch');
+        const commit = tried === null ? null : one<any>('SELECT data FROM mls_commits WHERE community_id=? AND epoch=?',cid,Number(tried) | 0);
+        const allowed = all<{id:string}>('SELECT user_id AS id FROM members WHERE community_id=?1 UNION SELECT user_id FROM mls_roster WHERE community_id=?1 UNION SELECT user_id FROM mls_removed WHERE community_id=?1',cid).map(x => x.id);
+        return [200,{epoch,info:i ? Buffer.from(i.data).toString('base64') : null,members:allowed,commit:commit ? Buffer.from(commit.data).toString('base64') : null}];
+      }
+      const b = await jbody(req);
+      if (method === 'PUT' && !join) {
+        lim(`info:${user.id}`,200,600_000);
+        const data = blob(b.info,900_000);
+        if (b.epoch !== epoch) throw new HttpError(409,'Conversation changed');
+        run('INSERT INTO mls_info (community_id,epoch,data) VALUES (?,?,?) ON CONFLICT(community_id) DO UPDATE SET epoch=excluded.epoch,data=excluded.data',cid,epoch,data);
+        return [200,{ok:true}];
+      }
+      if (method !== 'POST' || !join) throw new HttpError(404,'not found');
+      lim(`selfjoin:${user.id}`,120,3600_000);
+      const commit = blob(b.commit,400_000), info = blob(b.info,900_000), device = String(b.device);
+      if (!one('SELECT 1 FROM devices WHERE id=? AND user_id=?',device,user.id)) throw new HttpError(400,'Unknown device');
+      if (b.epoch !== epoch || one('SELECT 1 FROM mls_removed WHERE community_id=? AND user_id=?',cid,user.id)) throw new HttpError(409,'Conversation changed');
+      tx(() => {
+        run('INSERT INTO mls_commits (community_id,epoch,author_id,data,created_at,device_change) VALUES (?,?,?,?,?,?)',cid,epoch,user.id,commit,now(),JSON.stringify({action:'join',account:user.id,device}));
+        run('UPDATE communities SET mls_epoch=? WHERE id=?',epoch+1,cid);
+        run('INSERT INTO mls_info (community_id,epoch,data) VALUES (?,?,?) ON CONFLICT(community_id) DO UPDATE SET epoch=excluded.epoch,data=excluded.data',cid,epoch+1,info);
+        run('DELETE FROM welcomes WHERE community_id=? AND device_id=?',cid,device);
+        run('DELETE FROM mls_pending WHERE community_id=? AND user_id=?',cid,user.id);
+        run('DELETE FROM device_requests WHERE community_id=? AND user_id=?',cid,user.id);
+      });
+      broadcast(cid,{type:'device.changed',communityId:cid});
+      return [200,{epoch:epoch+1}];
+    }
     if (method === 'GET' && m(`/dms/${ID}/changes`)) {
       const cid = r![1];
       requireRole(cid,user.id,'member');
@@ -2146,8 +2187,9 @@ export async function createApp(opts: AppOptions = {}): Promise<App> {
         covered.add(d.user_id); return d.id as string;
       });
       for (const mm of all<{ user_id: string }>('SELECT user_id FROM members WHERE community_id = ? AND user_id != ?', c.id, user.id)) if (!covered.has(mm.user_id)) throw new HttpError(400, 'every member needs at least one device in the group');
+      if (b.info !== undefined && (typeof b.info !== 'string' || b.info.length > 900_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(b.info))) throw new HttpError(400, 'invalid data');
       const data = Buffer.from(b.welcome, 'base64');
-      tx(() => { for (const d of devs) run('INSERT INTO welcomes (community_id, device_id, data, created_at) VALUES (?,?,?,?)', c.id, d, data, now()); run('UPDATE communities SET mls_ready = 1 WHERE id = ?', c.id); });
+      tx(() => { if (b.info) run('INSERT OR REPLACE INTO mls_info (community_id, epoch, data) VALUES (?,1,?)', c.id, Buffer.from(b.info, 'base64')); for (const d of devs) run('INSERT INTO welcomes (community_id, device_id, data, created_at) VALUES (?,?,?,?)', c.id, d, data, now()); run('UPDATE communities SET mls_ready = 1 WHERE id = ?', c.id); });
       for (const uid of covered) notifyUser(uid, { type: 'dm.create', dm: dmShape(c, uid) });
       return [200, { ok: true }];
     }

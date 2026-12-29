@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lantern Drop</title>
+<style>
+  html,body{margin:0;height:100%;background:#14213a;color:#f4ecd8;font:16px/1.4 system-ui,sans-serif}
+  body{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px}
+  canvas{width:min(94vw,56vh);aspect-ratio:2/3;background:#1d2f52;border-radius:12px;touch-action:none}
+  p{margin:0}
+</style>
+</head>
+<body>
+<p id="hud">Catch the lanterns. Dodge the rain clouds.</p>
+<canvas id="c" width="400" height="600"></canvas>
+<p>Drag, or use the arrow keys. Tap to restart.</p>
+<script>
+const c = document.getElementById('c'), x = c.getContext('2d'), hud = document.getElementById('hud');
+let boat, things, score, lives, t, keys = {};
+function reset() { boat = 200; things = []; score = 0; lives = 3; t = 0; }
+function move(e) { const r = c.getBoundingClientRect(); boat = (e.clientX - r.left) * 400 / r.width; }
+c.addEventListener('pointerdown', e => { if (!lives) reset(); move(e); });
+c.addEventListener('pointermove', move);
+addEventListener('keydown', e => { keys[e.key] = true; if (!lives && e.key === 'Enter') reset(); });
+addEventListener('keyup', e => keys[e.key] = false);
+let last = 0;
+function frame(now) {
+  const dt = Math.min((now - last) / 1000, 0.05); last = now;
+  x.clearRect(0, 0, 400, 600);
+  if (lives) {
+    if (keys.ArrowLeft) boat -= 420 * dt;
+    if (keys.ArrowRight) boat += 420 * dt;
+    boat = Math.max(35, Math.min(365, boat));
+    t -= dt;
+    if (t <= 0) {
+      things.push({ x: 25 + Math.random() * 350, y: -20, cloud: Math.random() < 0.28 });
+      t = Math.max(0.35, 0.9 - score * 0.012);
+    }
+    for (const o of things) {
+      o.y += (150 + score * 4) * dt;
+      if (!o.done && o.y > 525 && o.y < 570 && Math.abs(o.x - boat) < 45) {
+        o.done = true;
+        o.cloud ? lives-- : score++;
+      }
+    }
+    things = things.filter(o => !o.done && o.y < 620);
+    hud.textContent = lives ? `Lanterns ${score}   Lives ${lives}` : `You caught ${score}. Tap to play again.`;
+  }
+  for (const o of things) {
+    x.beginPath();
+    if (o.cloud) {
+      x.fillStyle = '#8fa0bd';
+      x.arc(o.x - 14, o.y, 13, 0, 7); x.arc(o.x, o.y - 8, 17, 0, 7); x.arc(o.x + 15, o.y, 13, 0, 7);
+    } else {
+      x.fillStyle = '#ffc857';
+      x.roundRect(o.x - 12, o.y - 16, 24, 32, 9);
+    }
+    x.fill();
+  }
+  x.fillStyle = '#c97b4a';
+  x.beginPath(); x.moveTo(boat - 45, 540); x.lineTo(boat + 45, 540); x.lineTo(boat + 28, 568); x.lineTo(boat - 28, 568); x.fill();
+  x.fillStyle = '#2b4a7a'; x.fillRect(0, 568, 400, 32);
+  requestAnimationFrame(frame);
+}
+reset(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
