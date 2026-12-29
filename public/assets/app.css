@@ -222,6 +222,7 @@ input[type=range]{width:100%;accent-color:var(--ember)}
 #typing{min-height:1.4em;margin:0 24px 2px;font-size:.8rem;color:var(--mute);font-style:italic}
 .pinmark{display:inline-grid;color:var(--ember);margin-left:6px;vertical-align:-.15em}.pinmark .ic{width:.95em;height:.95em}
 .pinned{padding:10px 12px;margin:6px 0;border-radius:10px;background:var(--raise);box-shadow:inset 3px 0 0 var(--ember)}
+#dlgBody :is(.pinned,.item>span:first-child,blockquote){min-width:0;overflow-wrap:anywhere} /* one very long word wraps instead of sliding the sheet sideways */
 .cemoji{width:1.4em;height:1.4em;object-fit:contain;vertical-align:-.3em}.emorow{display:inline-flex;align-items:center;gap:8px}.emorow .cemoji{width:28px;height:28px}
 
 .chtopic{margin-left:.7rem;color:var(--mut,#8b93a7);font-size:.85rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40ch}.chtopic:empty{display:none}
