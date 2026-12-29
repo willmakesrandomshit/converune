@@ -228,7 +228,7 @@ input[type=range]{width:100%;accent-color:var(--ember)}
 .nick{opacity:.65;font-weight:400;margin-left:.3rem}
 .spoiler{background:#2a2f3d;color:transparent;border-radius:4px;padding:0 .2em;cursor:pointer;user-select:none}.spoiler:focus-visible{outline:2px solid var(--acc,#5CF2B8)}.spoiler.shown{background:rgba(127,127,127,.18);color:inherit;cursor:text;user-select:text}
 .mdh{margin:.3rem 0;line-height:1.25}.mdli{padding-left:.4rem}.msg small{opacity:.7;display:block}
-.qs{display:flex;flex-direction:column;gap:2px;margin-top:.6rem;max-height:50vh;overflow:auto}.qsi{display:flex;justify-content:space-between;gap:1rem;text-align:left;padding:.5rem .7rem;border-radius:8px;background:transparent;border:0;color:inherit;cursor:pointer}.qsi:hover,.qsi.sel{background:color-mix(in srgb,var(--ember) 16%,transparent)}.qsi small{color:var(--ink);opacity:.8}
+.qs{display:flex;flex-direction:column;gap:2px;margin-top:.6rem;max-height:50vh;overflow:auto}.qsi{display:flex;justify-content:space-between;gap:1rem;text-align:left;padding:.5rem .7rem;border-radius:8px;background:transparent;border:0;color:inherit;cursor:pointer}.qsi b{flex-shrink:0;max-width:65%;overflow-wrap:anywhere}.qsi small{min-width:0;text-align:right}.qsi:hover,.qsi.sel{background:color-mix(in srgb,var(--ember) 16%,transparent)}.qsi small{color:var(--ink);opacity:.8}
 .keys{display:grid;grid-template-columns:auto 1fr;gap:.5rem 1rem;margin:0}.keys dd{margin:0}.keys kbd{font:600 .8rem ui-monospace,monospace;background:rgba(127,127,127,.2);padding:.15rem .4rem;border-radius:5px}
 
 #composer{position:relative}#ac{position:absolute;left:3.2rem;bottom:100%;margin-bottom:6px;min-width:240px;max-width:min(420px,90vw);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:4px;box-shadow:0 12px 40px #0006;z-index:20}
@@ -425,7 +425,7 @@ input,select,textarea{border-radius:9px}
 pre[data-lang]::before{content:attr(data-lang);display:block;font:700 .7rem/1 var(--font);color:var(--mute);margin-bottom:8px}
 .copyCode{position:absolute;bottom:6px;right:6px;padding:2px 9px;font-size:.74rem;background:var(--raise);color:var(--mute);box-shadow:inset 0 0 0 1px var(--line);opacity:0;transition:opacity .12s}
 pre:is(:hover,:focus-within) .copyCode{opacity:1}
-@media(hover:none){.copyCode{opacity:1}}
+@media(hover:none){.copyCode{opacity:1}#msgs pre:has(.copyCode){padding-bottom:2.3rem}} /* always shown on a touch screen, so it gets its own room */
 .tk-k{color:var(--v5)}.tk-s{color:var(--v2)}.tk-n{color:var(--v1)}.tk-c{color:var(--mute);font-style:italic}.tk-f{color:var(--v4)}.tk-t{color:var(--v6)}
 /* role mentions take the role's colour */
 .mention.role{--role:var(--ember);color:var(--role);background:color-mix(in srgb,var(--role) 16%,transparent);border-radius:5px;padding:0 4px;font-weight:650}
