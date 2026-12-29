@@ -2036,6 +2036,7 @@ function showForum(ch) {
   S.chan = { ...ch }; S.msgs.clear(); S.raw.clear(); refreshMembersSoon();
   $('#chtitle').textContent = '# ' + ch.name; $('#chtopic').textContent = ch.topic ?? '';
   $('#composer').hidden = true; $('#msgs').hidden = true; $('#forum').hidden = false; $('#older').hidden = true; $('#pinsbtn').hidden = true;
+  $('#eventsbtn').hidden = $('#guidesbtn').hidden = !S.cur; $('#callbtn').hidden = $('#schedbtn').hidden = true; drawExpiry(); drawTyping(); // nothing left over from the chat before
   $('#chanset').hidden = !hasPerm('manage_channels'); drawSidebar(); drawForum(); closeDrawer();
 }
 const drawForum = () => part('forum').then((f) => f.draw()).catch((e) => toast(e.message));
