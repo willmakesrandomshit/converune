@@ -163,9 +163,9 @@ button.icon.danger:hover{background:#E5484D;color:#fff}
 #clist .cn{display:flex;align-items:center;gap:9px;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#clist .cn .ic{opacity:.7}
 #clist button[aria-current=true]{box-shadow:none;background:color-mix(in srgb,var(--ember) 16%,var(--raise))}
 #clist button[aria-current=true] .cn .ic{opacity:1;color:var(--ember)}
-#clist .vu{margin:1px 0 8px 18px;display:grid;gap:1px}
+#clist .vu{margin:1px 0 8px 18px;display:grid;grid-template-columns:minmax(0,1fr);gap:1px}
 #clist .vuser{display:flex;align-items:center;gap:8px;padding:3px 8px;border-radius:7px;color:var(--mute);font-size:.86rem;--av:22px}
-#clist .vuser span:not(.av):not(.ib):not(.rtag){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+#clist .vuser span:not(.av):not(.ib):not(.rtag){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* call card + user panel */
 #voicebar{margin:0 10px 8px;padding:10px;border-radius:14px;background:color-mix(in srgb,var(--on) 10%,var(--raise));box-shadow:0 0 0 1px color-mix(in srgb,var(--on) 35%,transparent)}
@@ -842,7 +842,9 @@ dialog{border-radius:20px;border:0;box-shadow:0 0 0 1px var(--line),var(--shadow
 .viewing{display:grid;justify-items:center;gap:10px}.savePhoto{font-weight:650}
 @media(max-width:700px){
   #callbar{display:flex;align-items:center;gap:8px;position:sticky;top:0;z-index:2}#callbar .vtxt{flex:1}#callbar button.icon{width:48px;height:44px;border-radius:12px;background:var(--raise);box-shadow:0 0 0 1px var(--line)}#callbar button.icon.on{background:var(--ink);color:var(--bg)}#callbar #cleave{min-height:44px;padding:0 18px;border-radius:12px}
-  #stage{padding:10px 14px 0;flex:none}#stage #voicepeople{padding-bottom:10px}
+  @media(max-width:420px){#callbar{flex-wrap:wrap}#callbar .vtxt{flex:1 0 100%;display:flex;align-items:baseline;gap:8px;min-width:0}#callname{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}} /* who the call is with gets its own line */
+  #stage{padding:10px 14px 0;flex:0 1 auto;min-height:0}#stage>*{flex-shrink:0}#stage #voicepeople{padding-bottom:10px}#stage:not([hidden])~#msgs{min-height:6.5rem} /* video scrolls rather than push the chat off the screen */
+  #stage .grid{order:1}#stage #voicepeople{order:2;flex-wrap:nowrap;overflow-x:auto}#voicepeople>*{flex-shrink:0}#stage .tile:not(:fullscreen){max-height:19dvh}#stage:not([hidden]){gap:8px} /* video first, names in one row */
   #present{bottom:calc(142px + env(safe-area-inset-bottom));right:12px}.keyboard #present{bottom:84px}
   #toast{top:calc(62px + env(safe-area-inset-top));bottom:auto}
   #dlg:not(.settingsDlg):has(.viewer){height:100dvh;max-height:none;border-radius:0;background:#000;color:#fff;padding:calc(12px + env(safe-area-inset-top)) 0 calc(14px + env(safe-area-inset-bottom))}#dlg:has(.viewer)::before{display:none}
