@@ -31,7 +31,9 @@ nav.top a:not(.brand):not(.btn){text-decoration:none;color:var(--mute)}nav.top a
 .btn{display:inline-block;background:var(--blue);color:var(--onblue);padding:.8rem 1.4rem;border-radius:8px;text-decoration:none;font-weight:750;border:0;cursor:pointer;font-size:1rem;font-family:inherit;transition:transform .15s}
 .btn:hover{transform:translateY(-1px)}
 .btn.ghost{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
-nav .btn{padding:.5rem 1rem;font-size:.9rem}
+nav .btn{padding:.5rem 1rem;font-size:.9rem;white-space:nowrap}
+img.doze{display:block;margin:0 auto;grid-column:1/-1;justify-self:center}
+@media(max-width:400px){nav.top .word{display:none}} /* a narrow phone: the button just says Open */
 
 /* hero */
 .hero{position:relative;overflow:hidden;background:#0A2F28;color:#EAF6EF;--mute:#A9CDBE;--signal:#FFD166;--ink:#EAF6EF}

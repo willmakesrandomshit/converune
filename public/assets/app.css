@@ -484,6 +484,7 @@ pre:is(:hover,:focus-within) .copyCode{opacity:1}
 .setpanel :is(label.chk,label.check){display:flex;gap:10px;align-items:flex-start;padding:9px 0;margin:0;color:var(--ink);font-weight:500;font-size:.93rem}
 .setpanel :is(label.chk,label.check) input{width:18px;height:18px;flex:none;margin-top:2px;accent-color:var(--ember)}
 .setpanel>button,.setpanel>.row{margin:6px 8px 6px 0}
+.setpanel .row{align-items:flex-end}.setpanel .row>label{margin:0} /* buttons sit level with the field, not stretched beside it */
 .setpanel>.fine{margin:4px 0 10px}
 .setpanel .swatches{margin:8px 0 6px}
 .setpanel .item{padding:10px 0}
